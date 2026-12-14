@@ -20,7 +20,7 @@ export function operations(active: Activity, env: Environment, agent = false): M
   function add(name: string, parameters: TSchema, description: string) {
     specs.set(name, { parameters, description: env.prompts[name] ?? description });
   }
-  add("foreman_complete", empty, instructions.foreman_complete);
+  if (active.canComplete()) add("foreman_complete", empty, instructions.foreman_complete);
   add("foreman_link", link, instructions.foreman_link);
   if (active.step.advance) add("foreman_advance", empty, instructions.foreman_advance);
   if (active.step.guide?.current(active.ctx)) add("foreman_answer", answer, instructions.foreman_answer);
@@ -58,7 +58,7 @@ export function denied(active: Activity, call: ToolCall, original: string[], reg
     const reason = feature.deny?.(active.ctx, call);
     if (reason !== undefined) return reason;
   }
-  if (registered.has(call.name) || active.features.some(f => f.tools?.[call.name])) {
+  if (call.name === "foreman_complete" || registered.has(call.name) || active.features.some(f => f.tools?.[call.name])) {
     if (!operations(active, env, agent).has(call.name)) return `${call.name} unavailable at ${active.step.name}`;
   } else {
     const allowed = selected(active, original, call);

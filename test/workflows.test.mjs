@@ -43,6 +43,8 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   const original=a.pi.getActiveTools();
   const {task}=await a.controller.start(a.ctx,workflow.id,"Caption feature","Print captions");
   assert.ok(!a.pi.getActiveTools().includes("write"));
+  assert.ok(!a.pi.getActiveTools().includes("foreman_complete"));
+  await assert.rejects(a.controller.maintainTask(a.ctx, task.id, "COMPLETE"), /completion unavailable at Discussion/);
   await collect({advance,tool,owner:async name=>{
     assert.equal(name,"confirm");
     assert.deepEqual((await current()).task.position,["choices"]);
@@ -94,6 +96,7 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   });
   await tool("implementation_complete");
   assert.match(pages.at(-1),/Foreman Review/);
+  assert.ok(b.pi.getActiveTools().includes("foreman_complete"));
   assert.match(await tool("active_review"),/file F1: PASS/);
   if(workflow===lightweight) {
     assert.ok(actions(await current()).has("Start Foreman Review"));
@@ -124,6 +127,7 @@ test("loaded user step replaces a bundled contribution and its controls",async t
   await d.tool("plan",plan);
   await d.advance();
   await d.owner("authorize");
+  assert.ok(d.view().canComplete());
   await d.tool("progress",{id:"S1",done:true});
   await d.tool("implementation_complete");
   assert.equal(d.view().step.name,"Inspect");

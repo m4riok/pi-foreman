@@ -1,13 +1,14 @@
 import type { ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { binding, listTasks, maintain, readTask } from "../tasks.ts";
+import { binding, listTasks, readTask } from "../tasks.ts";
 import { showPages } from "./task-panel.ts";
+import { taskColor } from "./task-navigator.ts";
 import { configurations, updates } from "../engine/configurations.ts";
 import { available } from "../engine/execution.ts";
 import type { Participation, Snapshot } from "../pi/session.ts";
 import { settingsMenu } from "../settings.ts";
 import { label, workflows } from "./workflow-editor.ts";
 
-async function start(session: Participation, ctx: ExtensionContext) {
+export async function start(session: Participation, ctx: ExtensionContext) {
   const choices = await session.storage(async db => [...(await configurations(db, session.catalog)).values()].filter(c => c.active));
   const names = choices.map(c => label(session.catalog, c.workflow));
   const selected = await ctx.ui.select("Choose an active workflow", names);
@@ -24,7 +25,7 @@ export function tree(ui: ExtensionUIContext, tasks: TaskList, filter: string) {
   const rows: { label: string; id: string }[] = [];
   const byId = new Map(tasks.map(row => [row.task.id, row]));
   for (const { task, links } of tasks) {
-    const color = task.status === "COMPLETE" ? "success" : task.status === "INCOMPLETE" ? "warning" : "accent";
+    const color = taskColor(task.status);
     const info = `${task.status} ${task.title} · ${task.description} · ${task.id}`;
     if (!info.toLowerCase().includes(filter.toLowerCase())) continue;
     rows.push({ id: task.id, label: ui.theme.fg(color, `${task.retired ? "[read-only] " : ""}${info}`) });
@@ -36,18 +37,24 @@ export function tree(ui: ExtensionUIContext, tasks: TaskList, filter: string) {
   return rows;
 }
 
+export async function taskChoices(session: Participation, ctx: ExtensionContext) {
+  return session.inProject(ctx, async (db, project) => {
+    const items = await listTasks(db, project);
+    const configs = await configurations(db, session.catalog);
+    const resumable = items.filter(({ task }) => binding(task, configs));
+    return { items, configs, resumable };
+  });
+}
+
 async function tasks(session: Participation, ctx: ExtensionContext, pickup: boolean) {
   const { ui } = ctx;
   let filter = "";
   for (;;) {
-    const { items, configs } = await session.inProject(ctx, async (db, project) => ({
-      items: await listTasks(db, project), configs: await configurations(db, session.catalog),
-    }));
-    const visible = pickup ? items.filter(row => binding(row.task, configs)) : items;
-    const rows = tree(ui, visible, filter);
-    const choice = await ui.select(pickup ? "Pick up task" : "Manage tasks", ["Filter", "INCOMPLETE", "All", ...rows.map(r => r.label)]);
+    const { items, configs, resumable } = await taskChoices(session, ctx);
+    const rows = tree(ui, pickup ? resumable : items, filter);
+    const choice = await ui.select(pickup ? "Pick up task" : "Manage tasks", ["Filter", "ABANDONED", "All", ...rows.map(r => r.label)]);
     if (!choice) return;
-    if (choice === "Filter" || choice === "INCOMPLETE" || choice === "All") {
+    if (choice === "Filter" || choice === "ABANDONED" || choice === "All") {
       filter = choice === "Filter" ? await ui.input("Title, description, status or ID") ?? filter : choice === "All" ? "" : choice;
       continue;
     }
@@ -65,9 +72,7 @@ async function tasks(session: Participation, ctx: ExtensionContext, pickup: bool
       continue;
     }
     if (action === "Delete" && !await ui.confirm("Delete task?", task.title)) continue;
-    await session.inProject(ctx, (db, project) => maintain(db, project, id,
-      action === "Delete" ? "DELETE" : action === "Abandon" ? "INCOMPLETE" : "COMPLETE"));
-    await session.refresh(ctx);
+    await session.maintainTask(ctx, id, action === "Delete" ? "DELETE" : action === "Abandon" ? "ABANDONED" : "COMPLETE");
   }
 }
 
@@ -87,8 +92,8 @@ export async function menu(session: Participation, ctx: ExtensionContext) {
   const { ui } = ctx;
   const view = await session.refresh(ctx);
   const notices = await session.storage(db => updates(db, session.catalog));
-  if (notices.added.length) ui.notify(`New bundled workflows: ${notices.added.join(", ")}`, "info");
-  if (notices.used.length) ui.notify(`Older versions in use: ${notices.used.join(", ")}`, "warning");
+  if (notices.added.length) session.notify(ctx, `New bundled workflows: ${notices.added.join(", ")}`, "info");
+  if (notices.used.length) session.notify(ctx, `Older versions in use: ${notices.used.join(", ")}`, "warning");
   const contributed = actions(view);
   const selected = await ui.select("Foreman", [
     ...(view ? ["Inspect task", ...contributed.keys(), "Mark complete", "Disable Foreman"] : ["Start task"]),
@@ -100,10 +105,7 @@ export async function menu(session: Participation, ctx: ExtensionContext) {
     case "Pick up task": await tasks(session, ctx, true); break;
     case "Manage tasks": await tasks(session, ctx, false); break;
     case "Inspect task": await session.inspect(ctx, view!); break;
-    case "Mark complete":
-      await session.inProject(ctx, (db, project) => maintain(db, project, view!.task.id, "COMPLETE"));
-      await session.refresh(ctx);
-      break;
+    case "Mark complete": await session.maintainTask(ctx, view!.task.id, "COMPLETE"); break;
     case "Disable Foreman": session.disable(); break;
     case "Workflows": await workflows(session, ctx); break;
     case "Settings":

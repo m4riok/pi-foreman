@@ -8,12 +8,15 @@ import { configurations } from "../engine/configurations.ts";
 import { activity, execute, type Activity, type Environment, type Request } from "../engine/execution.ts";
 import { withDatabase } from "../storage/database.ts";
 import { locate, resolveProject } from "../storage/project.ts";
-import { binding, createTask, findTask, linkTasks, maintain, readTask, saveTask, type Task } from "../tasks.ts";
+import { binding, createTask, findTask, linkTasks, maintain, readTask, saveTask, type Maintenance, type Task } from "../tasks.ts";
 import { denied, expose, guidance, operations, requestFor, type ToolSpec } from "./tools.ts";
 import { runContext } from "./loops.ts";
 import { menu } from "../ui/menu.ts";
+import { commandPalette } from "../ui/command-palette.ts";
+import { emptyPopup } from "../ui/popup.ts";
+import { taskNavigator } from "../ui/task-navigator.ts";
 import { panel, pending } from "../ui/task-panel.ts";
-import { status } from "../ui/status.ts";
+import { detailsShortcut, type Level, StatusPanel } from "../ui/status.ts";
 
 interface Selection { task?: string; original: string[] }
 export interface Snapshot { task: Task; workflow: Workflow; active: Activity; env: Environment }
@@ -24,6 +27,7 @@ export class Participation {
   readonly catalog: Catalog;
   readonly path: string;
   readonly registered = new Map<string, ToolSpec>();
+  readonly status = new StatusPanel();
   private selection?: Selection;
   private project?: string;
   private tree?: string;
@@ -82,14 +86,17 @@ export class Participation {
     return { cwd: ctx.cwd, tree: this.tree, toolSource: this.toolSource, activeTools: this.pi.getActiveTools(), settings: stored?.settings ?? {}, prompts: stored?.prompts ?? {} };
   }
 
-  private async snapshot(db: Surreal, ctx: ExtensionContext, id: string, event?: "tick" | ToolCall): Promise<Snapshot | undefined> {
+  private async snapshot(db: Surreal, ctx: ExtensionContext, id: string, event?: "tick" | "reopen" | ToolCall): Promise<Snapshot | undefined> {
     const task = await findTask(db, this.project!, id);
     if (!task) return;
-    const workflow = binding(task, await configurations(db, this.catalog));
+    const reopen = event === "reopen";
+    const workflow = binding(task, await configurations(db, this.catalog), reopen ? "ABANDONED" : "ACTIVE");
     if (!workflow) return;
+    if (reopen) task.status = "ACTIVE";
     const env = await this.environment(db, ctx);
     const active = activity(this.catalog, workflow, task, env);
-    if (await active.step.observe?.(active.ctx, event ?? "entry")) await saveTask(db, task);
+    const observed = await active.step.observe?.(active.ctx, reopen ? "entry" : event ?? "entry");
+    if (reopen || observed) await saveTask(db, task);
     return { task, workflow, env, active };
   }
 
@@ -100,8 +107,25 @@ export class Participation {
     return this.pick(ctx, task.id);
   }
 
-  async pick(ctx: ExtensionContext, id: string) {
-    const view = await this.inProject(ctx, db => this.snapshot(db, ctx, id));
+  async maintainTask(ctx: ExtensionContext, id: string, action: Maintenance) {
+    await this.inProject(ctx, async (db, project) => {
+      if (action === "COMPLETE") {
+        // Maintenance can target another task without joining it or running its observation hooks.
+        const task = await readTask(db, project, id);
+        const config = (await configurations(db, this.catalog)).get(task.workflow);
+        if (!config || config.issues.length) throw new Error("Task workflow is unavailable");
+        if (task.position.length) {
+          const active = activity(this.catalog, config.workflow, task, await this.environment(db, ctx));
+          if (!active.canComplete()) throw new Error(`Task completion unavailable at ${active.step.name}`);
+        }
+      }
+      await maintain(db, project, id, action);
+    });
+    await this.refresh(ctx);
+  }
+
+  async pick(ctx: ExtensionContext, id: string, action?: "reopen") {
+    const view = await this.inProject(ctx, db => this.snapshot(db, ctx, id, action));
     if (!view) throw new Error(`Task ${id} is not resumable`);
     this.disconnect();
     this.selection = { task: id, original: this.selection?.original ?? this.pi.getActiveTools() };
@@ -112,6 +136,7 @@ export class Participation {
   }
 
   disconnect() {
+    this.status.clear();
     this.restoreSelection = true;
     clearInterval(this.timer);
     this.interval = undefined;
@@ -126,7 +151,11 @@ export class Participation {
     this.pi.setActiveTools(original);
     this.selection = undefined;
     this.pi.appendEntry(entryType, { original });
-    if (this.context) status(this.context.ui);
+  }
+
+  notify(ctx: ExtensionContext, text: string, level: Level) {
+    this.status.notice(level, text);
+    ctx.ui.notify(text, level);
   }
 
   private present(view?: Snapshot) {
@@ -143,10 +172,11 @@ export class Participation {
       this.interval = interval;
       const ctx = this.context!;
       if (interval) this.timer = setInterval(() => {
-        void this.refresh(ctx, "tick").catch(error => ctx.ui.notify(String(error), "error"));
+        void this.refresh(ctx, "tick").catch(error => this.notify(ctx, String(error), "error"));
       }, interval).unref();
     }
-    status(this.context!.ui, view);
+    const phase = this.catalog.phases.get(view.active.ctx.phase)!.value.name;
+    this.status.show(view, phase);
     this.restoreSelection = expose(this.pi, view.active, view.env, this.selection!.original, this.registered,
       (call, ctx) => this.invoke(ctx, call), this.restoreSelection);
   }
@@ -193,7 +223,12 @@ export class Participation {
   }
 
   private async invoke(ctx: ExtensionContext, call: ToolCall) {
-    return this.apply(ctx, requestFor(call), call);
+    try {
+      return await this.apply(ctx, requestFor(call), call);
+    } catch (error) {
+      this.status.notice("error", String(error));
+      throw error;
+    }
   }
 
   async inspect(ctx: ExtensionContext, view: Snapshot) {
@@ -238,6 +273,7 @@ export class Participation {
       return { view: next, message: result.message };
     });
     if (id !== this.id) return "Task selection changed";
+    this.status.clearNotice();
     this.present(response.view);
     let next = response.view;
     if (next && (pending(next) || (!agent && (next.active.agents.length || next.active.step.agent)))) {
@@ -251,17 +287,32 @@ export class Participation {
 
 export function install(pi: ExtensionAPI, catalog: Catalog, home: string): Participation {
   const session = new Participation(pi, catalog, home);
-  const open = async (ctx: ExtensionContext) => {
-    try { await menu(session, ctx); }
-    catch (error) { ctx.ui.notify(String(error), "error"); }
-  };
-  pi.registerCommand("foreman", { description: "Open Foreman", handler: (_args, ctx) => open(ctx) });
-  pi.registerShortcut("f10", { description: "Open Foreman", handler: open });
-  pi.on("session_shutdown", (_event, ctx) => {
-    session.disconnect();
-    if (session.id) status(ctx.ui);
+  pi.registerCommand("foreman-settings", {
+    description: "Open Foreman settings",
+    handler: (_args, ctx) => emptyPopup(ctx.ui, "Settings", "No settings yet."),
   });
-  pi.on("session_start", async (_event, ctx) => session.restore(ctx));
+  function registerScreen(name: string, description: string, open: typeof menu) {
+    const show = async (ctx: ExtensionContext) => {
+      try { await open(session, ctx); }
+      catch (error) { session.notify(ctx, String(error), "error"); }
+    };
+    pi.registerCommand(name, { description, handler: (_args, ctx) => show(ctx) });
+    return show;
+  }
+  const description = "Open Foreman command palette";
+  const palette = registerScreen("foreman", description, commandPalette);
+  pi.registerShortcut("f10", { description, handler: palette });
+  registerScreen("foreman-astra-sucks", "Open the original Foreman menu for reference", menu);
+  registerScreen("foreman-tasks", "Browse Foreman tasks by status", taskNavigator);
+  pi.registerShortcut(detailsShortcut, { description: "Toggle Foreman status details", handler: () => session.status.toggle() });
+  pi.on("session_shutdown", () => {
+    session.disconnect();
+    session.status.dispose();
+  });
+  pi.on("session_start", async (_event, ctx) => {
+    session.status.mount(ctx.ui);
+    await session.restore(ctx);
+  });
   pi.on("session_tree", async (_event, ctx) => session.restore(ctx));
   pi.on("before_agent_start", async (event, ctx) => {
     const view = await session.refresh(ctx);

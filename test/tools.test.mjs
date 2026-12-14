@@ -38,6 +38,25 @@ test("inactive indirect calls are checked and a state change inside the step cha
   assert.deepEqual(invoked, ["external", "lazy"]);
 });
 
+test("a reviewer-free workflow can withdraw completion from the menu and an already registered tool", async t => {
+  const work = await workspace(t);
+  const catalog = await sample();
+  catalog.types.get("gallery").value.canComplete = ctx => ctx.step === "draft";
+  const a = await sdk(work, catalog);
+  const b = await sdk(work, catalog);
+  t.after(() => Promise.all([a.session.dispose(), b.session.dispose()]));
+  const { task } = await a.controller.start(a.ctx, "book", "A", "Caption");
+  assert.ok(a.pi.getActiveTools().includes("foreman_complete"));
+  await b.controller.pick(b.ctx, task.id);
+  await simulate(b.session, [{ name: "foreman_advance" }]);
+  const [attempt] = await simulate(a.session, [{ name: "foreman_complete" }]);
+  assert.equal(attempt.isError, true);
+  assert.match(JSON.stringify(attempt.content), /unavailable at Publish/);
+  assert.ok(!a.pi.getActiveTools().includes("foreman_complete"));
+  await assert.rejects(a.controller.maintainTask(a.ctx, task.id, "COMPLETE"), /completion unavailable at Publish/);
+  assert.equal((await a.controller.refresh(a.ctx)).task.status, "ACTIVE");
+});
+
 for (const parallel of [true, false]) {
   test(`${parallel ? "parallel" : "delayed sequential"} preflight permits already-cleared calls but not new ones`, async t => {
     const work = await workspace(t);

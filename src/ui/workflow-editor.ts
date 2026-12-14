@@ -100,7 +100,7 @@ async function edit(session: Participation, ctx: ExtensionContext, flow: Workflo
     if (choice === "Rename") flow.name = await ui.input("Workflow name", flow.name) || flow.name;
     if (choice.startsWith("Save")) {
       if (choice === "Save and activate" && issues.length) {
-        ui.notify(issues.join("\n"), "error");
+        session.notify(ctx, issues.join("\n"), "error");
         continue;
       }
       await session.storage(db => save(db, session.catalog, flow, choice === "Save and activate"));

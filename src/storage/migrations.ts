@@ -2,7 +2,8 @@ import { NotFoundError, type Surreal } from "surrealdb";
 import type { Schema } from "../api.ts";
 
 export const core: Schema = {
-  id: "core", version: 1, migrations: {},
+  id: "core", version: 2,
+  migrations: { 2: "UPDATE task SET status = 'ABANDONED' WHERE status = 'INCOMPLETE';" },
   create: `DEFINE TABLE project_marker SCHEMALESS;
     DEFINE TABLE project_remote SCHEMALESS;
     DEFINE TABLE task SCHEMALESS;

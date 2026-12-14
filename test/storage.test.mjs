@@ -36,6 +36,24 @@ test("isolated schemas migrate with stamps, failed upgrades roll back, old provi
   assert.deepEqual(await read(v2), upgraded);
 });
 
+test("core v2 renames only abandoned task statuses and preserves task contents on reopen", async t => {
+  const { home } = await workspace(t);
+  const path = join(home, "db");
+  await withDatabase(path, db => db.query(`
+    UPDATE foreman_schema:current SET version = 1;
+    CREATE task:old SET status = 'INCOMPLETE', data = 'preserved';
+    CREATE task:open SET status = 'ACTIVE';
+    CREATE task:done SET status = 'COMPLETE';`));
+  const read = () => withDatabase(path, db => db.query(`
+    SELECT VALUE version FROM ONLY foreman_schema:current;
+    SELECT status, data FROM ONLY task:old;
+    SELECT VALUE status FROM ONLY task:open;
+    SELECT VALUE status FROM ONLY task:done;`));
+  const expected = [2, { status: "ABANDONED", data: "preserved" }, "ACTIVE", "COMPLETE"];
+  assert.deepEqual(await read(), expected);
+  assert.deepEqual(await read(), expected);
+});
+
 test("independent processes serialize whole read-modify-write operations", async t => {
   const { home } = await workspace(t);
   const path = join(home, "db");

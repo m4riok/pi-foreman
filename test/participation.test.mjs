@@ -44,8 +44,8 @@ test("switching is local, abandonment preserves content, and deletion ends stale
   await b.controller.pick(b.ctx, first.id);
   assert.equal(a.controller.id, first.id);
   await b.controller.inProject(b.ctx, async (db, project) => {
-    await maintain(db, project, second.id, "INCOMPLETE");
-    assert.deepEqual(await readTask(db, project, second.id), { ...second, status: "INCOMPLETE" });
+    await maintain(db, project, second.id, "ABANDONED");
+    assert.deepEqual(await readTask(db, project, second.id), { ...second, status: "ABANDONED" });
     await maintain(db, project, first.id, "DELETE");
   });
   assert.equal(await a.controller.refresh(a.ctx), undefined);
@@ -82,6 +82,6 @@ test("participants follow current state; historical links survive workflow retir
     const tasks = await listTasks(db, project);
     assert.deepEqual(tasks.find(item => item.task.id === second.id).links, [task.id]);
     assert.equal((await readTask(db, project, second.id)).status, "COMPLETE");
-    await assert.rejects(maintain(db, project, second.id, "INCOMPLETE"), /read-only/);
+    await assert.rejects(maintain(db, project, second.id, "ABANDONED"), /read-only/);
   });
 });

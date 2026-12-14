@@ -9,14 +9,14 @@ import { schemaDatabase } from "./storage/migrations.ts";
 
 export interface Task extends Run {
   project: string;
-  status: "ACTIVE" | "INCOMPLETE" | "COMPLETE";
+  status: "ACTIVE" | "ABANDONED" | "COMPLETE";
   retired: boolean;
   stores: { database: string; keys: string[] }[];
 }
 
-export function binding(task: Task, configs: Map<string, Configuration>): Workflow | undefined {
+export function binding(task: Task, configs: Map<string, Configuration>, status: "ACTIVE" | "ABANDONED" = "ACTIVE"): Workflow | undefined {
   const item = configs.get(task.workflow);
-  if (task.retired || task.status !== "ACTIVE" || !task.position.length || !item || item.issues.length) return;
+  if (task.retired || task.status !== status || !task.position.length || !item || item.issues.length) return;
   return item.workflow;
 }
 
@@ -101,7 +101,8 @@ export async function linkTasks(db: Surreal, task: Task, target: string): Promis
   });
 }
 
-export async function maintain(db: Surreal, project: string, id: string, action: "COMPLETE" | "INCOMPLETE" | "DELETE") {
+export type Maintenance = "COMPLETE" | "ABANDONED" | "DELETE";
+export async function maintain(db: Surreal, project: string, id: string, action: Maintenance) {
   const task = await readTask(db, project, id);
   if (action === "DELETE") {
     const deletes = task.stores.map(s => `USE DB ${s.database}; DELETE $record;`);

@@ -108,6 +108,8 @@ export interface Features<S> {
 export interface TaskType<S> extends Features<S> {
   name: string;
   initial(task: TaskInfo): S;
+  /** Gate explicit owner and model task completion at the current position. Defaults to allowed. */
+  canComplete?(ctx: Context<S>): boolean;
   connect?(host: SessionHost): SessionBinding<S>;
 }
 export interface Phase<S> extends Features<S> { name: string }

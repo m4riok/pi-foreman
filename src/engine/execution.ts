@@ -43,7 +43,7 @@ export function activity(catalog: Catalog, workflow: Workflow, run: Run, env: En
     interact: request => interactions.push(request),
     runAgent: request => agents.push(request),
   };
-  return { ctx, step, features, interactions, agents };
+  return { ctx, step, features, interactions, agents, canComplete: () => type.canComplete?.(ctx) ?? true };
 }
 
 export type Activity = ReturnType<typeof activity>;

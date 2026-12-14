@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { Type } from "typebox";
 import type { Context, Step, ToolCall } from "../../api.ts";
-import { implementation, review } from "./coding.ts";
+import { automaticReview, implementation } from "./coding.ts";
 import type { Discrepancy } from "./git.ts";
 import { completion, incomplete, inspectTree, intervalMs, monitoring, type Implementation } from "./implementation.ts";
 import { byId, detail } from "./questionnaire.ts";
@@ -26,7 +26,7 @@ export function record(history: Occurrence[], tree: string, changes: Discrepancy
   }
 }
 
-function pending(ctx: Context<Monitored>) {
+export function pending(ctx: Context<Monitored>) {
   return monitoring(ctx) ? ctx.state.deviations.filter(o => o.response === "PENDING") : [];
 }
 export function workerTools(ctx: Context<Monitored>) {
@@ -84,8 +84,7 @@ export function implementationStep(): Step<Monitored> {
         if (reason) return { message: reason };
         const missing = incomplete(ctx.state);
         if (missing.length) return { message: `Incomplete steps: ${missing.join(", ")}` };
-        const auto = ctx.enabled.has(review) && ctx.settings.autoReview;
-        return { message: "Implementation complete", outcome: auto ? "review" : "continue" };
+        return { message: "Implementation complete", outcome: automaticReview(ctx) ? "review" : "continue" };
       }),
     },
   };

@@ -31,6 +31,25 @@ async function ready(workflow = lightweight) {
   return {d,catalog};
 }
 
+for (const workflow of [lightweight, full]) {
+  for (const autoReview of [false, true]) test(`${workflow.name}: explicit task completion around manual review (automatic: ${autoReview})`, async () => {
+    const {d} = await ready(workflow);
+    d.env.settings.autoReview = autoReview;
+    const exposed = () => operations(d.view(), d.env).has("foreman_complete");
+    assert.equal(exposed(), !autoReview);
+    await d.owner("review");
+    assert.equal(exposed(), false);
+    await d.tool("assess", file);
+    await d.tool("assess", requirement);
+    assert.equal(exposed(), false);
+    await d.tool("assess", decision);
+    assert.equal(d.state.progress.S1, false);
+    assert.equal(exposed(), true);
+    await d.owner("amend");
+    assert.equal(exposed(), false);
+  });
+}
+
 test("accepted completion starts default guided loop; incomplete or malformed results cannot finish",async()=>{
   const {d}=await ready();
   assert.match((await d.tool("implementation_complete")).result.message,/S1/);
@@ -48,6 +67,7 @@ test("accepted completion starts default guided loop; incomplete or malformed re
   assert.deepEqual(d.run.position,["review"]);
   const {active}=await d.tool("assess",decision);
   assert.match(active.interactions[0].text,/Ten unrelated/);
+  assert.ok(operations(active, d.env).has("foreman_complete"));
   assert.deepEqual(d.run.position,["implement"]);
   const report=(await d.tool("active_review")).result.message;
   assert.match(report,/PARTIALLY_IMPLEMENTED/);

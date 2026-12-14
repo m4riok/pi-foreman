@@ -3,9 +3,9 @@ import { registerExaminations } from "./examination.ts";
 import { artifacts, initialDraft, registerPlan, type Draft } from "./artifacts.ts";
 import { registerAmendment } from "./amendment.ts";
 import { implementationFeatures } from "./implementation.ts";
-import { implementationStep, workerTools, type Monitored } from "./deviations.ts";
+import { implementationStep, pending, workerTools, type Monitored } from "./deviations.ts";
 import { delegation } from "./tools.ts";
-import { implementationReview, registerReview } from "./reviewer.ts";
+import { implementationReview, registerReview, type Reviewed } from "./reviewer.ts";
 import { registerApproval } from "./approval.ts";
 import { planningFeatures } from "./questionnaire.ts";
 
@@ -17,6 +17,7 @@ export const planning = ref("planning");
 export const amendment = ref("amendment");
 export const implementation = ref("implementation");
 export const review = ref("review");
+export const automaticReview = (ctx: Context<Monitored>) => ctx.enabled.has(review) && ctx.settings.autoReview === true;
 export const stage = (phase: string, name: string) => `${phase}/${name}`;
 const next: Route = { action: "continue" };
 const repeat: Route = { action: "repeat" };
@@ -42,10 +43,14 @@ export function registerActivities(api: Registration, needsPrd: (ctx: Context<Dr
 }
 
 export function registerType(api: Registration, workflow: Workflow) {
-  api.type<Monitored>(workflow.type, {
+  api.type<Reviewed>(workflow.type, {
     name: workflow.name, ...artifacts(),
     storage: storage(workflow.type, ["scratchpad", "plan", "prd", "book", "revisions", "proposals", "rejected", "impact", "approvals", "progress", "dispositions", "shelved", "baselines", "deviations"]),
     initial: () => ({ ...initialDraft(), baselines: [], deviations: [] }),
+    canComplete(ctx) {
+      // Only a reported review routes back to implementation with a review on record.
+      return ctx.phase === implementation && !pending(ctx).length && (!automaticReview(ctx) || !!ctx.state.review);
+    },
     connect: host => delegation(host, workerTools),
   });
   api.workflow(workflow);
