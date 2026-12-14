@@ -1,0 +1,50 @@
+{
+  "name": "pi-foreman",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A Pi coding agent workflow extension for structured planning, architectural approval, and scope-bound implementation",
+  "keywords": [
+    "pi-package",
+    "planning",
+    "workflow"
+  ],
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/m4riok/pi-foreman.git"
+  },
+  "files": [
+    "index.ts",
+    "src/"
+  ],
+  "engines": {
+    "node": ">=22.19"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "dependencies": {
+    "@surrealdb/node": "3.2.0",
+    "@surrealdb/node-native": "4.0.1",
+    "fs-native-extensions": "1.5.4",
+    "surrealdb": "2.2.2"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.5.2",
+    "@types/node": "^22.15.30",
+    "typescript": "^5.8.3"
+  }
+}
