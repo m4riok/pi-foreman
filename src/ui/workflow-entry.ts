@@ -41,6 +41,7 @@ export function stepPreview(catalog: Catalog, id: string, theme: Theme, width: n
 export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], label: (choice: T) => string,
   options: {
     group?: (choice: T) => string | undefined;
+    groupLabel?: (key: string, theme: Theme) => string;
     current?: T;
     panel?: (theme: Theme) => string[];
     style?: (choice: T, theme: Theme, text: string) => string;
@@ -91,7 +92,8 @@ export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], lab
           const parent = key ? rows.length : undefined;
           if (key) {
             const open = expanded.has(key);
-            rows.push({ value: String(parent), header: key, label: `${open ? "▼" : "▶"} ${inline(key)}  (${items.length})` });
+            const name = options.groupLabel?.(key, theme) ?? inline(key);
+            rows.push({ value: String(parent), header: key, label: `${open ? "▼" : "▶"} ${name}  (${items.length})` });
             if (!open) continue;
           }
           for (const choice of items) {
@@ -228,8 +230,15 @@ export function entryAction(ui: ExtensionUIContext, catalog: Catalog, {node, par
 
 export async function addStep(ctx: ExtensionContext, catalog: Catalog, flow: Workflow, { steps }: PhaseEntry) {
   const choices = [...catalog.steps.values()].filter(s => s.source === "current");
+  const owner = catalog.types.get(flow.type)?.owner;
+  const packageName = (id: string, theme: Theme) => {
+    const name = inline(catalog.packages.get(id)!.name);
+    return id === owner ? theme.fg("success", name) : name;
+  };
   const selected = await pick(ctx.ui, "Add step", choices, s => `${s.value.name}  ·  ${s.id}`, {
-    group: s => catalog.packages.get(s.owner)!.name,
+    group: s => s.owner,
+    groupLabel: packageName,
+    panel: theme => owner ? [theme.fg("dim", "Task type package: ") + packageName(owner, theme)] : [],
     style: (s, theme, text) => importedRoute(catalog, flow, s.id) ? theme.fg("warning", text) : text,
     preview: (s, theme, width) => details(catalog, flow, s.id, theme, width),
   });

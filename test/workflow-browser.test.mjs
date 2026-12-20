@@ -109,8 +109,12 @@ test("Add step expands packages independently and previews imported routing befo
   catalog.discover(lightweight);
   await command("foreman-packages", down, enter, enter, esc);
   await run(enter, tab, enter, ..."Mixed", enter, enter, enter, /▶ Exhibition[\s\S]*▶ Lightweight/,
+    frame => {
+      assert.match(frame, /▶ \x1b\[32mExhibition\x1b\[39m/);
+      assert.doesNotMatch(frame, /\x1b\[32mLightweight/);
+    }, /Task type package: Exhibition/,
     right, down, /Choose the artwork/, left, left, /▶ Exhibition/, down, enter, /▼ Lightweight/,
-    down, /Clarify the request/, down, down, /Uses programmatic routing[\s\S]*Read its source code/,
+    down, /Clarify the request/, down, down, /Task type package: Exhibition[\s\S]*Uses programmatic routing[\s\S]*Read its source code/,
     enter, /lightweight@1\/confirmation/, tab, enter, esc);
   const mixed = [...(await configs()).values()].find(c => c.workflow.name === "Mixed");
   assert.equal(mixed.workflow.phases[0].steps.at(-1).step, "lightweight@1/confirmation");
