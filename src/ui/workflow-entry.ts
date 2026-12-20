@@ -37,29 +37,64 @@ export function stepPreview(catalog: Catalog, id: string, theme: Theme, width: n
 }
 
 export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], label: (choice: T) => string,
-  options: { hint?: string; warn?: (choice: T) => boolean; preview?: (choice: T, theme: Theme, width: number) => string[] } = {}) {
-  const { hint = "↑↓ Move   Enter Select   PgUp/PgDn   Esc Back", preview } = options;
+  options: { group?: (choice: T) => string; warn?: (choice: T) => boolean; preview?: (choice: T, theme: Theme, width: number) => string[] } = {}) {
+  const { group, preview } = options;
+  const groups = new Map<string | undefined, T[]>();
+  for (const choice of choices) {
+    const key = group?.(choice);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(choice);
+  }
   return ui.custom<T | undefined>((tui, theme, _keys, done) => {
-    const rows = choices.map((choice, i) => {
-      const text = inline(label(choice));
-      return { value: String(i), label: options.warn?.(choice) ? theme.fg("warning", text) : text };
-    });
+    const expanded = new Set<string>();
     const room = tui.terminal.rows - 9 - (preview ? 6 : 0);
-    const list = new SelectList(rows, Math.max(1, Math.min(14, room)), listTheme(theme));
-    list.onSelect = row => done(choices[Number(row.value)]);
+    const height = Math.max(1, Math.min(14, room));
+    const hint = group ? "↑↓ Move   → Expand   ← Collapse   Enter Select   Esc Back" : "↑↓ Move   Enter Select   PgUp/PgDn   Esc Back";
+    let selected = 0;
+    let list: SelectList;
+    let rows: { value: string; label: string; header?: string; parent?: number; choice?: T }[];
     return {
-      invalidate() { list.invalidate(); },
+      invalidate() {},
       handleInput(data) {
         if (matchesKey(data, "escape")) return done(undefined);
-        if (rows.length) list.handleInput(data);
+        const row = rows[selected];
+        if (!row) return;
+        if (row.header && (matchesKey(data, "right") || matchesKey(data, "enter"))) {
+          if (matchesKey(data, "enter") && expanded.has(row.header)) expanded.delete(row.header);
+          else expanded.add(row.header);
+        } else if (group && matchesKey(data, "left")) {
+          if (row.header) expanded.delete(row.header);
+          else if (row.parent !== undefined) selected = row.parent;
+        } else if (matchesKey(data, "enter")) return done(row.choice);
+        else list.handleInput(data);
         tui.requestRender();
       },
       render(width) {
         const inner = Math.max(1, width - 4);
+        rows = [];
+        for (const [key, items] of groups) {
+          const parent = key ? rows.length : undefined;
+          if (key) {
+            const open = expanded.has(key);
+            rows.push({ value: String(parent), header: key, label: `${open ? "▼" : "▶"} ${inline(key)}  (${items.length})` });
+            if (!open) continue;
+          }
+          for (const choice of items) {
+            const text = inline(label(choice));
+            const name = options.warn?.(choice) ? theme.fg("warning", text) : text;
+            rows.push({ value: String(rows.length), label: (key ? "    " : "") + name, parent, choice });
+          }
+        }
+        list = new SelectList(rows, height, listTheme(theme));
+        list.setSelectedIndex(selected);
+        list.onSelectionChange = row => { selected = Number(row.value); };
         const lines = rows.length ? list.render(inner) : [theme.fg("dim", "No entries available.")];
-        const selected = list.getSelectedItem();
-        if (preview && selected) {
-          lines.push(theme.fg("dim", "─".repeat(inner)), ...preview(choices[Number(selected.value)], theme, inner));
+        if (group) while (lines.length < height + 1) lines.push("");
+        if (preview && rows.length) {
+          const choice = rows[selected].choice;
+          const summary = choice === undefined ? [] : preview(choice, theme, inner);
+          if (group) while (summary.length < 5) summary.push("");
+          lines.push(theme.fg("dim", "─".repeat(inner)), ...summary);
         }
         return frame(theme, width, inline(title), lines, hint);
       },
@@ -114,6 +149,7 @@ export async function editEntry(ctx: ExtensionContext, catalog: Catalog, flow: W
   }
   const choices = [...catalog.steps.values()].filter(s => s.source === "current");
   const selected = await pick(ctx.ui, "Add step", choices, s => `${s.value.name}  ·  ${s.id}`, {
+    group: s => catalog.packages.get(s.owner)!.name,
     warn: s => importedRoute(catalog, flow, s.id),
     preview: (s, theme, width) => details(catalog, flow, s.id, theme, width),
   });

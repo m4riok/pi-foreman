@@ -8,7 +8,7 @@ import { readTask } from "../src/tasks.ts";
 import { sample, sdk, workspace } from "./fixtures.mjs";
 
 const enter = "\r", esc = "\x1b", tab = "\t", down = "\x1b[B", up = "\x1b[A";
-const pageUp = "\x1b[5~", pageDown = "\x1b[6~";
+const pageUp = "\x1b[5~", pageDown = "\x1b[6~", right = "\x1b[C", left = "\x1b[D";
 const theme = { fg: (_, text) => text, bold: text => text, style: text => text };
 
 async function fixture(t) {
@@ -80,7 +80,7 @@ test("Save as copy persists before editing and Esc discards only subsequent chan
     assert.notEqual(saved.workflow.id, "book");
     assert.deepEqual(saved.workflow.phases, items.get("book").workflow.phases);
   }, down, pageDown, /Publish[\s\S]*Draft[\s\S]*Write captions/, up, up,
-    enter, /Add step/, enter, /Select/, esc, /→ ○ Inactive +Trial/, esc);
+    enter, /Add step/, /▶ Exhibition/, right, down, enter, /Select/, esc, /→ ○ Inactive +Trial/, esc);
   assert.deepEqual((await configs()).get(saved.workflow.id), saved);
   await run(/Inactive +Trial/, esc);
 });
@@ -91,15 +91,27 @@ test("fixed empty phases, removing and adding a step, validation and activation"
   const item=[...(await configs()).values()].find(c=>c.workflow.name==="Print");
   assert.ok(item.issues.length);
   assert.deepEqual(item.workflow.phases,[{phase:"curation",steps:[]}]);
-  await run(down,enter,/Workflow Editor  ·  Print/,tab,/✕  Activate/,tab,tab,enter,/Add step[\s\S]*Choose the artwork/,enter,
+  await run(down,enter,/Workflow Editor  ·  Print/,tab,/✕  Activate/,tab,tab,enter,/Add step[\s\S]*▶ Exhibition/,enter,down,/Choose the artwork/,enter,
     /Choose the artwork/,enter,/Step model[\s\S]*Remove step/,down,enter,/Curation  ·  Empty/,
-    enter,/Add step/,down,/Print the approved captions/,enter,tab,/❯  Save +│/,enter,
+    enter,/Add step/,right,down,down,/Print the approved captions/,enter,tab,/❯  Save +│/,enter,
     enter,tab,up,up,/❯  Activate/,enter,/Active +Print/,esc);
   const saved=(await configs()).get(item.workflow.id);
   assert.ok(saved.active);
   assert.deepEqual(saved.workflow.phases[0].steps.map(s=>s.step),["publish"]);
   await run(down,enter,down,enter,up,/Remove step/,enter,tab,/✕  Save/,esc,esc);
   assert.deepEqual((await configs()).get(item.workflow.id),saved);
+});
+
+test("Add step expands packages independently and previews imported routing before selection", async t => {
+  const { catalog, command, run, configs } = await fixture(t);
+  catalog.discover(lightweight);
+  await command("foreman-packages", down, enter, enter, esc);
+  await run(enter, tab, enter, ..."Mixed", enter, enter, /▶ Exhibition[\s\S]*▶ Lightweight/,
+    right, down, /Choose the artwork/, left, left, /▶ Exhibition/, down, enter, /▼ Lightweight/,
+    down, /Clarify the request/, down, down, /Uses programmatic routing[\s\S]*Read its source code/,
+    enter, /lightweight@1\/confirmation/, tab, enter, esc);
+  const mixed = [...(await configs()).values()].find(c => c.workflow.name === "Mixed");
+  assert.equal(mixed.workflow.phases[0].steps.at(-1).step, "lightweight@1/confirmation");
 });
 
 test("activation uses the saved workflow without discarding unsaved edits", async t => {
