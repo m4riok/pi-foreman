@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
+import { Type } from "typebox";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { configurations, copy, save, setModel } from "../src/engine/configurations.ts";
 import { lightweight } from "./fixtures.mjs";
@@ -11,10 +12,10 @@ const enter = "\r", esc = "\x1b", tab = "\t", down = "\x1b[B", up = "\x1b[A";
 const pageUp = "\x1b[5~", pageDown = "\x1b[6~", right = "\x1b[C", left = "\x1b[D";
 const theme = { fg: (_, text) => text, bold: text => text, style: text => text };
 
-async function fixture(t) {
+async function fixture(t, extra) {
   const work = await workspace(t);
   const catalog = await sample(work);
-  const app = await sdk(work, catalog);
+  const app = await sdk(work, catalog, {extra});
   t.after(() => app.session.dispose());
   const configs = () => app.controller.storage(db => configurations(db, catalog));
   // Drive the actual command across popup boundaries. A regex checks the current frame.
@@ -80,7 +81,7 @@ test("Save as copy persists before editing and Esc discards only subsequent chan
     assert.notEqual(saved.workflow.id, "book");
     assert.deepEqual(saved.workflow.phases, items.get("book").workflow.phases);
   }, down, pageDown, /Publish[\s\S]*Draft[\s\S]*Write captions/, up, up,
-    enter, /Add step/, /▶ Exhibition/, right, down, enter, /Select/, esc, /→ ○ Inactive +Trial/, esc);
+    enter, /Add step/, enter, /▶ Exhibition/, right, down, enter, /Select/, esc, /→ ○ Inactive +Trial/, esc);
   assert.deepEqual((await configs()).get(saved.workflow.id), saved);
   await run(/Inactive +Trial/, esc);
 });
@@ -91,9 +92,9 @@ test("fixed empty phases, removing and adding a step, validation and activation"
   const item=[...(await configs()).values()].find(c=>c.workflow.name==="Print");
   assert.ok(item.issues.length);
   assert.deepEqual(item.workflow.phases,[{phase:"curation",steps:[]}]);
-  await run(down,enter,/Workflow Editor  ·  Print/,tab,/✕  Activate/,tab,tab,enter,/Add step[\s\S]*▶ Exhibition/,enter,down,/Choose the artwork/,enter,
-    /Choose the artwork/,enter,/Step model[\s\S]*Remove step/,down,enter,/Curation  ·  Empty/,
-    enter,/Add step/,right,down,down,/Print the approved captions/,enter,tab,/❯  Save +│/,enter,
+  await run(down,enter,/Workflow Editor  ·  Print/,tab,/✕  Activate/,tab,tab,enter,enter,/Add step[\s\S]*▶ Exhibition/,enter,down,/Choose the artwork/,enter,
+    /Choose the artwork/,enter,/Step model[\s\S]*Step tools[\s\S]*Remove step/,up,enter,/Curation  ·  Empty/,
+    enter,/Add step/,enter,right,down,down,/Print the approved captions/,enter,tab,/❯  Save +│/,enter,
     enter,tab,up,up,/❯  Activate/,enter,/Active +Print/,esc);
   const saved=(await configs()).get(item.workflow.id);
   assert.ok(saved.active);
@@ -106,7 +107,7 @@ test("Add step expands packages independently and previews imported routing befo
   const { catalog, command, run, configs } = await fixture(t);
   catalog.discover(lightweight);
   await command("foreman-packages", down, enter, enter, esc);
-  await run(enter, tab, enter, ..."Mixed", enter, enter, /▶ Exhibition[\s\S]*▶ Lightweight/,
+  await run(enter, tab, enter, ..."Mixed", enter, enter, enter, /▶ Exhibition[\s\S]*▶ Lightweight/,
     right, down, /Choose the artwork/, left, left, /▶ Exhibition/, down, enter, /▼ Lightweight/,
     down, /Clarify the request/, down, down, /Uses programmatic routing[\s\S]*Read its source code/,
     enter, /lightweight@1\/confirmation/, tab, enter, esc);
@@ -136,11 +137,38 @@ test("locked workflows allow model edits in place without exposing structural ed
     await setModel(db, catalog, original.id, pair);
     await setModel(db, catalog, original.id, pair, original.phases[0].steps[0].id);
   });
-  await run(enter, enter, /Curation/, down, /Override: fixture\/example/, enter, /Use workflow default/, enter,
+  await run(enter, enter, /Curation/, esc, down, /Override: fixture\/example/, enter, enter, /Use workflow default/, enter,
     /Default: fixture\/example/, tab, down, /❯  Workflow model/, enter, /Workflow default · thinking/, enter, esc, esc);
   const saved = await configs();
   assert.equal(saved.size, 1);
   assert.deepEqual(saved.get("book").workflow, original);
+});
+
+test("tool selections edit a live package workflow in place, with inherited tools shown separately", async t => {
+  const {controller, ctx, run, configs, pi} = await fixture(t, api => {
+    for (const [name, namespace] of [["ask_user_question"], ["mcp__docs__search", {name:"mcp__docs"}]]) {
+      api.registerTool({name, namespace, label:name, description:name, parameters:Type.Object({}),
+        defaultActive:false, execute:async () => ({content:[], details:{}})});
+    }
+  });
+  await controller.start(ctx, "book", "Live", "");
+  const space = " ";
+  await run(enter, tab, down, down, /❯  Workflow tools/, enter, /▶ Pi built-in[\s\S]*▶ Inline extensions[\s\S]*▶ MCP · docs/,
+    down, right, down, /✕ ask_user_question/, space, /✓ ask_user_question/, enter, tab,
+    enter, /Phase tools/, enter, down, down, right, down, space, /✓ mcp__docs__search/, enter,
+    down, enter, down, /Step tools/, enter, right, down, /✓ read/, space, /✕ read/,
+    left, left, down, right, down, /✓ ask_user_question  · Workflow/, space, /✓ ask_user_question  · Workflow/,
+    down, right, down, /✓ mcp__docs__search  · Phase/, enter, esc, esc);
+  const saved = await configs();
+  assert.equal(saved.size, 1);
+  const flow = saved.get("book").workflow;
+  assert.deepEqual(flow.tools, ["ask_user_question"]);
+  assert.deepEqual(flow.phases[0].tools, ["mcp__docs__search"]);
+  assert.deepEqual(flow.phases[0].steps[0].toolOverrides, {read:false});
+  assert.equal(flow.phases[0].steps[1].toolOverrides, undefined);
+  assert.ok(pi.getActiveTools().includes("ask_user_question"));
+  assert.ok(pi.getActiveTools().includes("mcp__docs__search"));
+  assert.ok(!pi.getActiveTools().includes("read"));
 });
 
 test("current task opens from the palette with no navigator",async t=>{
@@ -167,13 +195,13 @@ test("in-use configurations are copy-only; deactivation keeps tasks, confirmed d
   await controller.storage(db => save(db, catalog, flow, true));
   const {task} = await controller.start(ctx, flow.id, "Existing", "Bound");
   const stored = () => controller.inProject(ctx, (db, project) => readTask(db, catalog, project, task.id));
-  await run(down, enter, /Workflow in use · Save as copy to edit/, enter, down, enter, /Step model · thinking/, esc,
-    tab, /✕  Save +│[\s\S]*❯  Save as copy[\s\S]*✕  Rename/, down, down, /❯  Deactivate/, enter,
+  await run(down, enter, /Workflow in use · Save as copy to edit/, enter, /Phase tools/, esc, down, enter, enter, /Step model · thinking/, esc,
+    tab, /✕  Save +│[\s\S]*❯  Save as copy[\s\S]*✕  Rename/, up, up, /❯  Deactivate/, enter,
     /Inactive +Bound/, esc);
   assert.equal((await configs()).get(flow.id).active, false);
   assert.equal((await stored()).retired, false);
   assert.equal(controller.id, task.id);
-  await run(down, enter, tab, down, down, /❯  Activate/, enter, /Active +Bound/, enter, tab, up,
+  await run(down, enter, tab, up, up, /❯  Activate/, enter, /Active +Bound/, enter, tab, up,
     /❯  Delete workflow/, enter, /permanently read-only[\s\S]*❯  Cancel/, enter,
     /❯  Delete workflow/, enter, down, enter, /Workflows  ·  1/, esc);
   await tasks(/\[read-only\] Existing/, esc);

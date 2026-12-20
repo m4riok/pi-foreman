@@ -10,6 +10,7 @@ import { once } from "node:events";
 import { createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
 import { collect, storedDrive, model, plan, repository, response, sdk, simulate, workspace, provision, lightweight } from "./fixtures.mjs";
 import { saveTask } from "../src/tasks.ts";
+import { setTools } from "../src/engine/configurations.ts";
 import { test } from "node:test";
 import { readOnly, selection } from "../src/bundled/lightweight/tools.ts";
 import { planningFeatures } from "../src/bundled/lightweight/questionnaire.ts";
@@ -125,7 +126,8 @@ test("isolated pi-subagents launches", { skip: !source }, async t => {
     await a.controller.refresh(a.ctx);
     assert.ok(a.pi.getActiveTools().includes("subagent"),"Activation must survive the next Foreman refresh");
   };
-  await a.controller.start(a.ctx,"lightweight@1/coding","Test","Launch");
+  const {workflow} = await a.controller.start(a.ctx,"lightweight@1/coding","Test","Launch");
+  await a.controller.storage(db => setTools(db, catalog, workflow.id, {...workflow, tools:["grep"]}));
   await enable();
   const launch = async input => {
     const [result]=await simulate(a.session,[{name:"subagent",input}]);

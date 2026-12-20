@@ -31,6 +31,12 @@ export const finished = (task: Run) => !task.position.length && !task.question &
 export function activity(catalog: Catalog, workflow: Workflow, run: Run, env: Environment) {
   const [phaseId] = run.position;
   const entry = current(workflow, run.position);
+  const toolChanges = new Map(Object.entries(entry?.toolOverrides ?? {}));
+  if (entry) {
+    const container = workflow.phases.find(p => p.phase === phaseId);
+    for (const name of workflow.tools ?? []) toolChanges.set(name, true);
+    for (const name of container?.tools ?? []) toolChanges.set(name, true);
+  }
   const type = catalog.types.get(workflow.type)!;
   const phase = catalog.phases.get(phaseId);
   const step = entry && catalog.steps.get(entry.step);
@@ -65,6 +71,7 @@ export function activity(catalog: Catalog, workflow: Workflow, run: Run, env: En
     step?.value.guidance && ctx.prompt("guidance")].filter(Boolean).join("\n\n");
   return {
     ctx, typeCtx, type: type.value, phase: phase?.value, step: step?.value, entry, agents, interactions, guidance,
+    toolChanges,
     get waiting() { return run.waiting; },
     actions: step?.value.actions ?? (finished(run) ? type.value.after : undefined),
     decision: () => run.question ?? step?.value.decision?.(ctx) ?? interactions[0],

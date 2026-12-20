@@ -12,6 +12,16 @@ export function binding(task: Task, configs: Map<string, Configuration>, status:
   if (!task.retired && task.status === status && item && !item.issues.length) return item.workflow;
 }
 
+export function initialTask(catalog: Catalog, workflow: Workflow, project: string, title: string, description: string): Task {
+  const owners = [...new Set(catalog.providers(workflow).map(p => p.owner))].filter(id => catalog.packages.get(id)?.data);
+  const task: Task = {
+    id: randomUUID(), title, description, workflow: workflow.id, type: workflow.type, position: [],
+    project, owners, status: "ACTIVE", retired: false, data: {},
+  };
+  for (const id of owners) task.data[id] = catalog.packages.get(id)!.data!.initial(task);
+  return task;
+}
+
 export async function createTask(
   db: Surreal, catalog: Catalog, project: string, key: string, title: string, description: string, env: Environment,
   initialized?: (view: Awaited<ReturnType<typeof execute>>["active"]) => void,
@@ -19,12 +29,7 @@ export async function createTask(
   const item = (await configurations(db, catalog)).get(key);
   if (!item?.active) throw new Error(`Not available for new tasks: ${key}`);
   const { workflow } = item;
-  const owners = [...new Set(catalog.providers(workflow).map(p => p.owner))].filter(id => catalog.packages.get(id)?.data);
-  const task: Task = {
-    id: randomUUID(), title, description, workflow: key, type: workflow.type, position: [],
-    project, owners, status: "ACTIVE", retired: false, data: {},
-  };
-  for (const id of owners) task.data[id] = catalog.packages.get(id)!.data!.initial(task);
+  const task = initialTask(catalog, workflow, project, title, description);
   const { active } = await execute(catalog, workflow, task, env, { kind: "initialize" });
   await saveTask(db, catalog, task);
   initialized?.(active);

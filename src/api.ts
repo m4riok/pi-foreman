@@ -3,17 +3,25 @@ import type { Component } from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
 
 export interface ModelChoice { provider: string; id: string; thinking: ReturnType<ExtensionAPI["getThinkingLevel"]> }
-export interface StepEntry { id: string; step: string; routingId?: string; model?: ModelChoice }
-export interface PhaseEntry { phase: string; steps: StepEntry[] }
+export interface StepEntry {
+  id: string;
+  step: string;
+  routingId?: string;
+  model?: ModelChoice;
+  /** Only the author's changes to the step's dynamic Pi tool defaults. */
+  toolOverrides?: Record<string, boolean>;
+}
+export interface PhaseEntry { phase: string; steps: StepEntry[]; tools?: string[] }
 export interface Workflow {
   id: string;
   name: string;
   type: string;
   phases: PhaseEntry[];
   model?: ModelChoice;
+  tools?: string[];
 }
 /** Entries supplied in task-type phase order. Foreman assigns occurrence and routing IDs. */
-export interface WorkflowTemplate extends Omit<Workflow, "phases"> { steps: string[][] }
+export interface WorkflowTemplate extends Omit<Workflow, "phases" | "tools"> { steps: string[][] }
 export interface TaskInfo {
   id: string;
   title: string;

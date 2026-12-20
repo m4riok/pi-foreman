@@ -8,7 +8,7 @@ import { configurations, updates } from "../engine/configurations.ts";
 import { activity, enter, execute, type Activity, type Environment, type Request } from "../engine/execution.ts";
 import { withDatabase } from "../storage/database.ts";
 import { locate, resolveProject } from "../storage/project.ts";
-import { binding, createTask, findTask, linkTasks, maintain, readTask, saveTask, type Maintenance, type Task } from "../tasks.ts";
+import { binding, createTask, findTask, initialTask, linkTasks, maintain, readTask, saveTask, type Maintenance, type Task } from "../tasks.ts";
 import { denied, expose, guidance, operations, requestFor, type ToolSpec } from "./tools.ts";
 import { runContext } from "./loops.ts";
 import { preferences } from "../settings.ts";
@@ -40,7 +40,7 @@ export class Participation {
   private context?: ExtensionContext;
   private connection?: ReturnType<typeof delegation>;
   private joined = false;
-  private restoreSelection = true;
+  private restoreSelection?: Map<string, boolean>;
 
   constructor(pi: ExtensionAPI, catalog: Catalog, home: string) {
     this.pi = pi;
@@ -91,6 +91,16 @@ export class Participation {
 
   async environment(db: Surreal, ctx: ExtensionContext): Promise<Environment> {
     return { cwd: ctx.cwd, tree: this.tree, toolSource: this.toolSource, activeTools: this.pi.getActiveTools(), ...await preferences(db) };
+  }
+
+  /** Evaluate the same selection callback as execution, without entering a task or running hooks. */
+  async stepDefaults(ctx: ExtensionContext, workflow: Workflow, phase: string, occurrence: string) {
+    const env = await this.storage(db => this.environment(db, ctx));
+    const original = this.selection?.original ?? this.pi.getActiveTools();
+    const task = initialTask(this.catalog, workflow, "", "", "");
+    task.position = [phase, occurrence];
+    const active = activity(this.catalog, workflow, task, { ...env, activeTools: original });
+    return active.step?.selection?.(active.ctx, original) ?? original;
   }
 
   private async snapshot(db: Surreal, ctx: ExtensionContext, id: string, event?: "tick" | "reopen" | "join" | ToolCall): Promise<Snapshot | undefined> {
@@ -147,7 +157,7 @@ export class Participation {
 
   disconnect() {
     this.status.clear();
-    this.restoreSelection = true;
+    this.restoreSelection = undefined;
     clearInterval(this.timer);
     this.interval = undefined;
     this.connection?.dispose();

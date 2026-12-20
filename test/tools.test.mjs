@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Type } from "typebox";
+import { configurations, setTools } from "../src/engine/configurations.ts";
 import { sample, sdk, simulate, workspace } from "./fixtures.mjs";
 
 const result = text => ({ content: [{ type: "text", text }], details: undefined });
@@ -36,6 +37,57 @@ test("inactive indirect calls are checked and a state change inside the step cha
   await assert.rejects(controller.owner(ctx, view.task, "allow"), /changed/);
   await simulate(session, [{ name: "parent" }]);
   assert.deepEqual(invoked, ["external", "lazy"]);
+  const entry = view.workflow.phases[0].steps[0];
+  entry.toolOverrides = {lazy:false};
+  await controller.storage(db => setTools(db, catalog, "book", entry));
+  await simulate(session, [{ name:"parent" }]);
+  assert.deepEqual(invoked, ["external", "lazy", "external"]);
+  assert.match(JSON.stringify(outcomes.at(-1)), /restricted at Draft/);
+});
+
+test("live tool additions win over step exclusions for direct and nested calls, then stop at workflow end", async t => {
+  const work = await workspace(t);
+  const catalog = await sample(work);
+  const seen = [];
+  const extra = api => {
+    for (const name of ["external", "lazy"]) tool(api, name, async () => { seen.push(name); return result(name); }, "deferred");
+    tool(api, "parent", async (_id, _args, _signal, _update, context) => context.executeTool("lazy", {}));
+  };
+  const a = await sdk(work, catalog, {extra});
+  const b = await sdk(work, catalog, {extra});
+  t.after(() => Promise.all([a.session.dispose(), b.session.dispose()]));
+  const original = b.pi.getActiveTools();
+  const { task } = await a.controller.start(a.ctx, "book", "A", "Caption");
+  await b.controller.pick(b.ctx, task.id);
+  const flow = await a.controller.storage(async db => (await configurations(db, catalog)).get("book").workflow);
+  const phase = flow.phases[0];
+  const draft = phase.steps[0];
+  const apply = target => a.controller.storage(db => setTools(db, catalog, flow.id, target));
+  draft.toolOverrides = { external:false, lazy:false, read:false, grep:true };
+  await apply(draft);
+  flow.tools = ["external"];
+  await apply(flow);
+  phase.tools = ["lazy", "external"];
+  await apply(phase);
+  await b.controller.refresh(b.ctx);
+  const active = b.pi.getActiveTools();
+  assert.equal(active.filter(n => n === "external").length, 1);
+  assert.ok(active.includes("lazy") && active.includes("grep") && !active.includes("read"));
+  await simulate(b.session, [{name:"external"}]);
+  await simulate(b.session, [{name:"parent"}]);
+  assert.deepEqual(seen, ["external", "lazy"]);
+  phase.tools = [];
+  await apply(phase);
+  await simulate(b.session, [{name:"parent"}]);
+  assert.deepEqual(seen, ["external", "lazy"]);
+  assert.ok(!b.pi.getActiveTools().includes("lazy"));
+  assert.ok(b.pi.getActiveTools().includes("external"));
+  await simulate(b.session, [{name:"foreman_advance"}]);
+  assert.ok(b.pi.getActiveTools().includes("read"));
+  assert.ok(b.pi.getActiveTools().includes("external"));
+  const current = await b.controller.refresh(b.ctx);
+  await b.controller.owner(b.ctx, current.task, "publish");
+  assert.deepEqual(new Set(b.pi.getActiveTools().filter(n => n !== "foreman_link")), new Set(original));
 });
 
 test("manual completion is unavailable during execution and no model completion tool is registered", async t => {

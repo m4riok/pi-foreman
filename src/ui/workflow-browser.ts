@@ -4,11 +4,11 @@ import type { ExtensionContext, ExtensionUIContext, Theme } from "@earendil-work
 import { matchesKey, ScrollView, SelectList, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Workflow } from "../api.ts";
 import type { Catalog } from "../engine/catalog.ts";
-import { activate, configurations, copy, remove, save, setModel, type Configuration } from "../engine/configurations.ts";
+import { activate, configurations, copy, remove, save, setModel, setTools, type Configuration } from "../engine/configurations.ts";
 import { compose, validate } from "../engine/workflow.ts";
 import type { Participation } from "../pi/session.ts";
 import { commandRow, confirmPopup, frame, inline, listTheme } from "./popup.ts";
-import { chooseModel, chooseType, details, editEntry, importedRoute, modelLabel, workflowInput, type Entry } from "./workflow-entry.ts";
+import { addStep, chooseModel, chooseTools, chooseType, details, entryAction, importedRoute, modelLabel, workflowInput, type Entry } from "./workflow-entry.ts";
 
 const wide = { overlay: true, overlayOptions: { width: 94, margin: 1 } };
 
@@ -164,7 +164,7 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
           if (node) {
             summary.push(...details(catalog, flow, node.step, theme, inner));
             if (node.routingId) summary.push(dim("Routing ID: " + inline(node.routingId)));
-          } else if (editing) summary.push(dim("Enter to add a step to this phase."));
+          }
           summary.push(dim((node?.model ? "Override: " : "Default: ") + modelLabel(node?.model ?? flow.model)));
           while (summary.length < preview) summary.push("");
           lines.push(...summary.slice(0, preview));
@@ -172,8 +172,8 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
         let hint = "";
         if (cursor.tab === "Issues") hint = "PgUp/PgDn Scroll";
         else if (cursor.tab === "Actions") hint = "Enter Run";
-        else if (entries[cursor.row]?.node) hint = editing ? "Enter Step actions   PgUp/PgDn Reorder" : "Enter Step model";
-        else if (editing) hint = "Enter Add step";
+        else if (entries[cursor.row]?.node) hint = editing ? "Enter Step actions   PgUp/PgDn Reorder" : "Enter Step actions";
+        else hint = "Enter Phase actions";
         return frame(theme, width, `Workflow Editor  ·  ${inline(flow.name)}`, lines,
           ["Tab Switch", "↑↓ Move", hint, editing ? "Esc Discard" : "Esc Back"].filter(Boolean).join("   "));
       },
@@ -194,19 +194,30 @@ async function edit(session: Participation, ctx: ExtensionContext, flow: Workflo
       { label: "Save as copy", enabled: !!stored },
       { label: "Rename", enabled: editing },
       { label: "Workflow model", enabled: true },
+      { label: "Workflow tools", enabled: true },
     ];
     if (stored) actions.push(
       { label: stored.active ? "Deactivate" : "Activate", enabled: !stored.issues.length },
       { label: "Delete workflow", enabled: stored.source === "user", warning: true },
     );
-    const choice = await screen(ui, catalog, flow, mode, actions, cursor, issues, editing);
-    if (!choice) return stored?.workflow.id;
-    if (typeof choice !== "string" && editing) {
-      const focus = await editEntry(ctx, catalog, flow, choice);
+    const selected = await screen(ui, catalog, flow, mode, actions, cursor, issues, editing);
+    if (!selected) return stored?.workflow.id;
+    const entry = typeof selected === "string" ? undefined : selected;
+    const choice = entry ? await entryAction(ui, catalog, entry, editing) : selected;
+    if (choice === "Add step" && entry) {
+      const focus = await addStep(ctx, catalog, flow, entry.parent);
       if (focus) cursor.row = outline(flow).findIndex(row => row.node === focus);
-    } else if (typeof choice !== "string" || choice === "Workflow model") {
-      const node = typeof choice === "string" ? undefined : choice.node;
-      if (!node && typeof choice !== "string") continue;
+    } else if (choice === "Remove step" && entry?.node) {
+      const { steps } = entry.parent;
+      steps.splice(steps.indexOf(entry.node), 1);
+    } else if (choice === "Workflow tools" || choice === "Phase tools" || choice === "Step tools") {
+      const target = await chooseTools(session, ctx, flow, entry);
+      if (target && !editing) {
+        await session.storage(db => setTools(db, catalog, flow.id, target));
+        await session.refresh(ctx);
+      }
+    } else if (choice === "Step model" || choice === "Workflow model") {
+      const node = entry?.node;
       const pair = await chooseModel(ctx, !!node);
       if (pair === undefined) continue;
       (node ?? flow).model = pair ?? undefined;

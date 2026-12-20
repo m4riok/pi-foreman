@@ -44,6 +44,13 @@ export function guidance(active: Activity) {
     .filter(Boolean).join("\n\n");
 }
 
+function applyChanges(tools: Set<string>, changes: Map<string, boolean>) {
+  for (const [name, on] of changes) {
+    if (on) tools.add(name);
+    else tools.delete(name);
+  }
+}
+
 export function denied(active: Activity, call: ToolCall, original: string[], registered: Map<string, ToolSpec>, env: Environment, agent = false) {
   const { step, ctx } = active;
   // This is the provider's nested launch preflight, not a model-facing work tool.
@@ -54,15 +61,15 @@ export function denied(active: Activity, call: ToolCall, original: string[], reg
   if (registered.has(call.name) || step?.tools?.[call.name] || Object.hasOwn(instructions, call.name)) {
     if (!operations(active, env, agent).has(call.name)) return `${call.name} unavailable at ${step?.name ?? "this position"}`;
   } else {
-    const allowed = step?.selection?.(ctx, original, call);
-    if (allowed && !allowed.includes(call.name)) return `${call.name} restricted at ${step?.name}`;
+    const allowed = active.toolChanges.get(call.name) ?? step?.selection?.(ctx, original, call)?.includes(call.name);
+    if (allowed === false) return `${call.name} restricted at ${step?.name}`;
   }
 }
 
 export function expose(
   pi: ExtensionAPI, active: Activity, env: Environment, original: string[], registered: Map<string, ToolSpec>,
-  invoke: (call: ToolCall, ctx: ExtensionContext) => Promise<string>, restoreSelection: boolean,
-): boolean {
+  invoke: (call: ToolCall, ctx: ExtensionContext) => Promise<string>, restoreSelection: Map<string, boolean> | undefined,
+): Map<string, boolean> | undefined {
   const tools = operations(active, env);
   for (const [name, spec] of tools) {
     const previous = registered.get(name);
@@ -78,9 +85,14 @@ export function expose(
   }
   const current = pi.getActiveTools();
   const restricted = active.step?.selection?.(active.ctx, original);
-  // Restore once on entry or leaving a restriction. Otherwise Pi owns the live general selection.
-  const general = restricted ?? (restoreSelection ? original : current.filter(name => !registered.has(name)));
+  // On entry or after a restricted step restore the baseline. Otherwise undo only our
+  // previous edits so Pi can still activate tools dynamically (e.g. subagents_enable).
+  const general = new Set(restricted ?? (restoreSelection ? current.filter(name => !registered.has(name)) : original));
+  if (!restricted && restoreSelection) applyChanges(general, restoreSelection);
+  const restore = restricted ? undefined : new Map<string, boolean>();
+  for (const name of active.toolChanges.keys()) restore?.set(name, general.has(name));
+  applyChanges(general, active.toolChanges);
   const desired = [...general, ...tools.keys()];
   if (current.length !== desired.length || desired.some(name => !current.includes(name))) pi.setActiveTools(desired);
-  return restricted !== undefined;
+  return restore;
 }

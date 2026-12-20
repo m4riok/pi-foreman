@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { RecordId, type Surreal } from "surrealdb";
-import type { ModelChoice, Workflow } from "../api.ts";
+import type { ModelChoice, PhaseEntry, StepEntry, Workflow } from "../api.ts";
 import type { Catalog, Source } from "./catalog.ts";
 import { validate } from "./workflow.ts";
 
@@ -53,14 +53,30 @@ function check(workflow: Workflow, catalog: Catalog) {
   if (issues.length) throw new Error(issues.join("\n"));
 }
 
-export async function setModel(db: Surreal, catalog: Catalog, key: string, model?: ModelChoice, occurrence?: string) {
+async function update(db: Surreal, catalog: Catalog, key: string, apply: (workflow: Workflow) => void) {
   const item = (await configurations(db, catalog)).get(key);
   if (!item) throw new Error(`Workflow unavailable: ${key}`);
-  const target = occurrence ? item.workflow.phases.flatMap(p => p.steps).find(s => s.id === occurrence) : item.workflow;
-  if (!target) throw new Error("Step no longer present");
-  target.model = model;
+  apply(item.workflow);
   await db.query("UPDATE $id SET definition = $definition", {
     id: new RecordId("configuration", key), definition: JSON.stringify(item.workflow),
+  });
+}
+
+function step(workflow: Workflow, id: string) {
+  const entry = workflow.phases.flatMap(p => p.steps).find(s => s.id === id);
+  if (!entry) throw new Error("Step no longer present");
+  return entry;
+}
+
+export function setModel(db: Surreal, catalog: Catalog, key: string, model?: ModelChoice, occurrence?: string) {
+  return update(db, catalog, key, flow => { (occurrence ? step(flow, occurrence) : flow).model = model; });
+}
+
+export function setTools(db: Surreal, catalog: Catalog, key: string, target: Workflow | PhaseEntry | StepEntry) {
+  return update(db, catalog, key, flow => {
+    if ("step" in target) step(flow, target.id).toolOverrides = target.toolOverrides;
+    else if ("phase" in target) flow.phases.find(p => p.phase === target.phase)!.tools = target.tools;
+    else flow.tools = target.tools;
   });
 }
 

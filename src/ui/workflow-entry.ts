@@ -1,9 +1,11 @@
+import { basename, dirname } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import type { ExtensionContext, ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, ExtensionUIContext, Theme, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { Editor, Input, matchesKey, SelectList } from "@earendil-works/pi-tui";
 import type { ModelChoice, PhaseEntry, StepEntry, Workflow } from "../api.ts";
 import type { Catalog } from "../engine/catalog.ts";
 import { occurrence } from "../engine/workflow.ts";
+import type { Participation } from "../pi/session.ts";
 import { descriptionPreview, frame, inline, listTheme, overlay } from "./popup.ts";
 
 export interface Entry { parent: PhaseEntry; node?: StepEntry }
@@ -37,8 +39,13 @@ export function stepPreview(catalog: Catalog, id: string, theme: Theme, width: n
 }
 
 export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], label: (choice: T) => string,
-  options: { group?: (choice: T) => string; warn?: (choice: T) => boolean; preview?: (choice: T, theme: Theme, width: number) => string[] } = {}) {
-  const { group, preview } = options;
+  options: {
+    group?: (choice: T) => string;
+    style?: (choice: T, theme: Theme, text: string) => string;
+    toggle?: (choice: T) => void;
+    preview?: (choice: T, theme: Theme, width: number) => string[];
+  } = {}) {
+  const { group, preview, toggle } = options;
   const groups = new Map<string | undefined, T[]>();
   for (const choice of choices) {
     const key = group?.(choice);
@@ -49,7 +56,8 @@ export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], lab
     const expanded = new Set<string>();
     const room = tui.terminal.rows - 9 - (preview ? 6 : 0);
     const height = Math.max(1, Math.min(14, room));
-    const hint = group ? "↑↓ Move   → Expand   ← Collapse   Enter Select   Esc Back" : "↑↓ Move   Enter Select   PgUp/PgDn   Esc Back";
+    const hint = toggle ? "↑↓ Move   ←→ Groups   Space Toggle   Enter Apply   Esc Cancel"
+      : group ? "↑↓ Move   → Expand   ← Collapse   Enter Select   Esc Back" : "↑↓ Move   Enter Select   PgUp/PgDn   Esc Back";
     let selected = 0;
     let list: SelectList;
     let rows: { value: string; label: string; header?: string; parent?: number; choice?: T }[];
@@ -65,7 +73,8 @@ export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], lab
         } else if (group && matchesKey(data, "left")) {
           if (row.header) expanded.delete(row.header);
           else if (row.parent !== undefined) selected = row.parent;
-        } else if (matchesKey(data, "enter")) return done(row.choice);
+        } else if (toggle && row.choice !== undefined && matchesKey(data, "space")) toggle(row.choice);
+        else if (matchesKey(data, "enter")) return done(row.choice);
         else list.handleInput(data);
         tui.requestRender();
       },
@@ -81,7 +90,7 @@ export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], lab
           }
           for (const choice of items) {
             const text = inline(label(choice));
-            const name = options.warn?.(choice) ? theme.fg("warning", text) : text;
+            const name = options.style?.(choice, theme, text) ?? text;
             rows.push({ value: String(rows.length), label: (key ? "    " : "") + name, parent, choice });
           }
         }
@@ -132,25 +141,60 @@ export function chooseModel(ctx: ExtensionContext, step: boolean) {
     pair => pair ? modelLabel(pair) : step ? "Use workflow default" : modelLabel());
 }
 
-export async function editEntry(ctx: ExtensionContext, catalog: Catalog, flow: Workflow, { node, parent }: Entry) {
-  const { steps } = parent;
-  if (node) {
-    const title = catalog.steps.get(node.step)?.value.name ?? node.step;
-    const action = await pick(ctx.ui, title, ["Step model", "Remove step"], a => a);
-    if (action === "Remove step") {
-      steps.splice(steps.indexOf(node), 1);
-      return;
-    }
-    if (action === "Step model") {
-      const pair = await chooseModel(ctx, true);
-      if (pair !== undefined) node.model = pair ?? undefined;
-    }
-    return node;
-  }
+function toolGroup({ namespace, sourceInfo }: ToolInfo) {
+  if (namespace?.name.startsWith("mcp__")) return `MCP · ${namespace.name.slice(5)}`;
+  const { source, path } = sourceInfo;
+  if (source === "builtin") return "Pi built-in";
+  if (namespace) return namespace.name;
+  if (source === "inline") return "Inline extensions";
+  if (source !== "local" && source !== "temporary") return source.replace(/^npm:/, "");
+  return basename(path).startsWith("index.") ? basename(dirname(path)) : basename(path);
+}
+
+export async function chooseTools(session: Participation, ctx: ExtensionContext, flow: Workflow, entry?: Entry) {
+  const node = entry?.node;
+  const scope = node ? "Step" : entry ? "Phase" : "Workflow";
+  const target = entry?.parent ?? flow;
+  const tools = session.pi.getAllTools().filter(t => t.exposure !== "hidden" && !session.registered.has(t.name));
+  const defaults = new Set(node ? await session.stepDefaults(ctx, flow, entry.parent.phase, node.id) : []);
+  const overrides = { ...node?.toolOverrides };
+  const additions = new Set(target.tools);
+  const inherited = (name: string) => node && (flow.tools?.includes(name) ? "Workflow" : entry.parent.tools?.includes(name) ? "Phase" : undefined);
+  const enabled = (name: string) => node ? (overrides[name] ?? defaults.has(name)) : additions.has(name);
+  const applied = await pick(ctx.ui, `${scope} tools${node ? "" : " · Additions"}`, tools, t => t.name, {
+    group: toolGroup,
+    style({ name }, theme, text) {
+      const source = inherited(name);
+      if (source) return theme.fg("success", `✓ ${text}`) + theme.fg("dim", `  · ${source}`);
+      return enabled(name) ? theme.fg("success", `✓ ${text}`) : theme.fg("dim", `✕ ${text}`);
+    },
+    toggle({ name }) {
+      if (inherited(name)) return;
+      if (node) {
+        const on = !enabled(name);
+        if (on === defaults.has(name)) delete overrides[name];
+        else overrides[name] = on;
+      } else if (!additions.delete(name)) additions.add(name);
+    },
+  });
+  if (!applied) return;
+  if (node) node.toolOverrides = Object.keys(overrides).length ? overrides : undefined;
+  else target.tools = additions.size ? [...additions] : undefined;
+  return node ?? target;
+}
+
+export function entryAction(ui: ExtensionUIContext, catalog: Catalog, {node, parent}: Entry, editing: boolean) {
+  const title = node ? catalog.steps.get(node.step)?.value.name ?? node.step : catalog.phases.get(parent.phase)?.value.name ?? parent.phase;
+  const commands = node ? ["Step model", "Step tools", ...editing ? ["Remove step"] : []]
+    : [...editing ? ["Add step"] : [], "Phase tools"];
+  return pick(ui, title, commands, a => a);
+}
+
+export async function addStep(ctx: ExtensionContext, catalog: Catalog, flow: Workflow, { steps }: PhaseEntry) {
   const choices = [...catalog.steps.values()].filter(s => s.source === "current");
   const selected = await pick(ctx.ui, "Add step", choices, s => `${s.value.name}  ·  ${s.id}`, {
     group: s => catalog.packages.get(s.owner)!.name,
-    warn: s => importedRoute(catalog, flow, s.id),
+    style: (s, theme, text) => importedRoute(catalog, flow, s.id) ? theme.fg("warning", text) : text,
     preview: (s, theme, width) => details(catalog, flow, s.id, theme, width),
   });
   if (!selected) return;
