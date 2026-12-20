@@ -2,16 +2,13 @@ import assert from "node:assert/strict";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { baseline, observe } from "../src/bundled/v1/git.ts";
-import { completion, inspectTree, intervalMs } from "../src/bundled/v1/implementation.ts";
-import { collect, declaration, drive, plan, repository, sdk, simulate } from "./fixtures.mjs";
-import { loadCatalog, shipped } from "../src/bundled/catalog.ts";
-import { lightweight } from "../src/bundled/v1/lightweight.ts";
+import { baseline, observe } from "../src/bundled/lightweight/git.ts";
+import { completion, inspectTree, intervalMs } from "../src/bundled/lightweight/implementation.ts";
+import { collect, declaration, storedDrive, plan, repository, sdk, simulate, provision, lightweight } from "./fixtures.mjs";
 import { saveTask } from "../src/tasks.ts";
 import { Type } from "typebox";
-import { blocked, implementationStep, record, workerTools } from "../src/bundled/v1/deviations.ts";
-import { implementation } from "../src/bundled/v1/coding.ts";
-import { delegation } from "../src/bundled/v1/tools.ts";
+import { blocked, implementationStep, record } from "../src/bundled/lightweight/deviations.ts";
+import { delegation } from "../src/pi/delegation.ts";
 import { createRequire } from "node:module";
 
 const approved = { ...declaration, status:"JUSTIFIED" };
@@ -19,7 +16,7 @@ const extra = {path:"extra.ts",operation:"create",discrepancy:"Undeclared path"}
 function pendingFixture() {
   const step = implementationStep();
   const state = { deviations:[] };
-  const ctx = {state, phase:implementation, tree:"A", settings:{monitor:true}, prompt:key=>step.prompts[key]};
+  const ctx = {state, tree:"A", settings:{monitor:true}, prompt:key=>step.prompts[key].default};
   const deny = (name, input = {}) => blocked(ctx, {name,input});
   const answer = (id, response, action) => step.tools.foreman_acknowledge.run(ctx, {id,response,explanation:"Consulted worker",...(action ? {action} : {})});
   return {state,ctx,deny,answer,step};
@@ -65,15 +62,15 @@ test("pending read-only worker ceilings end on response, not clearance",{skip:!s
   const {state,ctx,answer,deny}=pendingFixture();
   const id = crypto.randomUUID();
   ctx.toolSource = () => source;
-  const binding = delegation({id,toolSource:ctx.toolSource},workerTools);
+  const binding = delegation({id,toolSource:ctx.toolSource});
   record(state.deviations,"A",[extra]);
-  binding.update(ctx);
+  binding.update({ ctx, step:implementationStep() });
   assert.equal(deny("subagent",{agent:"explorer"}),undefined);
   const captured=current(id);
   const plans = [{},{allowNestedSubagents:true},{tools:["read","subagent","write"]},{tools:["read"]}].map(profile=>resolve({...profile,capabilityCeiling:captured,builtinMcpTools:[]}));
   assert.deepEqual(plans.map(p=>p.fanoutAuthorized),[true,true,true,false]);
   answer(state.deviations[0].id,"NOT_MINE");
-  binding.update(ctx);
+  binding.update({ ctx, step:implementationStep() });
   assert.equal(current(id),undefined);
   const child=resolve({tools:["read","write","bash"], inheritedCapabilityCeiling:captured,builtinMcpTools:[]});
   assert.deepEqual(child.effectiveToolAllowlist,["read"]);
@@ -126,7 +123,7 @@ test("operations and both rename endpoints must match; a clean linked tree canno
 
 test("off or non-Git performs no tracking; every completion, but not ordinary calls, samples", async t => {
   const { cwd, file } = await repository(t);
-  const ctx = {state:{ baselines:[], approvals:[{ book:{files:[]} }] }, settings:{monitor:true,interval:60} };
+  const ctx = {state:{ baselines:[], book:{files:[]} }, settings:{monitor:true,interval:60} };
   const observations = [];
   const check = event => inspectTree(ctx,event,(_,changes)=>observations.push(changes));
   await check("tick");
@@ -149,12 +146,7 @@ test("completion blocks direct and nested writes across two participating Git tr
   const work=await repository(t);
   const linked=join(work.home,"linked");
   await work.git("worktree","add","--detach",linked);
-  const catalog=await loadCatalog(join(work.home,"contributions"),shipped);
-  const d=drive(catalog,lightweight);
-  await collect(d);
-  await d.tool("plan",plan);
-  await d.advance();
-  await d.owner("authorize");
+  const catalog=await provision(work, lightweight);
   const write={name:"write",input:{path:"render.ts",content:"Approved caption"}};
   const nested=[];
   const a=await sdk(work,catalog,{extra:pi=>pi.registerTool({name:"subagent_supervisor",label:"fixture",description:"fixture",parameters:Type.Object({}),
@@ -165,7 +157,12 @@ test("completion blocks direct and nested writes across two participating Git tr
   })});
   const b=await sdk({...work,cwd:linked},catalog);
   t.after(()=>Promise.all([a.session.dispose(),b.session.dispose()]));
-  await a.controller.inProject(a.ctx,(db,project)=>saveTask(db,{...d.run,project,status:"ACTIVE",retired:false}));
+  const d=await storedDrive(a,lightweight);
+  await collect(d);
+  await d.tool("plan",plan);
+  await d.advance();
+  await d.owner("advance-phase");
+  await a.controller.inProject(a.ctx,(db,project)=>saveTask(db,catalog,{...d.run,project,status:"ACTIVE",retired:false}));
   await a.controller.pick(a.ctx,d.run.id);
   await b.controller.pick(b.ctx,d.run.id);
   const attempt=async blocked=>{
@@ -180,7 +177,7 @@ test("completion blocks direct and nested writes across two participating Git tr
   const [refusal]=await simulate(a.session,[{name:completion}]);
   assert.match(refusal.content[0].text,/foreman_acknowledge/);
   const other=await b.controller.refresh(b.ctx,"tick");
-  const {baselines,deviations}=other.task.data;
+  const {baselines,deviations}=other.task.data.lightweight;
   assert.equal(baselines.length,2);
   assert.equal(deviations.length,2);
   assert.ok(deviations.every(d=>d.present));
@@ -193,6 +190,6 @@ test("completion blocks direct and nested writes across two participating Git tr
   await rm(join(work.cwd,"extra.ts"));
   await a.controller.refresh(a.ctx,"tick");
   await work.file("extra.ts","new");
-  assert.equal((await a.controller.refresh(a.ctx,"tick")).task.data.deviations.length,3);
+  assert.equal((await a.controller.refresh(a.ctx,"tick")).task.data.lightweight.deviations.length,3);
   await attempt(true);
 });

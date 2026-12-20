@@ -1,10 +1,11 @@
 import { Type } from "typebox";
-import type { Context, Features, Registration, Step } from "../../api.ts";
-import type { Revision } from "./artifacts.ts";
-import { review, storage } from "./coding.ts";
+import { prompts as declare, type Context, type Registration, type Step } from "../../api.ts";
+import { presentation, reviewView } from "./artifact-views.ts";
+import { artifactTools, type Draft } from "./artifacts.ts";
+import { ref } from "./ids.ts";
 import type { Monitored } from "./deviations.ts";
 import { detail } from "./questionnaire.ts";
-import { empty, readOnly, text, tool } from "./tools.ts";
+import { readOnly, text, tool } from "./tools.ts";
 
 const sequential = "Single sequential loop";
 const free = "Single loop (free review)";
@@ -23,10 +24,10 @@ type Kind = "file" | "requirement" | "decision";
 interface Key { kind: Kind; id: string }
 interface Finding extends Key { verdict: string; reason?: string }
 interface SetOfFindings { strategy: string; findings: Finding[] }
-interface Review { strategy: string; sets: SetOfFindings[] }
+export interface Review { strategy: string; sets: SetOfFindings[] }
 export interface Reviewed extends Monitored { review?: Review }
 
-export function records(revision: Revision) {
+export function records(revision: Draft) {
   const { book } = revision;
   return {
     file: book.files.filter(f => f.status === "JUSTIFIED"),
@@ -34,13 +35,13 @@ export function records(revision: Revision) {
     decision: book.decisions.filter(d => d.status === "JUSTIFIED"),
   };
 }
-function keys(revision: Revision): Key[] {
+function keys(revision: Draft): Key[] {
   const targets = records(revision);
   return (["file", "requirement", "decision"] as const).flatMap(kind => targets[kind].map(({id}) => ({kind,id})));
 }
 function same(a: Key, b: Key) { return a.id === b.id && a.kind === b.kind; }
 function progress(state: Reviewed) {
-  const scope = state.approvals.at(-1)!;
+  const scope = state;
   const required = keys(scope);
   for (const set of state.review!.sets) {
     const missing = required.filter(key => !set.findings.some(r => same(r, key)));
@@ -48,14 +49,14 @@ function progress(state: Reviewed) {
   }
 }
 
-function focus(scope: Revision, key: Key) {
+function focus(scope: Draft, key: Key) {
   const { file, decision, requirement } = records(scope);
   const files = file.filter(f => key.kind === "file" ? f.id === key.id :
     (key.kind === "decision" ? f.decisions : f.requirements).includes(key.id));
-  return { key, files, overview: scope.plan.overview, prd: scope.prd,
+  return { key, files, overview: scope.plan!.overview,
     decisions: decision.filter(d => key.kind === "decision" && d.id === key.id || files.some(f => f.decisions.includes(d.id))),
     requirements: requirement.filter(r => key.kind === "requirement" && r.id === key.id || files.some(f => f.requirements.includes(r.id))),
-    steps: scope.plan.steps.filter(s => s[`${key.kind}s`].includes(key.id)),
+    steps: scope.plan!.steps.filter(s => s[`${key.kind}s`].includes(key.id)),
   };
 }
 
@@ -68,10 +69,10 @@ export function reviewRequest(ctx: Context<Reviewed>) {
   const key = missing[0];
   const assigned = set.strategy === free ? missing : key;
   const context = separate ? `${targeted}:${key.kind}:${key.id}` : set.strategy;
-  const material = separate ? focus(scope, key) : { ...records(scope), plan: scope.plan, prd: scope.prd, findings: set.findings };
+  const material = separate ? focus(scope, key) : { ...records(scope), plan: scope.plan, findings: set.findings };
   return { context, tools: [...readOnly, "foreman_artifacts", "foreman_assess"],
     prompt: [ctx.task.title, ctx.task.description, ...["adherence", "fileReview", "scopeReview", mode].map(k => ctx.prompt(k)),
-      detail({ assigned, material, amendment: scope.justification, deviations: ctx.state.deviations })].join("\n\n") };
+      detail({ assigned, material, deviations: ctx.state.deviations })].join("\n\n") };
 }
 
 export function reviewReport(state: Reviewed) {
@@ -96,43 +97,50 @@ function assess(ctx: Context<Reviewed>, input: Finding) {
   const next = progress(ctx.state);
   if (!next) {
     ctx.interact({ title: "Foreman Review", text: reviewReport(ctx.state), choices: {} });
-    return { outcome: "reported", message: "Review complete" };
+    return { success: true, message: "Review complete" };
   }
   if (next.set !== set || set.strategy === targeted) return { message: "Assessment recorded" };
   return { message: detail(set.strategy === free ? next.missing : next.missing[0]) };
 }
 
 export function reviewStep(): Step<Reviewed> {
+  const notes = artifactTools();
   return {
-    name: "Foreman Review", phase: review, outcomes: ["reported"], prompts,
-    storage: storage(review, ["review"]),
+    name: "Foreman Review", advancement: "automatic", routes: false, prompts: { ...notes.prompts, ...declare(prompts) },
+    artifacts({ state }) {
+      const report = state.review;
+      return [{
+        label: "Review Report", ...presentation(report?.sets.some(set => set.findings.length) ? report : undefined, reviewView),
+        description: "Shows how the implementation matches the approved scope, with findings for files, requirements and architectural decisions.",
+        complete: () => !!report && !progress(state),
+      }];
+    },
+    description: "Compare the implementation with the approved scope. Each review must record a finding for every file, requirement and decision before the report is complete.",
     settings: { autoReview: { label: "Automatic review", initial: true },
       reviewStrategy: { label: "Review strategy", initial: sequential, choices: [sequential, free, targeted, combined] } },
     enter(ctx) {
-      const strategy = String(ctx.settings.reviewStrategy);
-      ctx.state.review = { strategy, sets: (strategy === combined ? [free, targeted] : [strategy]).map(s => ({strategy:s, findings:[]})) };
+      if (ctx.settings.autoReview) begin(ctx);
+      else delete ctx.state.review;
     },
     selection: () => readOnly,
-    agent: reviewRequest,
-    display: ({state}) => ({ Review: reviewReport(state) }),
-    actions: { resume_review: { label: "Continue review", run: () => ({}) } },
-    tools: { foreman_assess: { agentOnly: true, ...tool("Submit or revise one assessment. Supply a reason for each file verdict.", Type.Object({
+    agent: ctx => ctx.state.review ? reviewRequest(ctx) : undefined,
+    actions: {
+      review: { label: "Start Foreman Review", available: ctx => !ctx.state.review, run(ctx) { begin(ctx); return {}; } },
+      resume_review: { label: "Continue review", available: ctx => !!ctx.state.review, run: () => ({}) },
+    },
+    tools: { ...notes.tools, foreman_assess: { agentOnly: true, ...tool("Submit or revise one assessment. Supply a reason for each file verdict.", Type.Object({
       kind: Type.Union([Type.Literal("file"),Type.Literal("requirement"),Type.Literal("decision")]),
       id: text, verdict: text, reason: Type.Optional(text),
     }), assess) } },
   };
 }
 
-export function implementationReview(): Features<Reviewed> {
-  return {
-    display: ({state}): Record<string,string> => state.review ? { Review: reviewReport(state) } : {},
-    actions: { review: { label: "Start Foreman Review", available: ctx => ctx.enabled.has(review), run: () => ({outcome:"review"}) } },
-    tools: { foreman_active_review: tool("Retrieve the selected task's current review. Findings do not change the authorized scope.", empty,
-      ({state}) => ({ message: reviewReport(state) }), ctx => ctx.enabled.has(review) && !!ctx.state.review) },
-  };
+function begin(ctx: Context<Reviewed>) {
+  const strategy = String(ctx.settings.reviewStrategy);
+  ctx.state.review = { strategy, sets: (strategy === combined ? [free, targeted] : [strategy]).map(s => ({strategy:s, findings:[]})) };
 }
 
 export function registerReview(api: Registration) {
-  api.phase(review, { name:"Foreman Review" });
-  api.step(review, reviewStep());
+  api.phase(ref("review"), { name: "Foreman Review" });
+  api.step(ref("review"), reviewStep());
 }

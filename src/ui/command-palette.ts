@@ -1,9 +1,10 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { matchesKey, visibleWidth } from "@earendil-works/pi-tui";
 import type { Participation } from "../pi/session.ts";
-import { actions, start, taskChoices } from "./menu.ts";
-import { taskNavigator } from "./task-navigator.ts";
-import { confirmTask, frame, overlay } from "./popup.ts";
+import { finished } from "../engine/execution.ts";
+import { actions, start } from "./menu.ts";
+import { taskChoices, taskNavigator } from "./task-navigator.ts";
+import { commandRow, confirmTask, frame, inline, overlay } from "./popup.ts";
 
 interface Command {
   label: string;
@@ -17,8 +18,9 @@ export async function commandPalette(session: Participation, ctx: ExtensionConte
   const controls: Command[] = [
     { label: "Create Task", run: view ? undefined : () => start(session, ctx) },
     { label: "Resume Task", run: choices?.resumable.length ? () => taskNavigator(session, ctx, choices) : undefined },
+    { label: "View Current Task", run: view && (() => taskNavigator(session, ctx, undefined, view.task.id)) },
     { label: "Exit Task", run: view && (() => session.disable()) },
-    { label: "Mark Task Complete", run: view?.active.canComplete() ? () => session.maintainTask(ctx, view.task.id, "COMPLETE") : undefined },
+    { label: "Mark Task Complete", run: view && finished(view.task) ? () => session.maintainTask(ctx, view.task.id, "COMPLETE") : undefined },
     { label: "Abandon Task", warning: true, run: view && (async () => {
       const confirmed = await confirmTask(ctx.ui, view.task.title, "abandon");
       if (confirmed) await session.maintainTask(ctx, view.task.id, "ABANDONED");
@@ -27,17 +29,13 @@ export async function commandPalette(session: Participation, ctx: ExtensionConte
   const workflow: Command[] = view ? [...actions(view)].map(([label, id]) => ({
     label, run: () => session.owner(ctx, view.task, id),
   })) : [];
+  if (view?.active.decision()) workflow.unshift({ label: "View pending decision", run: () => session.inspect(ctx, view) });
   const enabled = [...controls, ...workflow].filter(command => command.run);
   const chosen = await ctx.ui.custom<Command | undefined>((tui, theme, _keys, done) => {
     let selected = 0;
     const dim = (text: string) => theme.fg("dim", text);
     function row(command: Command) {
-      const label = command.label.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
-      if (!command.run) return theme.style(`  ✕  ${label}`, { fg: "borderMuted", dim: true });
-      const focused = command === enabled[selected];
-      const text = `${focused ? "  ❯" : "   "}  ${label}`;
-      if (focused) return theme.bold(theme.fg(command.warning ? "warning" : "accent", text));
-      return command.warning ? theme.fg("warning", text) : text;
+      return commandRow(theme, inline(command.label), !!command.run, command === enabled[selected], command.warning);
     }
     return {
       invalidate() {},

@@ -1,93 +1,69 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { loadCatalog } from "../src/bundled/catalog.ts";
 import { activate, configurations, copy, remove, save, updates } from "../src/engine/configurations.ts";
 import { execute } from "../src/engine/execution.ts";
+import { Catalog } from "../src/engine/catalog.ts";
+import { sync, installPackage } from "../src/engine/packages.ts";
 import { withDatabase } from "../src/storage/database.ts";
 import { binding, createTask, readTask } from "../src/tasks.ts";
-import { end, entry, workspace } from "./fixtures.mjs";
+import { sample, workspace } from "./fixtures.mjs";
 
-const env = { cwd: ".", settings: {}, prompts: {} };
-function release(v) {
-  return api => {
-    api.type(`gallery@${v}`, { name: "Gallery", initial: () => ({}) });
-    api.phase(`show@${v}`, { name: "Show" });
-    api.step(`sign@${v}`, { name: "Sign", phase: `show@${v}`, outcomes: ["done"],
-      prompts: { signature: `Signed by version ${v}` },
-      advance: ctx => ({ message: ctx.prompt("signature"), outcome: "done" }),
-    });
-    api.workflow({ id: `print@${v}`, name: "Print", type: `gallery@${v}`,
-      entries: [entry("proof", `sign@${v}`, { done: end })] });
-    api.schema({ id: "gallery", version: v, create: "DEFINE TABLE art SCHEMALESS;",
-      migrations: { 2: "DEFINE FIELD name ON art TYPE option<string>;" } });
-  };
-}
-
-test("deactivation, incomplete drafts, reversible missing code and permanent retirement are distinct", async t => {
-  const { home } = await workspace(t);
-  const catalog = await loadCatalog(join(home, "none"), [release(1)]);
-  await withDatabase(join(home, "db"), async db => {
-    const configs = () => configurations(db, catalog);
-    const create = id => createTask(db, catalog, "project", id, "Print", "new poster", env);
-    const original = (await configs()).get("print@1").workflow;
-    await assert.rejects(save(db, catalog, original, false), /immutable/);
-    await assert.rejects(remove(db, catalog, original.id), /Only user/);
-    const draft = copy(original, "Modified");
-    draft.entries[0].bindings = {};
-    await save(db, catalog, draft, false);
-    await assert.rejects(activate(db, catalog, draft.id, true), /proof.*done/);
-    draft.entries[0].bindings.done = end;
-    await save(db, catalog, draft, true);
-    assert.equal([...(await configs()).values()].filter(c => c.active).length, 2);
-    const task = await create(draft.id);
-    const read = () => readTask(db, "project", task.id);
-    await assert.rejects(save(db, catalog, draft, false), /Save as copy/);
-    await save(db, catalog, copy(draft, "Third"), true);
-    await activate(db, catalog, draft.id, false);
-    await assert.rejects(create(draft.id), /Not available/);
-    assert.deepEqual(binding(await read(), await configs()), draft);
-    const step = catalog.steps.get("sign@1");
-    catalog.steps.delete("sign@1");
-    assert.equal(binding(await read(), await configs()), undefined);
-    assert.match((await configs()).get(draft.id).issues[0], /missing step sign@1/);
-    assert.deepEqual(await read(), task);
-    catalog.steps.set("sign@1", step);
-    assert.deepEqual(binding(task, await configs()), draft);
-    await remove(db, catalog, draft.id);
-    assert.deepEqual(await read(), { ...task, retired: true });
-    assert.equal(binding(await read(), await configs()), undefined);
+const env = {cwd:".", settings:{}, prompts:{}};
+test("deactivation, incomplete workflows, reversible missing code and permanent retirement are distinct", async t => {
+  const work=await workspace(t);
+  const c=await sample(work);
+  await withDatabase(join(work.home,"db"),async db=>{
+    const flow=copy((await configurations(db,c)).get("book").workflow,"Copy");
+    const steps=flow.phases[0].steps.splice(0);
+    await save(db,c,flow);
+    await assert.rejects(activate(db,c,flow.id,true),/at least one step/);
+    flow.phases[0].steps=steps;
+    await save(db,c,flow,true);
+    const task=await createTask(db,c,"p",flow.id,"Example","",env);
+    await assert.rejects(save(db,c,flow),/associated/);
+    await activate(db,c,flow.id,false);
+    await assert.rejects(createTask(db,c,"p",flow.id,"Second","",env),/Not available/);
+    assert.ok(binding(task,await configurations(db,c)));
+    const step=c.steps.get("draft");
+    c.steps.delete("draft");
+    assert.equal(binding(task,await configurations(db,c)),undefined);
+    c.steps.set("draft",step);
+    assert.ok(binding(task,await configurations(db,c)));
+    await remove(db,c,flow.id);
+    assert.equal((await readTask(db,c,"p",task.id)).retired,true);
+    const missing=new Catalog();
+    await assert.rejects(sync(db,missing),/Missing installed package: exhibition/);
+    assert.equal((await configurations(db,c)).get("book").active,true);
   });
 });
 
-test("a retained version runs its own code after migration; only references trigger warnings", async t => {
-  const { home } = await workspace(t);
-  const path = join(home, "db");
-  const dir = join(home, "contributions");
-  const old = await loadCatalog(dir, [release(1)]);
-  const latest = await loadCatalog(dir, [release(2)], [release(1)]);
-  const id = await withDatabase(path, async db => {
-    await updates(db, old);
-    const task = await createTask(db, old, "project", "print@1", "Artwork", "", env);
-    const custom = copy(old.workflows.get(task.workflow).value, "Custom");
-    await save(db, old, custom, true);
-    return task.id;
-  }, old.schemas.values());
-  await withDatabase(path, async db => {
-    const { added, used } = await updates(db, latest);
-    assert.deepEqual(added, ["print@2"]);
-    assert.ok(used.includes("print@1") && used.includes("sign@1"));
-    assert.deepEqual((await updates(db, latest)).added, []);
-    const choices = await configurations(db, latest);
-    assert.deepEqual([...choices.values()].filter(c => c.active).map(c => c.workflow.name).sort(), ["Custom", "Print"]);
-    assert.equal(choices.get("print@1").active, false);
-    const original = await readTask(db, "project", id);
-    const custom = [...choices.values()].find(c => c.source === "user");
-    const fresh = await createTask(db, latest, "project", custom.workflow.id, "Copy", "", env);
-    for (const task of [original, fresh]) {
-      const { result } = await execute(latest, binding(task, choices), task, env, { kind: "advance" });
-      assert.equal(result.message, "Signed by version 1");
-    }
-  }, latest.schemas.values());
-  await withDatabase(join(home, "unused"), async db => assert.deepEqual((await updates(db, latest)).used, []));
+test("archived code remains executable after explicit upgrade and only actual references trigger warnings",async t=>{
+  const {home}=await workspace(t);
+  const c=new Catalog();
+  function release(version) {
+    const key="proof@"+version;
+    return {id:"proof",name:"Proof",version,register(api){
+      api.type(key,{name:"Proof",phases:[key]});
+      api.phase(key,{name:"Proof"});
+      api.step(key,{name:"Version",advancement:"automatic",routes:false,advance:()=>({message:key,success:true})});
+      api.workflow({type:key,id:key,name:"Version",steps:[[key]]});
+    }};
+  }
+  const old=release(1);
+  c.discover(old);
+  await withDatabase(join(home,"db"),async db=>{
+    await installPackage(db,c,old);
+    const pinned=copy((await configurations(db,c)).get("proof@1").workflow,"Pinned");
+    const latest={...release(2),archives:[old]};
+    c.packages.set(latest.id,latest);
+    await installPackage(db,c,latest);
+    assert.deepEqual((await updates(db,c)).used,[]);
+    await assert.rejects(activate(db,c,"proof@1",true),/unavailable/);
+    await save(db,c,pinned,true);
+    assert.deepEqual((await updates(db,c)).used,["proof@1"]);
+    const task=await createTask(db,c,"p",pinned.id,"Proof","",env);
+    const {result}=await execute(c,pinned,task,env,{kind:"advance"});
+    assert.equal(result.message,"proof@1");
+  });
 });

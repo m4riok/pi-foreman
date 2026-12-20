@@ -3,7 +3,6 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { NodeEngine } from "@surrealdb/node";
 import { Surreal, type ConnectionState } from "surrealdb";
-import type { Schema } from "../api.ts";
 import { withFileLock } from "./file-lock.ts";
 import { initialize } from "./migrations.ts";
 
@@ -21,7 +20,7 @@ function embeddedClient(directory: string): Surreal {
 }
 
 export async function withDatabase<T>(
-  path: string, operation: (db: Surreal) => Promise<T>, schemas: Iterable<Schema> = [],
+  path: string, operation: (db: Surreal) => Promise<T>,
 ): Promise<T> {
   const directory = resolve(path);
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -29,7 +28,7 @@ export async function withDatabase<T>(
     const db = embeddedClient(directory);
     try {
       await db.connect("surrealkv:///db");
-      await initialize(db, schemas);
+      await initialize(db);
       return await operation(db);
     } finally {
       await db.close();

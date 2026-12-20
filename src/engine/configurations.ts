@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { RecordId, type Surreal } from "surrealdb";
-import type { Node, Workflow } from "../api.ts";
+import type { ModelChoice, Workflow } from "../api.ts";
 import type { Catalog, Source } from "./catalog.ts";
 import { validate } from "./workflow.ts";
 
@@ -12,32 +12,22 @@ export interface Configuration {
   issues: string[];
 }
 
-interface Stored {
-  key: string;
-  active: boolean;
-  definition?: string;
-  deleted?: boolean;
-}
+interface Stored { active: boolean; definition: string; owner?: string }
 
-/** Resolve bindings independently of availability in the owner's creation menu. */
 export async function configurations(db: Surreal, catalog: Catalog): Promise<Map<string, Configuration>> {
   const [rows, bindings] = await db.query<[Stored[], string[]]>(
-    "SELECT key, active, definition, deleted FROM configuration; SELECT VALUE workflow FROM task;",
+    "SELECT active, definition, owner FROM configuration; SELECT VALUE workflow FROM task;",
   );
-  const stored = new Map(rows.map(row => [row.key, row]));
   const bound = new Set(bindings);
-  const definitions = new Map(catalog.workflows);
-  for (const row of rows) {
-    if (row.deleted) definitions.delete(row.key);
-    else if (row.definition) definitions.set(row.key, { source: "user", value: JSON.parse(row.definition) });
-  }
   const result = new Map<string, Configuration>();
-  for (const [id, { source, value: workflow }] of definitions) {
+  // Keep package workflows ahead of user copies, independently of generated record IDs.
+  for (const row of rows.sort((a,b) => Number(!!b.owner) - Number(!!a.owner))) {
+    const workflow: Workflow = JSON.parse(row.definition);
+    const source = row.owner ? catalog.workflows.get(workflow.id)?.source ?? "archive" : "user";
     const issues = validate(workflow, catalog);
-    const enabled = stored.get(id)?.active ?? source === "current";
-    result.set(id, {
-      workflow, source, issues, associated: bound.has(id),
-      active: source !== "archive" && enabled && issues.length === 0,
+    result.set(workflow.id, {
+      workflow, source, issues, associated: bound.has(workflow.id),
+      active: source !== "archive" && row.active && issues.length === 0,
     });
   }
   return result;
@@ -47,50 +37,47 @@ export function copy(workflow: Workflow, name: string): Workflow {
   return { ...structuredClone(workflow), id: randomUUID(), name };
 }
 
-export async function save(db: Surreal, catalog: Catalog, workflow: Workflow, active: boolean): Promise<void> {
+export async function save(db: Surreal, catalog: Catalog, workflow: Workflow, active?: boolean) {
   const existing = (await configurations(db, catalog)).get(workflow.id);
-  if (existing && existing.source !== "user") throw new Error("Bundled workflows are immutable. Save as copy.");
+  if (existing && existing.source !== "user") throw new Error("Package workflows are immutable. Save as copy.");
   if (existing?.associated) throw new Error("This workflow has associated tasks. Save as copy.");
-  if (active) check(workflow, catalog);
-  await store(db, workflow.id, active, workflow);
+  const enabled = active ?? existing?.active ?? false;
+  if (enabled) check(workflow, catalog);
+  await db.query("UPSERT $id SET active = $active, definition = $definition", {
+    id: new RecordId("configuration", workflow.id), active: enabled, definition: JSON.stringify(workflow),
+  });
 }
 
-function check(workflow: Workflow, catalog: Catalog): void {
+function check(workflow: Workflow, catalog: Catalog) {
   const issues = validate(workflow, catalog);
   if (issues.length) throw new Error(issues.join("\n"));
 }
 
-async function store(db: Surreal, key: string, active: boolean, workflow?: Workflow): Promise<void> {
-  await db.query("UPSERT $id CONTENT { key: $key, active: $active, definition: $definition }", {
-    id: new RecordId("configuration", key), key, active,
-    definition: workflow && JSON.stringify(workflow),
+export async function setModel(db: Surreal, catalog: Catalog, key: string, model?: ModelChoice, occurrence?: string) {
+  const item = (await configurations(db, catalog)).get(key);
+  if (!item) throw new Error(`Workflow unavailable: ${key}`);
+  const target = occurrence ? item.workflow.phases.flatMap(p => p.steps).find(s => s.id === occurrence) : item.workflow;
+  if (!target) throw new Error("Step no longer present");
+  target.model = model;
+  await db.query("UPDATE $id SET definition = $definition", {
+    id: new RecordId("configuration", key), definition: JSON.stringify(item.workflow),
   });
 }
 
-export async function activate(db: Surreal, catalog: Catalog, key: string, active: boolean): Promise<void> {
+export async function activate(db: Surreal, catalog: Catalog, key: string, active: boolean) {
   const item = (await configurations(db, catalog)).get(key);
   if (!item || item.source === "archive") throw new Error(`Workflow unavailable: ${key}`);
   if (active) check(item.workflow, catalog);
-  await store(db, key, active, item.source === "user" ? item.workflow : undefined);
+  await db.query("UPDATE $id SET active = $active", { id: new RecordId("configuration", key), active });
 }
 
-export async function remove(db: Surreal, catalog: Catalog, key: string): Promise<void> {
+export async function remove(db: Surreal, catalog: Catalog, key: string) {
   const item = (await configurations(db, catalog)).get(key);
   if (item?.source !== "user") throw new Error("Only user workflows can be deleted");
   await db.query(`BEGIN TRANSACTION;
     UPDATE task SET retired = true WHERE workflow = $key;
-    UPSERT $id CONTENT { key: $key, deleted: true };
+    DELETE $id;
     COMMIT TRANSACTION;`, { key, id: new RecordId("configuration", key) });
-}
-
-function archivedSteps(nodes: Node[], catalog: Catalog): string[] {
-  return nodes.flatMap(node => {
-    if ("entries" in node) return archivedSteps(node.entries, catalog);
-    const step = catalog.steps.get(node.step);
-    const result = step?.source === "archive" ? [node.step] : [];
-    if (step && catalog.phases.get(step.value.phase)?.source === "archive") result.push(step.value.phase);
-    return result;
-  });
 }
 
 export async function updates(db: Surreal, catalog: Catalog) {
@@ -100,13 +87,13 @@ export async function updates(db: Surreal, catalog: Catalog) {
   for (const { source, workflow, associated } of configs.values()) {
     if (source === "current") current.push(workflow.id);
     if (source === "archive" && associated) used.add(workflow.id);
-    if (source === "user") {
-      if (catalog.types.get(workflow.type)?.source === "archive") used.add(workflow.type);
-      for (const id of archivedSteps(workflow.entries, catalog)) used.add(id);
+    if (source === "user" || associated) {
+      for (const def of catalog.providers(workflow)) if (def.source === "archive") used.add(def.id);
     }
   }
   const [seen] = await db.query<[string[] | undefined]>("SELECT VALUE versions FROM ONLY settings:bundles");
-  const added = seen ? current.filter(id => !seen.includes(id)) : [];
-  if (!seen || added.length) await db.query("UPSERT settings:bundles SET versions = $current", { current });
-  return { added, used: [...used] };
+  const added = current.filter(id => !seen?.includes(id));
+  if (!seen || added.length || current.length !== seen.length) await db.query("UPSERT settings:bundles SET versions = $current", { current });
+  const upgrades = [...catalog.installed].filter(([id, version]) => catalog.packages.get(id)!.version > version).map(([id]) => id);
+  return { added, upgrades, used: [...used] };
 }

@@ -1,21 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Catalog } from "../src/engine/catalog.ts";
-import { planning } from "../src/bundled/v1/coding.ts";
-import { lightweight } from "../src/bundled/v1/lightweight.ts";
-import { initialPlanning, planningFeatures } from "../src/bundled/v1/questionnaire.ts";
-import { deficiencies, registerExaminations } from "../src/bundled/v1/examination.ts";
-import { declaration, drive, justified, mechanism, request } from "./fixtures.mjs";
-
-async function draft() {
-  const catalog = new Catalog();
-  await catalog.register("current", api => {
-    api.type(lightweight.type, { name:"Lightweight", initial:initialPlanning });
-    api.phase(planning, { name:"Planning", ...planningFeatures() });
-    registerExaminations(api, planning);
-  });
-  return drive(catalog, lightweight);
-}
+import { deficiencies } from "../src/bundled/lightweight/examination.ts";
+import { declaration, drive, justified, mechanism, request, lightweight, released } from "./fixtures.mjs";
+const draft = () => drive(released(lightweight),lightweight);
 
 async function confirm(d) {
   await d.advance();
@@ -26,7 +13,7 @@ async function confirm(d) {
   await d.owner("changes");
   await d.advance();
   await d.owner("confirm");
-  assert.deepEqual(d.state.revisions[0].changes[0].proposed, request);
+  assert.equal(d.state.revisions, undefined);
 }
 
 test("ordered collection, model vs owner resolution, independent examinations and consultation", async () => {
@@ -47,7 +34,7 @@ test("ordered collection, model vs owner resolution, independent examinations an
   await d.advance();
   await d.tool("files", {items:[declaration]});
   await d.advance();
-  d.env.prompts.decisions = "Custom check";
+  d.env.prompts['["lightweight","step","lightweight@1/decisions"]:decisions'] = "Custom check";
   assert.match((await d.advance()).result.message, /Custom check/);
   await assert.rejects(d.answer("D2", justified), /current/);
   await assert.rejects(d.answer("D1", { status:"JUSTIFIED",reason:"ok" }), /crossCheck/);
@@ -60,7 +47,7 @@ test("ordered collection, model vs owner resolution, independent examinations an
   await d.answer("F1", justified);
   await d.advance();
   await d.advance();
-  assert.deepEqual(d.run.position,["consult"]);
+  assert.deepEqual(d.view().ctx.step,"lightweight@1/consult");
   await d.tool("decisions", {items:[{...mechanism,id:"D2",how:"Use existing font"}]});
   assert.equal(book.decisions[1].status, "REEXAMINATION_REQUIRED");
   assert.equal(book.decisions[0].status, "JUSTIFIED");
@@ -100,7 +87,7 @@ test("new mechanisms found during file examination and approved requirement impa
     await d.owner(disposition);
   }
   assert.deepEqual(d.state.book.requirements,[proposed]);
-  assert.deepEqual(d.state.revisions[0].changes[0].proposed, request);
+  assert.equal(d.state.revisions, undefined);
   assert.equal(d.state.book.files[0].status,"REEXAMINATION_REQUIRED");
   assert.equal(d.state.book.decisions[1].status,"JUSTIFIED");
   await d.tool("compatibility",{findings:"D2 assumed original text",decisions:["D2"],files:[],reopen:[]});

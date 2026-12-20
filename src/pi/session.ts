@@ -2,23 +2,27 @@ import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Surreal } from "surrealdb";
-import type { SessionBinding, ToolCall, Workflow } from "../api.ts";
+import type { ModelChoice, ToolCall, Workflow } from "../api.ts";
 import type { Catalog } from "../engine/catalog.ts";
-import { configurations } from "../engine/configurations.ts";
-import { activity, execute, type Activity, type Environment, type Request } from "../engine/execution.ts";
+import { configurations, updates } from "../engine/configurations.ts";
+import { activity, enter, execute, type Activity, type Environment, type Request } from "../engine/execution.ts";
 import { withDatabase } from "../storage/database.ts";
 import { locate, resolveProject } from "../storage/project.ts";
 import { binding, createTask, findTask, linkTasks, maintain, readTask, saveTask, type Maintenance, type Task } from "../tasks.ts";
 import { denied, expose, guidance, operations, requestFor, type ToolSpec } from "./tools.ts";
 import { runContext } from "./loops.ts";
-import { menu } from "../ui/menu.ts";
+import { preferences } from "../settings.ts";
+import { sync } from "../engine/packages.ts";
+import { delegation } from "./delegation.ts";
+import { packageBrowser } from "../ui/package-browser.ts";
 import { commandPalette } from "../ui/command-palette.ts";
 import { emptyPopup } from "../ui/popup.ts";
 import { taskNavigator } from "../ui/task-navigator.ts";
+import { workflowBrowser } from "../ui/workflow-browser.ts";
 import { panel, pending } from "../ui/task-panel.ts";
 import { detailsShortcut, type Level, StatusPanel } from "../ui/status.ts";
 
-interface Selection { task?: string; original: string[] }
+interface Selection { task?: string; original: string[]; baseline?: ModelChoice }
 export interface Snapshot { task: Task; workflow: Workflow; active: Activity; env: Environment }
 const entryType = "foreman.participation";
 
@@ -34,7 +38,8 @@ export class Participation {
   private timer?: ReturnType<typeof setInterval>;
   private interval?: number;
   private context?: ExtensionContext;
-  private connection?: SessionBinding<unknown>;
+  private connection?: ReturnType<typeof delegation>;
+  private joined = false;
   private restoreSelection = true;
 
   constructor(pi: ExtensionAPI, catalog: Catalog, home: string) {
@@ -66,7 +71,10 @@ export class Participation {
   }
 
   async storage<T>(operation: (db: Surreal) => Promise<T>): Promise<T> {
-    return withDatabase(this.path, operation, this.catalog.schemas.values());
+    return withDatabase(this.path, async db => {
+      await sync(db, this.catalog);
+      return operation(db);
+    });
   }
 
   async inProject<T>(ctx: ExtensionContext, operation: (db: Surreal, project: string) => Promise<T>) {
@@ -82,57 +90,59 @@ export class Participation {
   private toolSource = (name: string) => this.pi.getAllTools().find(tool => tool.name === name)?.sourceInfo.path;
 
   async environment(db: Surreal, ctx: ExtensionContext): Promise<Environment> {
-    const [stored] = await db.query<[Pick<Environment, "settings" | "prompts"> | undefined]>("SELECT VALUE prefs FROM ONLY settings:preferences");
-    return { cwd: ctx.cwd, tree: this.tree, toolSource: this.toolSource, activeTools: this.pi.getActiveTools(), settings: stored?.settings ?? {}, prompts: stored?.prompts ?? {} };
+    return { cwd: ctx.cwd, tree: this.tree, toolSource: this.toolSource, activeTools: this.pi.getActiveTools(), ...await preferences(db) };
   }
 
-  private async snapshot(db: Surreal, ctx: ExtensionContext, id: string, event?: "tick" | "reopen" | ToolCall): Promise<Snapshot | undefined> {
-    const task = await findTask(db, this.project!, id);
+  private async snapshot(db: Surreal, ctx: ExtensionContext, id: string, event?: "tick" | "reopen" | "join" | ToolCall): Promise<Snapshot | undefined> {
+    const task = await findTask(db, this.catalog, this.project!, id);
     if (!task) return;
     const reopen = event === "reopen";
     const workflow = binding(task, await configurations(db, this.catalog), reopen ? "ABANDONED" : "ACTIVE");
     if (!workflow) return;
     if (reopen) task.status = "ACTIVE";
     const env = await this.environment(db, ctx);
-    const active = activity(this.catalog, workflow, task, env);
-    const observed = await active.step.observe?.(active.ctx, reopen ? "entry" : event ?? "entry");
-    if (reopen || observed) await saveTask(db, task);
+    const reenter = task.reenter;
+    const active = reenter ? enter(this.catalog, workflow, task, env) : activity(this.catalog, workflow, task, env);
+    const joining = event === "join" || reopen || !this.joined;
+    if (joining && active.type.join) {
+      const { task, state, cwd, tree, settings } = active.typeCtx;
+      await active.type.join({ task, state, cwd, tree, settings }, this.host(ctx));
+    }
+    if (reenter) delete task.reenter;
+    const observed = await active.step?.observe?.(active.ctx, joining || reenter ? "entry" : event ?? "entry");
+    if (reopen || observed || reenter || (joining && active.type.join)) await saveTask(db, this.catalog, task);
     return { task, workflow, env, active };
   }
 
   async start(ctx: ExtensionContext, key: string, title: string, description: string) {
     if (this.id) throw new Error("A workflow is already running");
+    let initial: Activity | undefined;
     const task = await this.inProject(ctx, async (db, project) =>
-      createTask(db, this.catalog, project, key, title, description, await this.environment(db, ctx)));
-    return this.pick(ctx, task.id);
+      createTask(db, this.catalog, project, key, title, description, await this.environment(db, ctx), active => { initial = active; }));
+    return this.pick(ctx, task.id, undefined, initial);
   }
 
-  async maintainTask(ctx: ExtensionContext, id: string, action: Maintenance) {
+  async maintainTask(ctx: ExtensionContext, id: string, action: Maintenance, expected?: Task["status"]) {
     await this.inProject(ctx, async (db, project) => {
-      if (action === "COMPLETE") {
-        // Maintenance can target another task without joining it or running its observation hooks.
-        const task = await readTask(db, project, id);
-        const config = (await configurations(db, this.catalog)).get(task.workflow);
-        if (!config || config.issues.length) throw new Error("Task workflow is unavailable");
-        if (task.position.length) {
-          const active = activity(this.catalog, config.workflow, task, await this.environment(db, ctx));
-          if (!active.canComplete()) throw new Error(`Task completion unavailable at ${active.step.name}`);
-        }
-      }
-      await maintain(db, project, id, action);
+      await maintain(db, this.catalog, project, id, action, expected);
     });
-    await this.refresh(ctx);
+    if (action !== "REOPEN") await this.refresh(ctx);
   }
 
-  async pick(ctx: ExtensionContext, id: string, action?: "reopen") {
-    const view = await this.inProject(ctx, db => this.snapshot(db, ctx, id, action));
+  async pick(ctx: ExtensionContext, id: string, action?: "reopen", initial?: Activity) {
+    const view = await this.inProject(ctx, db => this.snapshot(db, ctx, id, action ?? "join"));
     if (!view) throw new Error(`Task ${id} is not resumable`);
+    if (this.selection) await this.disable();
     this.disconnect();
-    this.selection = { task: id, original: this.selection?.original ?? this.pi.getActiveTools() };
+    this.selection = { task: id, original: this.pi.getActiveTools() };
+    if (initial) {
+      view.active.agents.push(...initial.agents);
+      view.active.interactions.push(...initial.interactions);
+    }
     this.pi.appendEntry(entryType, this.selection);
-    this.present(view);
+    await this.present(ctx, view);
     await this.follow(ctx, view);
-    return view;
+    return view.task.initialAgents ? await this.refresh(ctx) ?? view : view;
   }
 
   disconnect() {
@@ -142,12 +152,14 @@ export class Participation {
     this.interval = undefined;
     this.connection?.dispose();
     this.connection = undefined;
+    this.joined = false;
   }
 
-  disable() {
+  async disable() {
     if (!this.selection) return;
     this.disconnect();
     const { original } = this.selection;
+    await this.useModel(this.context!);
     this.pi.setActiveTools(original);
     this.selection = undefined;
     this.pi.appendEntry(entryType, { original });
@@ -158,15 +170,36 @@ export class Participation {
     ctx.ui.notify(text, level);
   }
 
-  private present(view?: Snapshot) {
+  private host(ctx: ExtensionContext) {
+    return { id: ctx.sessionManager.getSessionId(), toolSource: this.toolSource };
+  }
+
+  private async useModel(ctx: ExtensionContext, choice?: ModelChoice) {
+    const selection = this.selection!;
+    const target = choice ?? selection.baseline;
+    if (!target) return;
+    if (choice && !selection.baseline && ctx.model) {
+      selection.baseline = { provider: ctx.model.provider, id: ctx.model.id, thinking: this.pi.getThinkingLevel() };
+      this.pi.appendEntry(entryType, { ...selection });
+    }
+    if (ctx.model?.provider !== target.provider || ctx.model.id !== target.id) {
+      const model = ctx.modelRegistry.find(target.provider, target.id);
+      if (!model || !await this.pi.setModel(model)) throw new Error(`Model unavailable: ${target.provider}/${target.id}`);
+    }
+    if (this.pi.getThinkingLevel() !== target.thinking) this.pi.setThinkingLevel(target.thinking);
+    if (!choice) {
+      delete selection.baseline;
+      this.pi.appendEntry(entryType, { ...selection });
+    }
+  }
+
+  private async present(ctx: ExtensionContext, view?: Snapshot) {
     if (!view) return this.disable();
     if (view.task.id !== this.id) return;
-    this.connection ??= this.catalog.types.get(view.task.type)!.value.connect?.({
-      id: this.context!.sessionManager.getSessionId(),
-      toolSource: this.toolSource,
-    });
-    this.connection?.update(view.active.ctx);
-    const interval = view.active.step.intervalMs?.(view.active.ctx);
+    this.joined = true;
+    this.connection ??= delegation(this.host(ctx));
+    this.connection.update(view.active, this.selection!.original);
+    const interval = view.active.step?.intervalMs?.(view.active.ctx);
     if (interval !== this.interval) {
       clearInterval(this.timer);
       this.interval = interval;
@@ -175,17 +208,18 @@ export class Participation {
         void this.refresh(ctx, "tick").catch(error => this.notify(ctx, String(error), "error"));
       }, interval).unref();
     }
-    const phase = this.catalog.phases.get(view.active.ctx.phase)!.value.name;
+    const phase = view.active.phase?.name ?? (view.task.question || view.task.initialAgents ? "Initialization" : "Workflow finished");
     this.status.show(view, phase);
     this.restoreSelection = expose(this.pi, view.active, view.env, this.selection!.original, this.registered,
       (call, ctx) => this.invoke(ctx, call), this.restoreSelection);
+    await this.useModel(ctx, view.active.entry?.model ?? view.workflow.model);
   }
 
   async refresh(ctx: ExtensionContext, event?: "tick" | ToolCall): Promise<Snapshot | undefined> {
     const id = this.id;
     if (!id) return;
     const view = await this.inProject(ctx, db => this.snapshot(db, ctx, id, event));
-    if (id === this.id) this.present(view);
+    if (id === this.id) await this.present(ctx, view);
     return view;
   }
 
@@ -194,24 +228,29 @@ export class Participation {
   }
 
   private async follow(ctx: ExtensionContext, view: Snapshot) {
-    if (pending(view)) return this.inspect(ctx, view);
-    const queued = [...view.active.agents];
-    const { id } = view.task;
+    const { id, initialAgents } = view.task;
+    if (!initialAgents && pending(view)) return this.inspect(ctx, view);
+    const queued = [...initialAgents ?? view.active.agents];
     let next: Snapshot | undefined = view;
     let previous: string | undefined;
     while (next && this.id === id) {
       const { active, env } = next;
-      const request = queued.shift() ?? active.step.agent?.(active.ctx);
-      if (!request || request.context === previous) break;
+      const scheduled = queued.shift();
+      const request = scheduled ?? active.step?.agent?.(active.ctx);
+      if (!request || (!scheduled && request.context === previous)) break;
       previous = request.context;
       const matches = (current: Snapshot) => current.task.id === id && current.active.step === active.step &&
-        (!active.step.agent || current.active.step.agent?.(current.active.ctx)?.context === request.context);
-      await runContext(ctx, dirname(this.path), request, operations(active, env, true), async call => {
+        (!active.step?.agent || current.active.step?.agent?.(current.active.ctx)?.context === request.context);
+      const prompt = [active.guidance, request.prompt].filter(Boolean).join("\n\n");
+      await runContext(ctx, dirname(this.path), { ...request, prompt }, operations(active, env, true), async call => {
         const current = await this.refresh(ctx, call);
         if (!current || !matches(current)) return "Context finished";
         return this.reason(current, call, true);
       }, call => this.apply(ctx, requestFor(call), call, undefined, matches));
       next = await this.refresh(ctx);
+    }
+    if (initialAgents && next?.task.initialAgents && this.id === id) {
+      await this.apply(ctx, { kind: "initialized" }, undefined, next.task);
     }
   }
 
@@ -234,10 +273,7 @@ export class Participation {
   async inspect(ctx: ExtensionContext, view: Snapshot) {
     if (!ctx.hasUI) return;
     const action = await panel(ctx.ui, view);
-    if (action) {
-      const reason = pending(view)?.optionalReason === action ? await ctx.ui.input("Reason (optional)") : undefined;
-      await this.owner(ctx, view.task, action, { reason });
-    }
+    if (action) await this.owner(ctx, view.task, action);
   }
 
   async owner(ctx: ExtensionContext, shown: Task, name: string, input: Record<string, unknown> = {}) {
@@ -256,27 +292,26 @@ export class Participation {
         if (agent && !agent(view)) throw new Error("Context finished");
         const reason = this.reason(view, call, !!agent);
         if (reason !== undefined) throw new Error(reason);
-        if (call.name === "foreman_complete") {
-          await maintain(db, project, id, "COMPLETE");
-          return { message: "Task complete" };
-        }
         if (call.name === "foreman_link") {
           await linkTasks(db, task, call.input.target as string);
           return { view, message: "Related task linked" };
         }
       }
-      const { active, result } = await execute(this.catalog, workflow, task, env, request);
-      await saveTask(db, task);
-      const next = result.detach ? undefined : active && { ...view, active };
+      const { active, result, announcement } = await execute(this.catalog, workflow, task, env, request);
+      await saveTask(db, this.catalog, task);
+      const next = task.status === "COMPLETE" ? undefined : { ...view, active };
       // Compare owner responses against the committed representation, including omitted optional fields.
-      if (next && pending(next)?.choices && ctx.hasUI) next.task = await readTask(db, project, id);
-      return { view: next, message: result.message };
+      if (next && pending(next)?.choices && ctx.hasUI) next.task = await readTask(db, this.catalog, project, id);
+      return { view: next, message: result.message, announcement };
     });
     if (id !== this.id) return "Task selection changed";
     this.status.clearNotice();
-    this.present(response.view);
+    await this.present(ctx, response.view);
+    if ("announcement" in response && response.announcement) {
+      this.pi.sendMessage({ customType: "foreman.phase", content: response.announcement, display: true });
+    }
     let next = response.view;
-    if (next && (pending(next) || (!agent && (next.active.agents.length || next.active.step.agent)))) {
+    if (next && (pending(next) || (!agent && (next.task.initialAgents || next.active.agents.length || next.active.step?.agent)))) {
       if (agent) await this.inspect(ctx, next);
       else await this.follow(ctx, next);
       next = await this.refresh(ctx);
@@ -291,7 +326,7 @@ export function install(pi: ExtensionAPI, catalog: Catalog, home: string): Parti
     description: "Open Foreman settings",
     handler: (_args, ctx) => emptyPopup(ctx.ui, "Settings", "No settings yet."),
   });
-  function registerScreen(name: string, description: string, open: typeof menu) {
+  function registerScreen(name: string, description: string, open: typeof commandPalette) {
     const show = async (ctx: ExtensionContext) => {
       try { await open(session, ctx); }
       catch (error) { session.notify(ctx, String(error), "error"); }
@@ -302,8 +337,9 @@ export function install(pi: ExtensionAPI, catalog: Catalog, home: string): Parti
   const description = "Open Foreman command palette";
   const palette = registerScreen("foreman", description, commandPalette);
   pi.registerShortcut("f10", { description, handler: palette });
-  registerScreen("foreman-astra-sucks", "Open the original Foreman menu for reference", menu);
-  registerScreen("foreman-tasks", "Browse Foreman tasks by status", taskNavigator);
+  registerScreen("foreman-packages", "Install, upgrade or uninstall Foreman packages", packageBrowser);
+  registerScreen("foreman-tasks", "Browse and manage Foreman tasks", taskNavigator);
+  registerScreen("foreman-workflows", "Browse and edit Foreman workflows", workflowBrowser);
   pi.registerShortcut(detailsShortcut, { description: "Toggle Foreman status details", handler: () => session.status.toggle() });
   pi.on("session_shutdown", () => {
     session.disconnect();
@@ -312,6 +348,10 @@ export function install(pi: ExtensionAPI, catalog: Catalog, home: string): Parti
   pi.on("session_start", async (_event, ctx) => {
     session.status.mount(ctx.ui);
     await session.restore(ctx);
+    const notices = await session.storage(db => updates(db, catalog));
+    if (notices.added.length) session.notify(ctx, `New workflows: ${notices.added.join(", ")}`, "info");
+    if (notices.upgrades.length) session.notify(ctx, `Package upgrades available: ${notices.upgrades.join(", ")}`, "info");
+    if (notices.used.length) session.notify(ctx, `Older versions in use: ${notices.used.join(", ")}`, "warning");
   });
   pi.on("session_tree", async (_event, ctx) => session.restore(ctx));
   pi.on("before_agent_start", async (event, ctx) => {

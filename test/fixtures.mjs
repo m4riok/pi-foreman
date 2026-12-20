@@ -8,8 +8,12 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Catalog } from "../src/engine/catalog.ts";
 import { execute, activity } from "../src/engine/execution.ts";
-import { start } from "../src/engine/workflow.ts";
-import { storesFor } from "../src/tasks.ts";
+import { compose, start } from "../src/engine/workflow.ts";
+import full from "../src/bundled/full/index.ts";
+import lightweight from "../src/bundled/lightweight/index.ts";
+import { installPackage, sync } from "../src/engine/packages.ts";
+import { activate, configurations } from "../src/engine/configurations.ts";
+import { withDatabase } from "../src/storage/database.ts";
 import { install } from "../src/pi/session.ts";
 
 export const root = fileURLToPath(new URL("../", import.meta.url));
@@ -104,34 +108,60 @@ export async function simulate(session, calls = []) {
   return session.agent.state.messages.slice(before).filter(m => m.role === "toolResult");
 }
 
-export async function sample() {
+export function released(...packages) {
   const catalog = new Catalog();
-  await catalog.register("current", api => {
-    exhibition(api);
-    api.step("draft", {
-      name: "Draft", phase: "curation", outcomes: ["ready"],
-      selection: () => ["read", "ls", "parent"],
-      advance: () => ({ outcome: "ready" }),
-    });
-    api.workflow({ id: "book", name: "Book", type: "gallery", entries: [
-      entry("draft", "draft", { ready: next }), entry("publish", "publish", { printed: end }),
-    ] });
-  });
+  for (const pkg of packages) catalog.discover(pkg);
+  catalog.resolve(new Map(packages.map(p => [p.id, p.version])));
   return catalog;
 }
 
-export function drive(catalog, workflow, cwd = ".") {
+export async function provision(work, ...packages) {
+  const catalog = new Catalog();
+  for (const pkg of packages) catalog.discover(pkg);
+  await withDatabase(join(work.home, "db"), async db => {
+    await sync(db,catalog);
+    for (const pkg of packages) await installPackage(db, catalog, pkg);
+    for (const [id, item] of await configurations(db,catalog)) if (item.source === "current") await activate(db,catalog,id,true);
+  });
+  return catalog;
+}
+export { full, lightweight };
+export function sample(work) {
+  return provision(work, {
+    id: 'exhibition', name: 'Exhibition', version: 1,
+    schema: { create: "DEFINE TABLE captions SCHEMALESS;", migrations: {} },
+    data: { initial: () => ({ captions: [] }), read: "SELECT VALUE body FROM ONLY type::record('captions',$task);",
+      write: "UPSERT type::record('captions',$task) SET body = $data;", delete:"DELETE type::record('captions',$task);" },
+    register(api) {
+      exhibition(api);
+      api.step("draft", {
+        name: "Draft", description: "Write captions for the selected artwork.", routes: false, advancement: "automatic",
+        selection: () => ["read", "ls", "parent"],
+        advance: () => ({ success: true }),
+      });
+      api.workflow({ id: "book", name: "Book", type: "gallery", steps: [["draft", "publish"]] });
+    },
+  });
+}
+
+export function drive(catalog, pkg, cwd = ".", workflow = compose(catalog, catalog.workflows.get(pkg.id+"@1/coding").value)) {
   const env = { cwd, settings: {}, prompts: {} };
-  const run = { id: "test", title: "Caption feature", description: "Print captions", type: workflow.type, workflow: workflow.id, position: start(workflow) };
-  run.stores = storesFor(catalog, workflow);
-  run.data = catalog.types.get(workflow.type).value.initial(run);
+  const run = { id: "test", title: "Caption feature", description: "Print captions", type: workflow.type, workflow: workflow.id,
+    status: "ACTIVE", retired: false, position: start(workflow), owners: [pkg.id], data: { [pkg.id]: pkg.data.initial() } };
   const submit = request => execute(catalog, workflow, run, env, request);
   return {
-    run, env, state: run.data, view: () => activity(catalog, workflow, run, env),
+    run, env, workflow, state: run.data[pkg.id], view: () => activity(catalog, workflow, run, env),
     advance: () => submit({kind:"advance"}), answer: (item, answer) => submit({kind:"answer", item, input:answer}),
     tool: (name, input = {}) => submit({kind:"tool", name:`foreman_${name}`, input}),
     owner: (name, input = {}) => submit({kind:"owner", name, input}),
   };
+}
+
+export async function storedDrive(instance, pkg) {
+  const { controller,ctx } = instance;
+  const key = pkg.id+"@1/coding";
+  const config = await controller.storage(async db => (await configurations(db, controller.catalog)).get(key));
+  return drive(controller.catalog,pkg,ctx.cwd,config.workflow);
 }
 
 export const request = { id:"R1", interpretation:"Print captions", source:{quote:"Print captions"} };
@@ -158,16 +188,13 @@ export async function collect(d) {
   await d.advance();
 }
 
-export const end = { action: "end" };
-export const next = { action: "continue" };
-export const entry = (id, step, bindings) => ({ id, step, bindings });
-
 export function exhibition(api) {
-  api.type("gallery", { name: "Exhibition", initial: () => ({ captions: [] }) });
+  api.type("gallery", { name: "Exhibition", phases: ["curation"] });
   api.phase("curation", { name: "Curation" });
   api.step("select", {
-    name: "Select", phase: "curation", outcomes: ["chosen", "skip"],
-    advance: ({ state }) => ({ outcome: state.captions.length ? "chosen" : "skip" }),
+    name: "Select", description: "Choose the artwork to include in the exhibition.", routes: false, advancement: "automatic",
+    advance: ({ state }) => ({ success: !!state.captions.length }),
   });
-  api.step("publish", { name: "Publish", phase: "curation", outcomes: ["printed"] });
+  api.step("publish", { name: "Publish", description: "Print the approved captions.", routes: false, advancement: "automatic",
+    actions: { publish: { label: "Publish", run: () => ({success:true}) } } });
 }

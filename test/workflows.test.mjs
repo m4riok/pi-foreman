@@ -1,19 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
-import { loadCatalog, shipped } from "../src/bundled/catalog.ts";
-import { full } from "../src/bundled/v1/full.ts";
-import { lightweight } from "../src/bundled/v1/lightweight.ts";
 import { controls } from "../src/settings.ts";
-import { actions, menu } from "../src/ui/menu.ts";
-import { sections } from "../src/ui/task-panel.ts";
-import { validate } from "../src/engine/workflow.ts";
-import { collect, drive, plan, request, response, sdk, simulate, workspace } from "./fixtures.mjs";
+import { actions } from "../src/ui/menu.ts";
+import { save } from "../src/engine/configurations.ts";
+import { compose, occurrence, validate } from "../src/engine/workflow.ts";
+import { collect, drive, plan, request, response, sdk, simulate, workspace, provision, released, lightweight, full } from "./fixtures.mjs";
 
 function scriptedPanel(keys = ["\r", "\x1b", "\t\t\r", "\r", "\r", "\x1b"]) {
   const pages = [];
   const uiContext = {
-    setStatus() {}, setWidget() {}, input: async () => "Owner declined",
+    setStatus() {}, setWidget() {}, notify() {}, input: async () => "Owner declined",
     custom: build => new Promise(resolve => {
       const panel = build({terminal:{rows:30},requestRender(){}},{fg:(_,s)=>s},{},resolve);
       pages.push(panel.render(100).join("\n"));
@@ -23,10 +20,18 @@ function scriptedPanel(keys = ["\r", "\x1b", "\t\t\r", "\r", "\r", "\x1b"]) {
   return { uiContext, pages };
 }
 
-for (const workflow of [lightweight,full]) test(`${workflow.name} from owner start through reconsideration, amendment and automatic review`,async t=>{
+test("every bundled step has a capitalized display name and an owner-facing description", async t => {
+  const catalog = released(lightweight, full);
+  for (const [id, {value}] of catalog.steps) {
+    assert.match(value.name, /^\p{Lu}/u, id);
+    assert.match(value.description, /\S/, id);
+  }
+});
+
+for (const workflow of [lightweight,full]) test(`${workflow.name} from owner start through manual advancement, repeat Planning and automatic review`,async t=>{
   const work=await workspace(t);
-  const catalog=await loadCatalog(join(work.home,"contributions"),shipped);
-  assert.deepEqual(validate(workflow,catalog),[]);
+  const catalog=await provision(work,workflow);
+  assert.deepEqual(validate(compose(catalog,[...catalog.workflows.values()][0].value),catalog),[]);
   const {uiContext,pages}=scriptedPanel();
   const a=await sdk(work,catalog,{uiContext});
   const b=await sdk(work,catalog,{uiContext});
@@ -41,51 +46,42 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   };
   const advance=()=>tool("advance");
   const original=a.pi.getActiveTools();
-  const {task}=await a.controller.start(a.ctx,workflow.id,"Caption feature","Print captions");
+  const {task}=await a.controller.start(a.ctx,workflow.id+"@1/coding","Caption feature","Print captions");
   assert.ok(!a.pi.getActiveTools().includes("write"));
   assert.ok(!a.pi.getActiveTools().includes("foreman_complete"));
-  await assert.rejects(a.controller.maintainTask(a.ctx, task.id, "COMPLETE"), /completion unavailable at Discussion/);
+  await assert.rejects(a.controller.maintainTask(a.ctx, task.id, "COMPLETE"), /running workflow/);
   await collect({advance,tool,owner:async name=>{
     assert.equal(name,"confirm");
-    assert.deepEqual((await current()).task.position,["choices"]);
+    assert.equal((await current()).active.ctx.step,workflow.id+"@1/choices");
   },answer:(item,answer)=>tool("answer",{item,answer})});
   if (workflow===full) { await tool("prd",{markdown:"Only approved captions"}); await advance(); }
   else assert.ok(!a.pi.getActiveTools().includes("foreman_prd"));
   const draft={...plan,steps:[...plan.steps,{...plan.steps[0],id:"S2",title:"Verify"}]};
   await tool("plan",draft);
   await advance();
-  assert.match(pages.at(-1),/Implementation approval/);
   const awaiting=await current();
-  assert.equal(awaiting.task.data.approvals.length,0);
-  assert.match(sections(awaiting)["Decision D1"],/Needed for captions[\s\S]*render.ts/);
-  await a.controller.inspect(a.ctx,await current());
-  assert.equal(a.controller.id,undefined);
-  assert.deepEqual(a.pi.getActiveTools(),original);
+  assert.ok(actions(awaiting).has("Advance to Implementation"));
+  assert.equal(pages.length,1);
+  assert.equal(awaiting.task.data[workflow.id].approvals,undefined);
+  assert.deepEqual(a.pi.getActiveTools().filter(n=>!n.startsWith("foreman_")),original);
   actor=b;
   await b.controller.pick(b.ctx,task.id);
-  assert.equal((await current()).task.data.dispositions.at(-1).reason,"Owner declined");
-  await tool("resubmit");
+  await owner("advance-phase");
   assert.ok(b.pi.getActiveTools().includes("write"));
-  for(const id of ["S2","S1"]) await tool("progress",{id,done:true});
-  await owner("amend");
+  for (const id of ["S2","S1"]) await tool("progress",{id,done:true});
+  await owner("planning");
   assert.ok(!b.pi.getActiveTools().includes("write"));
-  await advance();
-  await tool("impact",{discovery:"Paper size",insufficiency:"No size in verification",mechanisms:"Use A4",
-    affected:"S2",completedWork:"Repeat print test",steps:[{id:"S2",reason:"New size",reopen:false}]});
-  await tool("compatibility",{findings:"No other changes",files:[],decisions:[],reopen:[]});
-  for(let i=0;i<4;i++) await advance();
-  if(workflow===full) await advance();
+  assert.match((await current()).active.guidance,/Preserve unaffected/);
+  for (let i=0;i<9;i++) await advance();
+  if (workflow===full) await advance();
   draft.steps[1].verification="Print on A4";
   await tool("plan",draft);
   await advance();
-  assert.match(pages.at(-1),/Amendment approval/);
   const amended=await current();
-  assert.deepEqual(amended.task.data.progress,{S1:true,S2:false});
-  assert.equal(amended.task.data.approvals.length,2);
-  const history=sections(amended);
-  assert.doesNotMatch(history["Approved revision 1"],/Print on A4/);
-  assert.match(history["Approved revision 2"],/Print on A4/);
-  assert.ok(b.pi.getActiveTools().includes("write"));
+  assert.deepEqual(amended.task.data[workflow.id].progress,{S1:true});
+  assert.equal(amended.task.data[workflow.id].approvals,undefined);
+  assert.ok(actions(amended).has("Advance to Implementation"));
+  await owner("advance-phase");
   await tool("progress",{id:"S2",done:true});
   const results=[{kind:"file",id:"F1",verdict:"PASS",reason:"Only captions"},
     {kind:"requirement",id:"R1",verdict:"IMPLEMENTED"},{kind:"decision",id:"D1",verdict:"IMPLEMENTED"}];
@@ -95,53 +91,71 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
     return response(input?[{name:"foreman_assess",input}]:[]);
   });
   await tool("implementation_complete");
+  assert.ok(actions(await current()).has("Advance to Foreman Review"));
+  await owner("advance-phase");
   assert.match(pages.at(-1),/Foreman Review/);
-  assert.ok(b.pi.getActiveTools().includes("foreman_complete"));
-  assert.match(await tool("active_review"),/file F1: PASS/);
-  if(workflow===lightweight) {
-    assert.ok(actions(await current()).has("Start Foreman Review"));
-    const ui={...uiContext,select:async(_title,items)=>items.find(label=>label==="Start Foreman Review")};
-    await menu(b.controller,{...b.ctx,ui});
-    assert.deepEqual((await current()).task.position,["review"]);
-  }
+  assert.ok(!b.pi.getActiveTools().includes("foreman_complete"));
+  assert.deepEqual((await current()).task.position,[]);
+  assert.equal((await current()).task.data[workflow.id].review.sets[0].findings[0].verdict,"PASS");
   assert.equal((await current()).task.status,"ACTIVE");
   assert.deepEqual([...a.errors,...b.errors],[]);
 });
 
+for (const [host, imported] of [[full, lightweight], [lightweight, full]]) {
+  test(`${host.name} Implementation accepts imported Discussion with no plan`, async t => {
+    const work = await workspace(t);
+    const catalog = await provision(work, host, imported);
+    const { controller, ctx, session, pi } = await sdk(work, catalog);
+    t.after(() => session.dispose());
+    const step = imported.id + "@1/discussion";
+    const flow = compose(catalog, {
+      id: "discussion-only", name: "Discussion only", type: host.id + "@1/coding", steps: [[], [step], []],
+    });
+    await controller.storage(db => save(db, catalog, flow, true));
+    await controller.start(ctx, flow.id, "Example", "");
+    const { active } = await controller.refresh(ctx);
+    assert.equal(active.ctx.step, step);
+    assert.deepEqual(active.statuses(), []);
+    assert.ok(pi.getActiveTools().includes("foreman_advance"));
+    assert.ok(!pi.getActiveTools().includes("write"));
+  });
+}
+
 test("loaded user step replaces a bundled contribution and its controls",async t=>{
   const work=await workspace(t);
-  await work.file("contributions/replacement.ts",`export default api => api.step('inspect', {
-    name:'Inspect', phase:'coding@1/implementation', outcomes:['reported'],
-    settings:{method:{label:'Custom method',initial:'paper'}}, advance:()=>({outcome:'reported'})
-  })`);
-  const catalog=await loadCatalog(join(work.home,"contributions"),shipped);
-  const copy=structuredClone(lightweight);
-  copy.entries.find(n=>n.id==="review").step="inspect";
-  copy.entries.find(n=>n.id==="implement").bindings.continue={action:"jump",target:"review"};
+  await work.file("contributions/replacement.ts",`export default {id:'custom', name:'Custom', version:1, register(api) {
+    api.step('inspect', {name:'Inspect', description:'Inspect the implementation.', routes:false, advancement:'automatic',
+      settings:{method:{label:'Custom method',initial:'paper'}}, advance:()=>({success:true})});
+  }}`);
+  const catalog=released(lightweight);
+  await catalog.load(join(work.home,"contributions"));
+  catalog.resolve(new Map([["lightweight",1],["custom",1]]));
+  const copy=compose(catalog,[...catalog.workflows.values()][0].value);
+  copy.phases[2].steps=[occurrence(catalog,copy,"inspect")];
   assert.deepEqual(validate(copy,catalog),[]);
-  const {settings}=controls(catalog,copy);
-  assert.equal(settings.method.initial,"paper");
-  assert.ok(!settings.reviewStrategy && !settings.autoReview);
-  const d=drive(catalog,copy);
+  const groups=controls(catalog,copy);
+  assert.equal(Object.values(groups.get("custom").settings)[0].initial,"paper");
+  assert.ok(!Object.keys(groups.get("lightweight").settings).some(k=>k.endsWith(":reviewStrategy")||k.endsWith(":autoReview")));
+  const d=drive(catalog,lightweight,".",copy);
   await collect(d);
   await d.tool("plan",plan);
   await d.advance();
-  await d.owner("authorize");
-  assert.ok(d.view().canComplete());
+  await d.owner("advance-phase");
   await d.tool("progress",{id:"S1",done:true});
   await d.tool("implementation_complete");
+  await d.owner("advance-phase");
   assert.equal(d.view().step.name,"Inspect");
   await d.advance();
-  assert.deepEqual(d.run.position,["implement"]);
+  assert.deepEqual(d.run.position,[]);
 });
 
 test("owner can approve a requirement revision as presented in the automatic decision panel",async t=>{
   const work=await workspace(t);
-  const catalog=await loadCatalog(join(work.home,"contributions"),shipped);
+  const catalog=await provision(work,lightweight);
   const {uiContext,pages}=scriptedPanel(["\r","\x1b","\r"]);
   const a=await sdk(work,catalog,{uiContext});
   t.after(()=>a.session.dispose());
-  await a.controller.start(a.ctx,lightweight.id,"Titles","Add titles");
+  await a.controller.start(a.ctx,"lightweight@1/coding","Titles","Add titles");
   for(const [name,input] of [["advance"],["requirements",{items:[request]}],["advance"]]) {
     const [result]=await simulate(a.session,[{name:`foreman_${name}`,input}]);
     assert.equal(result.isError,false);
@@ -152,10 +166,10 @@ test("owner can approve a requirement revision as presented in the automatic dec
   assert.equal(submitted.isError,false,JSON.stringify(submitted.content));
   assert.match(pages.at(-1),/Owner requested color/);
   const before=await a.controller.refresh(a.ctx);
-  assert.deepEqual(before.task.data.book.requirements,[request]);
+  assert.deepEqual(before.task.data.lightweight.book.requirements,[request]);
   await a.controller.owner(a.ctx,before.task,"reject");
   const [approved]=await simulate(a.session,[{name:"foreman_revise_requirements",input:{changes}}]);
   assert.equal(approved.isError,false,JSON.stringify(approved.content));
-  assert.deepEqual((await a.controller.refresh(a.ctx)).task.data.book.requirements,[proposed]);
+  assert.deepEqual((await a.controller.refresh(a.ctx)).task.data.lightweight.book.requirements,[proposed]);
   await assert.rejects(a.controller.owner(a.ctx,before.task,"approve"),/Task changed/);
 });

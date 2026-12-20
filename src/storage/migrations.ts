@@ -1,55 +1,33 @@
-import { NotFoundError, type Surreal } from "surrealdb";
-import type { Schema } from "../api.ts";
+import type { Surreal } from "surrealdb";
+import type { Package } from "../api.ts";
 
-export const core: Schema = {
-  id: "core", version: 2,
-  migrations: { 2: "UPDATE task SET status = 'ABANDONED' WHERE status = 'INCOMPLETE';" },
-  create: `DEFINE TABLE project_marker SCHEMALESS;
-    DEFINE TABLE project_remote SCHEMALESS;
-    DEFINE TABLE task SCHEMALESS;
-    DEFINE TABLE related TYPE RELATION IN task OUT task;
-    DEFINE TABLE configuration SCHEMALESS;
-    DEFINE TABLE settings SCHEMALESS;`,
-};
-
-export function schemaDatabase(schema: Schema): string {
-  return schema === core ? "core" : `provider_${Buffer.from(schema.id).toString("hex")}`;
+export function schemaDatabase(id: string) {
+  return `provider_${Buffer.from(id).toString("hex")}`;
 }
 
-async function storedVersion(db: Surreal): Promise<number | undefined> {
-  try {
-    const [version] = await db.query<[number | undefined]>("SELECT VALUE version FROM ONLY foreman_schema:current");
-    return version;
-  } catch (error) {
-    if (error instanceof NotFoundError && error.tableName === "foreman_schema") return undefined;
-    throw error;
-  }
+export async function initialize(db: Surreal) {
+  await db.use({ namespace: "foreman", database: "core" });
+  await db.query(`DEFINE TABLE IF NOT EXISTS project_marker SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS project_remote SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS task SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS related TYPE RELATION IN task OUT task;
+    DEFINE TABLE IF NOT EXISTS configuration SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS installation SCHEMALESS;
+    DEFINE TABLE IF NOT EXISTS settings SCHEMALESS;`);
 }
 
-/** Each provider owns a logical database inside the same embedded store. */
-async function migrate(db: Surreal, schema: Schema): Promise<void> {
-  await db.use({ namespace: "foreman", database: schemaDatabase(schema) });
-  let version = await storedVersion(db);
-  // Retained providers can open a newer compatible schema, never downgrade it.
-  while (version === undefined || version < schema.version) {
-    const to = version === undefined ? schema.version : version + 1;
-    const change = version === undefined ? schema.create : schema.migrations[to];
-    if (change === undefined) throw new Error(`${schema.id}: missing migration to ${to}`);
-    try {
-      await db.query(`BEGIN TRANSACTION;
-        ${change}
-        DEFINE TABLE IF NOT EXISTS foreman_schema SCHEMAFULL;
-        DEFINE FIELD IF NOT EXISTS version ON foreman_schema TYPE int;
-        UPSERT foreman_schema:current SET version = $to;
-        COMMIT TRANSACTION;`, { to });
-    } catch (cause) {
-      throw new Error(`${schema.id}: migration to ${to} failed`, { cause });
+/** Included in the same transaction as the installation record and workflow fixtures. */
+export function migration(pkg: Package, from?: number) {
+  const changes = [`USE DB ${schemaDatabase(pkg.id)};`];
+  if (pkg.schema) {
+    if (from === undefined) changes.push(pkg.schema.create);
+    else for (let to = from + 1; to <= pkg.version; to++) {
+      const sql = pkg.schema.migrations[to];
+      if (sql === undefined) throw new Error(`${pkg.id}: missing migration to ${to}`);
+      changes.push(sql);
     }
-    version = to;
   }
-}
-
-export async function initialize(db: Surreal, schemas: Iterable<Schema>): Promise<void> {
-  for (const schema of schemas) await migrate(db, schema);
-  await migrate(db, core);
+  if (from === undefined && pkg.fixtures) changes.push(pkg.fixtures.install);
+  changes.push("USE DB core;");
+  return changes.join("\n");
 }

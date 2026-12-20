@@ -1,90 +1,222 @@
-import type { AgentRequest, Context, Features, Interaction, Operation, Result, SettingValue, TaskInfo, Workflow } from "../api.ts";
+import type { AgentRequest, Context, Interaction, Operation, Result, TaskInfo, Workflow } from "../api.ts";
+import { declarations, scoped, values, type Preferences } from "../settings.ts";
 import type { Catalog } from "./catalog.ts";
-import { current, route } from "./workflow.ts";
+import { current, nextPhase, route, start } from "./workflow.ts";
 
-export interface Run extends TaskInfo { data: unknown }
-export interface Environment {
+export interface Run extends TaskInfo {
+  data: Record<string, unknown>;
+  repeating?: boolean;
+  waiting?: boolean;
+  question?: Interaction;
+  initialAgents?: AgentRequest[];
+  status: "ACTIVE" | "ABANDONED" | "COMPLETE";
+}
+export interface Environment extends Preferences {
   cwd: string;
   tree?: string;
   toolSource?: Context<unknown>["toolSource"];
   activeTools?: string[];
-  settings: Record<string, SettingValue>;
-  prompts: Record<string, string>;
 }
 export type Request =
+  | { kind: "initialized" }
   | { kind: "advance" }
   | { kind: "answer"; item: string; input: Record<string, unknown> }
   | { kind: "tool" | "owner"; name: string; input: Record<string, unknown> };
 
-/** Resolve on the authoritative position for each operation. Never persist callbacks. */
+type Provider = ReturnType<Catalog["providers"]>[number];
+export const finished = (task: Run) => !task.position.length && !task.question && !task.initialAgents;
+
+/** Each callback sees only its declaring package's data and its own prompt namespace. */
 export function activity(catalog: Catalog, workflow: Workflow, run: Run, env: Environment) {
+  const [phaseId] = run.position;
   const entry = current(workflow, run.position);
-  const step = catalog.steps.get(entry.step)!.value;
-  const type = catalog.types.get(workflow.type)!.value;
-  const phase = catalog.phases.get(step.phase)!.value;
-  const features: Features<unknown>[] = [type, phase, step];
-  const settings: Record<string, SettingValue> = {};
-  const prompts: Record<string, string> = {};
-  const providers = catalog.providers(workflow);
-  for (const feature of providers.features) {
-    for (const [key, setting] of Object.entries(feature.settings ?? {})) {
-      settings[key] = env.settings[key] ?? setting.initial;
-    }
-    Object.assign(prompts, feature.prompts);
-  }
+  const type = catalog.types.get(workflow.type)!;
+  const phase = catalog.phases.get(phaseId);
+  const step = entry && catalog.steps.get(entry.step);
   const interactions: Interaction[] = [];
   const agents: AgentRequest[] = [];
-  const ctx: Context<unknown> = {
-    task: run, cwd: env.cwd, tree: env.tree, toolSource: env.toolSource, activeTools: env.activeTools ?? [], state: run.data, step: entry.step, phase: step.phase, settings, enabled: providers.enabled,
-    prompt(key) {
-      if (!Object.hasOwn(prompts, key)) throw new Error(`Unknown prompt: ${key}`);
-      return env.prompts[key] ?? prompts[key];
-    },
-    interact: request => interactions.push(request),
-    runAgent: request => agents.push(request),
+  let destination: { position: string[]; repeat: boolean } | undefined;
+  function context(provider: Provider, within = phase, routing = false): Context<unknown> {
+    const { owner, scope } = provider;
+    const prompts = declarations(catalog, provider);
+    return {
+      task: run, cwd: env.cwd, tree: env.tree, toolSource: env.toolSource, activeTools: env.activeTools ?? [],
+      state: run.data[owner], phase: within?.id, step: entry?.step, repeating: !!run.repeating,
+      settings: values(provider, env), typeSettings: values(type, env), phaseSettings: values(within, env),
+      prompt(key) {
+        if (!Object.hasOwn(prompts, key)) throw new Error(`Unknown prompt: ${scope}:${key}`);
+        return env.prompts[scoped(scope, key)] ?? prompts[key].default;
+      },
+      interact: request => interactions.push(request), runAgent: request => agents.push(request),
+      ...(routing ? { routeTo(id: string, repeat = false) {
+        const position = route(workflow, id);
+        destination = { position, repeat: repeat || (position[0] === phaseId && !!run.repeating) };
+      } } : {}),
+    };
+  }
+  function artifacts(id: string) {
+    const container = workflow.phases.find(p => p.phase === id)!;
+    const parent = catalog.phases.get(id);
+    if (!parent || !container.steps.length) return [];
+    const contributors = new Set([parent, ...container.steps.map(s => catalog.steps.get(s.step))]);
+    return [...contributors].flatMap(p => p?.value.artifacts?.(context(p, parent)) ?? []);
+  }
+  const typeCtx = context(type, phase, finished(run));
+  const phaseCtx = phase && context(phase);
+  const ctx = step ? context(step, phase, step.value.routes === true) : phaseCtx ?? typeCtx;
+  const next = phase && nextPhase(workflow, phaseId);
+  const nextName = next && catalog.phases.get(next.phase)!.value.name;
+  const guidance = [phase?.value.guidance && phaseCtx?.prompt("guidance"), run.repeating && phaseCtx?.prompt("repeat"),
+    step?.value.guidance && ctx.prompt("guidance")].filter(Boolean).join("\n\n");
+  return {
+    ctx, typeCtx, type: type.value, phase: phase?.value, step: step?.value, entry, agents, interactions, guidance,
+    get waiting() { return run.waiting; },
+    actions: step?.value.actions ?? (finished(run) ? type.value.after : undefined),
+    decision: () => run.question ?? step?.value.decision?.(ctx) ?? interactions[0],
+    statuses: () => [type.value.status?.(typeCtx), phaseCtx && phase?.value.status?.(phaseCtx), step?.value.status?.(ctx)]
+      .filter((s): s is string => !!s),
+    phaseEnd: () => context(phase!, phase, true), destination: () => destination, artifacts, context,
+    navigation: !run.question && !entry && phase && nextName ? {
+      phase: phase.value.name, next: nextName,
+      repeatStep: workflow.phases.find(p => p.phase === phaseId)?.steps[0]?.id,
+    } : undefined,
   };
-  return { ctx, step, features, interactions, agents, canComplete: () => type.canComplete?.(ctx) ?? true };
 }
-
 export type Activity = ReturnType<typeof activity>;
+
+/** Read-only projection. No hooks, decisions or step entry on inspection. */
+export function inspectTask(catalog: Catalog, workflow: Workflow, run: Run, env: Environment) {
+  const view = activity(catalog, workflow, run, env);
+  const pages = [...view.type.pages?.(view.typeCtx) ?? []];
+  for (const { phase, steps } of workflow.phases) {
+    const parent = catalog.phases.get(phase);
+    if (!parent || !steps.length) continue;
+    for (const p of new Set([parent, ...steps.map(s => catalog.steps.get(s.step))])) {
+      if (p?.value.pages) pages.push(...p.value.pages(view.context(p, parent)));
+    }
+  }
+  return { pages, artifacts: workflow.phases.flatMap(p => view.artifacts(p.phase)) };
+}
 
 export function available<T extends Operation<unknown>>(ctx: Context<unknown>, operation?: T): operation is T {
   return !!operation && (!operation.available || operation.available(ctx));
 }
 
-async function respond({ ctx, step, features }: Activity, request: Request): Promise<Result> {
-  const item = step.guide?.current(ctx);
+async function respond({ ctx, step, actions }: Activity, request: Exclude<Request, { kind: "initialized" }>): Promise<Result> {
+  const item = step?.guide?.current(ctx);
   if (request.kind === "answer") {
-    if (!step.guide || !item || item.id !== request.item) throw new Error("Not the current guided item");
+    if (!step?.guide || !item || item.id !== request.item) throw new Error("Not the current guided item");
     step.guide.submit(ctx, item, request.input);
     return {};
   }
   if (request.kind === "advance") {
     if (item) return { message: item.instructions };
-    if (!step.advance) throw new Error(`${step.name}: advancement requires a contributed action`);
+    if (!step?.advance) throw new Error("This step requires a contributed action");
     return step.advance(ctx);
   }
-  for (const provider of features) {
-    const operation = request.kind === "owner" ? provider.actions?.[request.name] : provider.tools?.[request.name];
-    if (available(ctx, operation)) return operation.run(ctx, request.input);
-  }
-  throw new Error(`${request.name} unavailable at ${step.name}`);
+  const op = request.kind === "owner" ? actions?.[request.name] : step?.tools?.[request.name];
+  if (available(ctx, op)) return op.run(ctx, request.input);
+  throw new Error(`${request.name} unavailable at ${step?.name ?? "this position"}`);
 }
 
-/** Call inside the state update; service queued UI and agent requests only after commit. */
-export async function execute(catalog: Catalog, workflow: Workflow, run: Run, env: Environment, request: Request) {
-  const before = activity(catalog, workflow, run, env);
-  const result = await respond(before, request);
-  if (result.outcome === undefined) return { result, active: before };
-  if (!before.step.outcomes.includes(result.outcome)) {
-    throw new Error(`${before.step.name}: undeclared outcome ${result.outcome}`);
+/** A route from enter replaces this position before observation or tool exposure. */
+export function enter(catalog: Catalog, workflow: Workflow, run: Run, env: Environment) {
+  for (;;) {
+    const active = activity(catalog, workflow, run, env);
+    active.step?.enter?.(active.ctx);
+    const target = active.destination();
+    if (!target) return active;
+    run.repeating = target.repeat;
+    run.position = target.position;
   }
-  run.position = route(workflow, run.position, result.outcome);
-  if (!run.position.length) return { result, active: undefined };
-  const active = activity(catalog, workflow, run, env);
-  active.step.enter?.(active.ctx);
-  await active.step.observe?.(active.ctx, "entry");
-  active.interactions.unshift(...before.interactions);
-  active.agents.unshift(...before.agents);
-  return { result, active };
+}
+
+/** Phase-end and initialization questions suspend execution at their boundary, including across sessions. */
+export async function execute(catalog: Catalog, workflow: Workflow, run: Run, env: Environment, request: Request | { kind: "initialize" }) {
+  const resolve = () => activity(catalog, workflow, run, env);
+  const before = resolve();
+  let result: Result = {};
+  let announcement: string | undefined;
+  const [phaseId, occurrence] = run.position;
+  const parent = workflow.phases.find(p => p.phase === phaseId);
+  const answer = request.kind === "owner" ? request.name : undefined;
+  const done = () => ({ active: before, result, announcement });
+  async function move(position: string[], repeat = false) {
+    run.position = position;
+    delete run.question;
+    delete run.waiting;
+    run.repeating = repeat;
+    const active = enter(catalog, workflow, run, env);
+    await active.step?.observe?.(active.ctx, "entry");
+    active.interactions.unshift(...before.interactions);
+    active.agents.unshift(...before.agents);
+    if (active.navigation) {
+      const { phase, next, repeatStep } = active.navigation;
+      const repeat = repeatStep ? ` or repeat ${phase}` : "";
+      announcement = `${phase} is complete. Review the artifacts and discuss them here. Use /foreman to advance to ${next}${repeat}.`;
+    }
+    return { active, result, announcement };
+  }
+  function complete() {
+    run.status = "COMPLETE";
+    return move([]);
+  }
+  function ask(question: Interaction) {
+    run.question = question;
+    const active = resolve();
+    active.agents.push(...before.agents);
+    return { active, result, announcement };
+  }
+  if (request.kind === "initialized") {
+    delete run.initialAgents;
+    return run.question ? ask(run.question) : move(start(workflow));
+  }
+  if (run.question && (!answer || !Object.hasOwn(run.question.choices, answer))) throw new Error("Answer the pending decision first");
+  if (request.kind === "initialize" || (run.question && !parent)) {
+    const question = await before.type.initialization?.run(before.typeCtx, answer);
+    // Pi drains these requests outside the store lock, before any step is active.
+    if (before.agents.length) {
+      run.initialAgents = before.agents;
+      run.question = question || undefined;
+      return { active: resolve(), result, announcement };
+    }
+    if (question) return ask(question);
+    return move(start(workflow));
+  }
+  if (before.navigation) {
+    if (answer === "advance-phase") return move(start(workflow, phaseId));
+    const { repeatStep } = before.navigation;
+    if (answer === "repeat-phase" && repeatStep) return move([phaseId, repeatStep], true);
+    throw new Error(repeatStep ? "Choose Advance or Repeat" : "Choose Advance");
+  }
+  if (!run.question) {
+    if (!run.waiting) {
+      result = await respond(before, request);
+      const target = before.destination();
+      if (target) return move(target.position, target.repeat);
+      if (result.completeTask) return complete();
+      if (result.failure === "repeat") return move(run.position, run.repeating);
+      if (result.failure === "wait" || (result.success && before.step?.advancement === "manual")) {
+        run.waiting = true;
+        return done();
+      }
+      if (!result.success) return done();
+    } else if (answer !== "advance-step") throw new Error("Waiting for manual advancement");
+    const next = parent!.steps[parent!.steps.findIndex(s => s.id === occurrence) + 1];
+    if (next) return move([phaseId, next.id], run.repeating);
+    run.position = [phaseId];
+    delete run.waiting;
+  }
+  const boundary = resolve();
+  const artifacts = boundary.artifacts(phaseId);
+  const outcome = await boundary.phase!.end?.(boundary.phaseEnd(), { artifacts, complete: artifacts.every(a => a.complete()), answer });
+  before.interactions.push(...boundary.interactions);
+  before.agents.push(...boundary.agents);
+  const target = boundary.destination();
+  if (target) return move(target.position, target.repeat);
+  if (outcome === "complete") return complete();
+  if (outcome === "repeat") return move([phaseId, parent!.steps[0].id], true);
+  if (outcome === "advance") return move(start(workflow, phaseId));
+  if (outcome) return ask(outcome);
+  return move(nextPhase(workflow, phaseId) ? [phaseId] : []);
 }

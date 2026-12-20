@@ -1,8 +1,8 @@
 import { Type } from "typebox";
-import type { Registration } from "../../api.ts";
-import { amendment, configuration, planning, registerType } from "./coding.ts";
-import { drafting, settled, type Draft } from "./artifacts.ts";
-import { registerPlanningStep } from "./examination.ts";
+import { prompt, type Registration } from "../../api.ts";
+import { settled } from "./artifacts.ts";
+import { markdown, presentation } from "./artifact-views.ts";
+import { registerPlanningStep, redirect } from "./examination.ts";
 import { writing } from "./prompts.ts";
 import { text, tool } from "./tools.ts";
 
@@ -17,23 +17,21 @@ export const prdPrompt = `Write one free-form Markdown PRD from confirmed requir
 ## Acceptance scenarios: reference requirement IDs and use Given/When/Then where helpful
 ${writing}`;
 
-export function registerPrd(api: Registration, phase: string) {
-  registerPlanningStep<Draft>(api, phase, "prd", {
-    name: "Product requirements", ...drafting("prd", prdPrompt),
+export function registerPrd(api: Registration) {
+  registerPlanningStep(api, "prd", {
+    name: "Product requirements", routes: true, guidance: prompt(prdPrompt),
+    artifacts: ({state}) => [{
+      label: "PRD", ...presentation(state.prd, markdown), complete: () => !!state.prd?.trim(),
+      description: "Product requirements, observable behavior and acceptance criteria.",
+    }],
+    description: "Turn confirmed requirements and settled decisions into a Markdown PRD with observable behavior and acceptance criteria. Submit the document before planning implementation.",
     tools: { foreman_prd: tool("Submit one Markdown PRD.", Type.Object({ markdown: text }), ({state}, input) => {
       state.prd = input.markdown;
       return {};
     }, settled) },
     advance(ctx) {
-      if (!settled(ctx)) return { outcome: "revise" };
-      return ctx.state.prd ? { outcome: "prepared" } : { message: "Missing PRD" };
+      if (!settled(ctx)) return redirect(ctx, "consult");
+      return ctx.state.prd ? { success: true } : { message: "Missing PRD" };
     },
   });
-}
-
-export const full = configuration("full", "Full", ["prd", "plan"]);
-export function registerFull(api: Registration) {
-  registerType(api, full);
-  registerPrd(api, planning);
-  registerPrd(api, amendment);
 }

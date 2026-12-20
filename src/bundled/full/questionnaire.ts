@@ -1,7 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
 import { Type, type Static } from "typebox";
-import type { Context, Features, OwnerAction } from "../../api.ts";
-import { amendment } from "./coding.ts";
-import { empty, ids, investigationSettings, investigationTools, launchCheck, selection, text, tool } from "./tools.ts";
+import type { Context, OwnerAction, Step } from "../../api.ts";
+import type { Plan } from "./artifacts.ts";
+import { empty, ids, readOnly, selection, text, tool } from "./tools.ts";
 import { planningPrompts } from "./prompts.ts";
 
 const source = Type.Union([Type.Object({ quote: text }), Type.Object({ document: text })]);
@@ -41,16 +42,17 @@ export interface Questionnaire {
 }
 export interface Planning {
   book: Questionnaire;
-  revisions: Array<{ changes: Proposal[]; disposition: string }>;
+  plan?: Plan;
+  progress: Record<string, boolean>;
   proposals: Proposal[];
   rejected: Array<Decision | Declaration>;
 }
 export function initialPlanning(): Planning {
   return { book: { confirmed: false, requirements: [], choices: [], decisions: [], files: [], compatibilityDue: false, assessments: [] },
-    revisions: [], proposals: [], rejected: [] };
+    progress: {}, proposals: [], rejected: [] };
 }
 export const detail = (value: unknown) => JSON.stringify(value, null, 2);
-export const at = (ctx: Context<unknown>, name: string) => ctx.step.endsWith(`/${name}`);
+export const at = (ctx: Context<unknown>, name: string) => ctx.step?.endsWith(`/${name}`) === true;
 export const outstanding = (r: Examined) => r.status === "PENDING" || r.status === "REEXAMINATION_REQUIRED";
 export const active = (r: Examined) => r.status !== "REJECTED";
 export function byId<T extends { id: string }>(list: T[], id: string): T {
@@ -64,7 +66,9 @@ function replace<T extends { id: string }>(list: T[], record: T) {
   else list[index] = record;
 }
 
-export function invalidate(book: Questionnaire, decisions: string[], files: string[]) {
+export function invalidate(state: Planning, decisions: string[], files: string[], requirements: string[] = []) {
+  const { book } = state;
+  const affected = new Set(files);
   for (const id of decisions) {
     const item = byId(book.decisions, id);
     if (active(item) && !outstanding(item)) item.status = "REEXAMINATION_REQUIRED";
@@ -74,9 +78,13 @@ export function invalidate(book: Questionnaire, decisions: string[], files: stri
   }
   for (const id of files) byId(book.files, id);
   for (const file of book.files) {
-    if (active(file) && !outstanding(file) && (files.includes(file.id) || file.decisions.some(id => decisions.includes(id)))) {
-      file.status = "REEXAMINATION_REQUIRED";
-    }
+    if (!active(file) || (!affected.has(file.id) && !file.decisions.some(id => decisions.includes(id)))) continue;
+    affected.add(file.id);
+    if (!outstanding(file)) file.status = "REEXAMINATION_REQUIRED";
+  }
+  for (const step of state.plan?.steps ?? []) {
+    if (step.requirements.some(id => requirements.includes(id)) || step.decisions.some(id => decisions.includes(id)) ||
+        step.files.some(id => affected.has(id))) delete state.progress[step.id];
   }
 }
 
@@ -94,12 +102,12 @@ function propose(book: Questionnaire, change: Static<typeof proposal>): Proposal
 
 function decide(state: Planning, disposition: string) {
   const { book, proposals } = state;
-  state.revisions.push(structuredClone({ changes: proposals, disposition }));
   if (disposition === "approve") {
     for (const { id, proposed, decisions, files } of proposals) {
+      if (isDeepStrictEqual(proposed, book.requirements.find(r => r.id === id))) continue;
       if (proposed) replace(book.requirements, proposed);
       else book.requirements = book.requirements.filter(r => r.id !== id);
-      invalidate(book, decisions, files);
+      invalidate(state, decisions, files, [id]);
     }
     book.compatibilityDue = true;
   }
@@ -107,34 +115,25 @@ function decide(state: Planning, disposition: string) {
   return { message: `Requirement revision: ${disposition}` };
 }
 
-export function revise<T extends Examined>(records: T[], item: Omit<T, keyof Examined> & { id: string }): void {
+export function revise<T extends Examined>(records: T[], item: Omit<T, keyof Examined> & { id: string }): boolean {
   const old = records.find(r => r.id === item.id);
   if (old?.status === "REJECTED") throw new Error(`Rejected record retained: ${item.id}. Use a new ID.`);
+  if (old) {
+    const { status, reason, crossCheck, ...fields } = old;
+    if (isDeepStrictEqual(fields, item)) return false;
+  }
   replace(records, { ...item, status: old && old.status !== "PENDING" ? "REEXAMINATION_REQUIRED" : "PENDING" } as T);
+  return true;
 }
 
 function editing(ctx: Context<Planning>) {
-  return !["discussion", "requirements", "confirmation", "choices", "architecture", "files", "approval"].some(name => at(ctx, name));
+  return !["discussion", "requirements", "confirmation", "choices", "architecture", "files"].some(name => at(ctx, name));
 }
 function canEdit(ctx: Context<Planning>, name: string) {
   return !ctx.state.proposals.length && (editing(ctx) || at(ctx, name));
 }
 
-export function questionnairePages(state: Planning) {
-  const {book} = state;
-  const files = book.files.filter(active);
-  const decisions = book.decisions.filter(active).map(decision => [
-    `Decision ${decision.id}`, detail({ decision, files: files.filter(file => file.decisions.includes(decision.id)) }),
-  ]);
-  return {
-    Requirements: detail(book.requirements), Choices: detail(book.choices),
-    ...Object.fromEntries(decisions), Files: detail(files),
-    Rejected: detail(state.rejected), "Requirement history": detail(state.revisions),
-    Compatibility: detail(book.assessments),
-  };
-}
-
-export function planningFeatures(): Features<Planning> {
+export function planningFeatures(): Pick<Step<Planning>, "actions" | "selection" | "workerTools" | "decision" | "tools" | "settings"> {
   const actions: Record<string, OwnerAction<Planning>> = {};
   const choices = { approve: "Approve", reject: "Reject", revise: "Request revision" };
   for (const [id, label] of Object.entries(choices)) {
@@ -142,14 +141,9 @@ export function planningFeatures(): Features<Planning> {
       run: ctx => decide(ctx.state, id) };
   }
   return {
-    prompts: planningPrompts, settings: investigationSettings, actions,
-    display: ({state}) => questionnairePages(state),
-    selection: (ctx, original, call) => call && launchCheck(ctx, call.name)
-      ? [call.name] : selection(investigationTools(ctx)!, [...original, ...ctx.activeTools]),
-    guidance(ctx) {
-      return [ctx.prompt("delegation"), ctx.phase === amendment && ctx.prompt("amendment"),
-        ctx.state.book.compatibilityDue && ctx.prompt("compatibility")].filter(Boolean).join("\n");
-    },
+    actions, settings: { planningTools: { label: "Planning tools", initial: readOnly, tools: true } },
+    selection: (ctx, original) => selection(ctx.settings.planningTools as string[], [...original, ...ctx.activeTools]),
+    workerTools: ctx => [...ctx.settings.planningTools as string[], "subagent"],
     decision: ({state}) => state.proposals.length ? {
       title: "Requirement revisions", text: detail(state.proposals), choices,
     } : undefined,
@@ -161,7 +155,7 @@ export function planningFeatures(): Features<Planning> {
       foreman_revise_requirements: tool(planningPrompts.revisions, Type.Object({ changes: Type.Array(proposal, { minItems: 1 }) }), (ctx, {changes}) => {
         ctx.state.proposals = changes.map(change => propose(ctx.state.book, change));
         return {};
-      }, ctx => ctx.state.book.confirmed && !ctx.state.proposals.length && !at(ctx, "approval")),
+      }, ctx => ctx.state.book.confirmed && !ctx.state.proposals.length),
       foreman_choices: tool(planningPrompts.choices, Type.Object({ items: Type.Array(choice) }), (ctx, {items}) => {
         for (const item of items) replace(ctx.state.book.choices, { id: item.id, question: item.question, status: "OPEN" });
         return {};
@@ -186,8 +180,7 @@ export function planningFeatures(): Features<Planning> {
         const {book} = ctx.state;
         for (const item of items) {
           for (const id of item.requirements) byId(book.requirements, id);
-          revise(book.decisions, item);
-          invalidate(book, [item.id], []);
+          if (revise(book.decisions, item)) invalidate(ctx.state, [item.id], []);
         }
         if (editing(ctx)) book.compatibilityDue = true;
         return {};
@@ -198,21 +191,21 @@ export function planningFeatures(): Features<Planning> {
           if (item.operation === "rename" && !item.destination) throw new Error(`Missing destination for ${item.path}`);
           for (const id of item.requirements) byId(book.requirements, id);
           for (const id of item.decisions) byId(book.decisions, id);
-          revise(book.files, item);
+          if (revise(book.files, item)) invalidate(ctx.state, [], [item.id]);
         }
         if (editing(ctx)) book.compatibilityDue = true;
         return {};
       }, ctx => canEdit(ctx, "files")),
       foreman_compatibility: tool(planningPrompts.compatibility, Type.Object({ findings: text, decisions: ids, files: ids, reopen: ids }), (ctx, input) => {
         const {book} = ctx.state;
-        invalidate(book, input.decisions, input.files);
+        invalidate(ctx.state, input.decisions, input.files);
         for (const id of input.reopen) byId(book.choices, id).status = "OPEN";
         book.assessments.push(input.findings);
         book.compatibilityDue = false;
         return {};
       }, ctx => editing(ctx) && !ctx.state.proposals.length),
-      foreman_questionnaire: tool("Read the current questionnaire, rejected records and requirement history.", empty,
-        ({state}) => ({ message: detail({ questionnaire: state.book, history: state.revisions, rejected: state.rejected }) })),
+      foreman_questionnaire: tool("Read the current questionnaire, rejected records.", empty,
+        ({state}) => ({ message: detail({ questionnaire: state.book, rejected: state.rejected }) })),
     },
   };
 }

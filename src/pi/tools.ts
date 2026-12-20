@@ -3,12 +3,7 @@ import { Type, type TSchema } from "typebox";
 import type { ToolCall } from "../api.ts";
 import { available, type Activity, type Environment, type Request } from "../engine/execution.ts";
 
-export const instructions = {
-  foreman_complete: "Never call this tool unless the owner has explicitly instructed you to mark the task complete.",
-  foreman_link: "Link this task to the task ID identified by the owner as related work.",
-  foreman_advance: "Request advancement of the current workflow step after satisfying its requirements.",
-  foreman_answer: "Submit an answer for the current guided item using its exact ID.",
-};
+import { instructions } from "../settings.ts";
 
 export interface ToolSpec { description: string; parameters: TSchema }
 const empty = Type.Object({});
@@ -17,16 +12,17 @@ const answer = Type.Object({ item: Type.String(), answer: Type.Record(Type.Strin
 
 export function operations(active: Activity, env: Environment, agent = false): Map<string, ToolSpec> {
   const specs = new Map<string, ToolSpec>();
-  function add(name: string, parameters: TSchema, description: string) {
-    specs.set(name, { parameters, description: env.prompts[name] ?? description });
+  function add(name: keyof typeof instructions, parameters: TSchema) {
+    specs.set(name, { parameters, description: env.prompts[name] ?? instructions[name].default });
   }
-  if (active.canComplete()) add("foreman_complete", empty, instructions.foreman_complete);
-  add("foreman_link", link, instructions.foreman_link);
-  if (active.step.advance) add("foreman_advance", empty, instructions.foreman_advance);
-  if (active.step.guide?.current(active.ctx)) add("foreman_answer", answer, instructions.foreman_answer);
-  for (const feature of active.features) {
-    for (const [name, tool] of Object.entries(feature.tools ?? {})) {
-      if ((agent || !tool.agentOnly) && available(active.ctx, tool)) add(name, tool.parameters, tool.description);
+  add("foreman_link", link);
+  const { step, ctx } = active;
+  if (!step || active.waiting) return specs;
+  if (step.advance) add("foreman_advance", empty);
+  if (step.guide?.current(ctx)) add("foreman_answer", answer);
+  for (const [name, tool] of Object.entries(step.tools ?? {})) {
+    if ((agent || !tool.agentOnly) && available(ctx, tool)) {
+      specs.set(name, { parameters: tool.parameters, description: ctx.prompt("tool:" + name) });
     }
   }
   return specs;
@@ -41,28 +37,25 @@ export function requestFor({ name, input }: ToolCall): Request {
 }
 
 export function guidance(active: Activity) {
-  const { ctx, features, step } = active;
+  const { ctx, step } = active;
+  if (!step) return "";
   const item = step.guide?.current(ctx);
-  return [ctx.task.title, ctx.task.description, step.name,
-    ...features.map(f => f.guidance?.(ctx)), item && `${item.id}: ${item.instructions}`,
-  ].filter(Boolean).join("\n\n");
-}
-
-function selected(active: Activity, original: string[], call?: ToolCall): string[] | undefined {
-  const policy = [...active.features].reverse().find(feature => feature.selection);
-  return policy?.selection?.(active.ctx, original, call);
+  return [ctx.task.title, ctx.task.description, step.name, active.guidance, item && `${item.id}: ${item.instructions}`]
+    .filter(Boolean).join("\n\n");
 }
 
 export function denied(active: Activity, call: ToolCall, original: string[], registered: Map<string, ToolSpec>, env: Environment, agent = false) {
-  for (const feature of active.features) {
-    const reason = feature.deny?.(active.ctx, call);
-    if (reason !== undefined) return reason;
-  }
-  if (call.name === "foreman_complete" || registered.has(call.name) || active.features.some(f => f.tools?.[call.name])) {
-    if (!operations(active, env, agent).has(call.name)) return `${call.name} unavailable at ${active.step.name}`;
+  const { step, ctx } = active;
+  // This is the provider's nested launch preflight, not a model-facing work tool.
+  const source = call.name === "subagent_launch" && ctx.toolSource?.("subagent");
+  if (source && ctx.toolSource?.(call.name) === source) return;
+  const reason = step?.deny?.(ctx, call);
+  if (reason !== undefined) return reason;
+  if (registered.has(call.name) || step?.tools?.[call.name] || Object.hasOwn(instructions, call.name)) {
+    if (!operations(active, env, agent).has(call.name)) return `${call.name} unavailable at ${step?.name ?? "this position"}`;
   } else {
-    const allowed = selected(active, original, call);
-    if (allowed && !allowed.includes(call.name)) return `${call.name} restricted at ${active.step.name}`;
+    const allowed = step?.selection?.(ctx, original, call);
+    if (allowed && !allowed.includes(call.name)) return `${call.name} restricted at ${step?.name}`;
   }
 }
 
@@ -84,7 +77,7 @@ export function expose(
     registered.set(name, spec);
   }
   const current = pi.getActiveTools();
-  const restricted = selected(active, original);
+  const restricted = active.step?.selection?.(active.ctx, original);
   // Restore once on entry or leaving a restriction. Otherwise Pi owns the live general selection.
   const general = restricted ?? (restoreSelection ? original : current.filter(name => !registered.has(name)));
   const desired = [...general, ...tools.keys()];

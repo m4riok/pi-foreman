@@ -4,23 +4,11 @@ import type { Interaction } from "../api.ts";
 import type { Snapshot } from "../pi/session.ts";
 
 export function pending({ active }: Snapshot): Interaction | undefined {
-  for (const feature of active.features) {
-    const request = feature.decision?.(active.ctx);
-    if (request) return request;
-  }
-  return active.interactions[0];
-}
-
-export function sections({ task, workflow, active }: Snapshot) {
-  const pages: Record<string, string> = {
-    Task: `${task.title}\n${task.description}\n\n${workflow.name} / ${task.position.join(" / ")}\n${task.id}`,
-  };
-  for (const feature of active.features) Object.assign(pages, feature.display?.(active.ctx));
-  return pages;
+  return active.decision();
 }
 
 export function panel(ui: ExtensionUIContext, view: Snapshot) {
-  return showPages(ui, sections(view), pending(view));
+  return showPages(ui, { Task: [view.task.title, view.task.description, view.workflow.name].join("\n") }, pending(view));
 }
 
 export async function showPages(ui: ExtensionUIContext, content: Record<string, string>, request?: Interaction): Promise<string | undefined> {

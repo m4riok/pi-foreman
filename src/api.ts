@@ -1,33 +1,26 @@
+import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
+import type { Component } from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
 
-/** References are exact, including a shipped provider's version. Paths use local entry IDs. */
-export type Reference = string;
-export type Route =
-  | { action: "continue" | "repeat" | "restart" | "end" }
-  | { action: "jump"; target: string }
-  | { action: "exit"; outcome: string };
-
-export interface Entry {
-  id: string;
-  disabled?: boolean;
-  bindings: Record<string, Route>;
-}
-export interface StepEntry extends Entry { step: Reference }
-export interface Group extends Entry { outcomes: string[]; entries: Node[] }
-export type Node = StepEntry | Group;
+export interface ModelChoice { provider: string; id: string; thinking: ReturnType<ExtensionAPI["getThinkingLevel"]> }
+export interface StepEntry { id: string; step: string; routingId?: string; model?: ModelChoice }
+export interface PhaseEntry { phase: string; steps: StepEntry[] }
 export interface Workflow {
   id: string;
   name: string;
-  type: Reference;
-  entries: Node[];
+  type: string;
+  phases: PhaseEntry[];
+  model?: ModelChoice;
 }
-
+/** Entries supplied in task-type phase order. Foreman assigns occurrence and routing IDs. */
+export interface WorkflowTemplate extends Omit<Workflow, "phases"> { steps: string[][] }
 export interface TaskInfo {
   id: string;
   title: string;
   description: string;
   workflow: string;
-  type: Reference;
+  type: string;
+  /** [phase, occurrence] during execution, [phase] at phase end, [] outside the workflow. */
   position: string[];
 }
 export type SettingValue = boolean | number | string | string[];
@@ -36,39 +29,40 @@ export type Setting = { label: string } & (
   | { initial: string; choices: string[] }
   | { initial: string[]; tools: true }
 );
-
-/** Scheduled by the contribution; the engine runs interaction outside the store operation. */
-export interface Interaction {
-  title: string;
-  text: string;
-  choices: Record<string, string>;
-  optionalReason?: string;
+export interface ModelPrompt { default: string }
+export const prompt = (text: string): ModelPrompt => ({ default: text });
+export function prompts(values: Record<string, string>) {
+  return Object.fromEntries(Object.entries(values).map(([key, text]) => [key, prompt(text)]));
 }
-export interface AgentRequest {
-  context: string;
-  prompt: string;
-  tools: string[];
-}
+export interface Interaction { title: string; text: string; choices: Record<string, string> }
+export interface AgentRequest { context: string; prompt: string; tools: string[] }
+export interface SessionHost { id: string; toolSource(name: string): string | undefined }
+type Values = Readonly<Record<string, SettingValue>>;
 export interface Context<S> {
   readonly task: Readonly<TaskInfo>;
   readonly cwd: string;
   readonly tree?: string;
   readonly toolSource?: SessionHost["toolSource"];
   readonly activeTools: readonly string[];
+  /** The originating package's data API, even when placed in a different package's workflow. */
   readonly state: S;
-  readonly phase: Reference;
-  readonly step: Reference;
-  readonly enabled: ReadonlySet<Reference>;
-  readonly settings: Readonly<Record<string, SettingValue>>;
+  readonly phase?: string;
+  readonly step?: string;
+  readonly repeating: boolean;
+  readonly settings: Values;
+  readonly typeSettings: Values;
+  readonly phaseSettings: Values;
   prompt(key: string): string;
   interact(request: Interaction): void;
   runAgent(request: AgentRequest): void;
+  routeTo?(routingId: string, repeatPhase?: boolean): void;
 }
-
 export interface Result {
   message?: string;
-  outcome?: string;
-  detach?: boolean;
+  /** Omitting success leaves the step active, e.g. after a partial submission. */
+  success?: boolean;
+  failure?: "repeat" | "wait";
+  completeTask?: boolean;
 }
 export interface ToolCall { name: string; input: Record<string, unknown> }
 export interface Operation<S> {
@@ -77,73 +71,96 @@ export interface Operation<S> {
 }
 export interface ModelTool<S> extends Operation<S> {
   agentOnly?: boolean;
-  description: string;
+  description: ModelPrompt;
   parameters: TSchema;
 }
 export interface OwnerAction<S> extends Operation<S> { label: string; panelOnly?: boolean }
-export interface SessionHost {
-  id: string;
-  toolSource(name: string): string | undefined;
+export interface Page {
+  label: string;
+  description: string;
+  content?: string | object;
+  render?(theme: Theme): Component;
 }
-export interface SessionBinding<S> {
-  update(ctx: Context<S>): void;
-  dispose(): void;
-}
+export interface Artifact extends Page { complete(): boolean }
 export interface Features<S> {
-  /** Persist these task-state keys in this contribution's isolated task_data table. */
-  storage?: { schema: Schema; keys: string[] };
-  prompts?: Record<string, string>;
   settings?: Record<string, Setting>;
-  tools?: Record<string, ModelTool<S>>;
-  actions?: Record<string, OwnerAction<S>>;
-  display?(ctx: Context<S>): Record<string, string>;
+  pages?(ctx: Context<S>): Page[];
   status?(ctx: Context<S>): string;
-  decision?(ctx: Context<S>): Interaction | undefined;
-  guidance?(ctx: Context<S>): string;
-  /** Undefined defers to the enclosing policy. A string blocks the call with that reason. */
-  deny?(ctx: Context<S>, call: ToolCall): string | undefined;
-  /** Called without a call for exposure, with a call for native checks including deferred tools. */
-  selection?(ctx: Context<S>, original: string[], call?: ToolCall): string[];
 }
 export interface TaskType<S> extends Features<S> {
   name: string;
-  initial(task: TaskInfo): S;
-  /** Gate explicit owner and model task completion at the current position. Defaults to allowed. */
-  canComplete?(ctx: Context<S>): boolean;
-  connect?(host: SessionHost): SessionBinding<S>;
+  phases: string[];
+  initialization?: {
+    prompts?: Record<string, ModelPrompt>;
+    run(ctx: Context<S>, answer?: string): Interaction | void | Promise<Interaction | void>;
+  };
+  join?(ctx: Pick<Context<S>, "task" | "state" | "cwd" | "tree" | "settings">, host: SessionHost): void | Promise<void>;
+  after?: Record<string, OwnerAction<S>>;
 }
-export interface Phase<S> extends Features<S> { name: string }
+interface Producer<S> extends Features<S> {
+  name: string;
+  guidance?: ModelPrompt;
+  artifacts?(ctx: Context<S>): Artifact[];
+}
+export interface PhaseEnd {
+  artifacts: Artifact[];
+  complete: boolean;
+  answer?: string;
+}
+export type PhaseResult = "advance" | "repeat" | "complete" | Interaction | void;
+export interface Phase<S> extends Producer<S> {
+  repeatPrompt?: ModelPrompt;
+  end?(ctx: Context<S>, phase: PhaseEnd): PhaseResult | Promise<PhaseResult>;
+}
 export interface GuidedItem { id: string; instructions: string }
 export interface Guide<S> {
   current(ctx: Context<S>): GuidedItem | undefined;
   submit(ctx: Context<S>, item: GuidedItem, answer: Record<string, unknown>): void;
 }
-export interface Step<S> extends Features<S> {
-  name: string;
-  phase: Reference;
-  outcomes: string[];
+export interface Step<S> extends Producer<S> {
+  description: string;
+  routingId?: string;
+  routes: boolean;
+  advancement: "automatic" | "manual";
+  prompts?: Record<string, ModelPrompt>;
+  tools?: Record<string, ModelTool<S>>;
+  actions?: Record<string, OwnerAction<S>>;
+  decision?(ctx: Context<S>): Interaction | undefined;
+  selection?(ctx: Context<S>, original: string[], call?: ToolCall): string[] | undefined;
+  deny?(ctx: Context<S>, call: ToolCall): string | undefined;
+  workerTools?(ctx: Context<S>): string[] | undefined;
   enter?(ctx: Context<S>): void;
   agent?(ctx: Context<S>): AgentRequest | undefined;
   intervalMs?(ctx: Context<S>): number | undefined;
-  /** Persist an observation only when this hook reports changed task data. */
   observe?(ctx: Context<S>, event: "entry" | "tick" | ToolCall): Promise<boolean>;
   guide?: Guide<S>;
-  /** No outcome means stay at the current position. Return the specific deficiency. */
   advance?(ctx: Context<S>): Result;
 }
 
-export interface Schema {
-  id: string;
-  version: number;
-  create: string;
-  /** Keyed by destination version; each statement upgrades the preceding version. */
-  migrations: Record<number, string>;
+export interface Schema { create: string; migrations: Record<number, string> }
+/** Package-owned queries. $task is the task ID, $data the package's own value on save. */
+export interface TaskData<S> {
+  initial(task: TaskInfo): S;
+  read: string;
+  write: string;
+  delete: string;
 }
 export interface Registration {
-  type<S>(id: Reference, definition: TaskType<S>): void;
-  phase<S>(id: Reference, definition: Phase<S>): void;
-  step<S>(id: Reference, definition: Step<S>): void;
-  workflow(definition: Workflow): void;
-  schema(definition: Schema): void;
+  type<S>(id: string, definition: TaskType<S>): void;
+  phase<S>(id: string, definition: Phase<S>): void;
+  step<S>(id: string, definition: Step<S>): void;
+  workflow(definition: WorkflowTemplate): void;
 }
-export type Provider = (api: Registration) => void | Promise<void>;
+export interface Release {
+  version: number;
+  register?(api: Registration): void;
+}
+export interface Package extends Release {
+  id: string;
+  name: string;
+  archives?: Release[];
+  schema?: Schema;
+  data?: TaskData<unknown>;
+  /** SurrealQL, starting in the package database. Use USE DB core for Foreman fixtures. */
+  fixtures?: { install: string; remove: string };
+}

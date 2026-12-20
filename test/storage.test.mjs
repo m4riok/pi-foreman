@@ -10,48 +10,37 @@ import { locate, resolveProject } from "../src/storage/project.ts";
 import { root, workspace } from "./fixtures.mjs";
 
 const exec = promisify(execFile);
-const v1 = { id: "exhibition", version: 1, create: "DEFINE TABLE poster SCHEMALESS; CREATE poster:spring SET copies = 1;", migrations: {} };
-const v2 = { ...v1, version: 2, migrations: { 2: "UPDATE poster SET owner = 'curator';" } };
+import { Catalog } from "../src/engine/catalog.ts";
+import { installPackage, sync } from "../src/engine/packages.ts";
 
-async function records(db, schema) {
-  await db.use({ namespace: "foreman", database: schemaDatabase(schema) });
-  return db.query("SELECT VALUE version FROM ONLY foreman_schema:current; SELECT copies,owner FROM ONLY poster:spring");
-}
-
-test("isolated schemas migrate with stamps, failed upgrades roll back, old providers do not downgrade", async t => {
+test("isolated schemas migrate on explicit upgrade only; rollback preserves the installed version", async t => {
   const { home } = await workspace(t);
   const path = join(home, "spaced directory", "db");
-  const other = { ...v1, id: "second" };
-  const read = schema => withDatabase(path, db => records(db, schema), [schema, other]);
-  const initial = await read(v1);
-  assert.equal(initial[0], 1);
-  assert.equal(initial[1].copies, 1);
-  await assert.rejects(read({ ...v2, migrations: { 2: "UPDATE poster SET copies = 7; THROW 'stop';" } }), /migration to 2 failed/);
-  assert.deepEqual(await read(v1), initial);
-  const upgraded = await read(v2);
-  assert.deepEqual(upgraded, [2, { copies: 1, owner: "curator" }]);
-  assert.deepEqual(await read(v1), upgraded);
-  assert.deepEqual(await read(other), initial);
+  const v1 = { id:"exhibition", version:1, schema:{ create:"DEFINE TABLE poster SCHEMALESS; CREATE poster:spring SET copies = 1;", migrations:{} } };
+  const other = { ...v1, id:"second" };
+  const catalog = new Catalog();
+  catalog.discover(v1);
+  catalog.discover(other);
+  const install = pkg => withDatabase(path, db => installPackage(db,catalog,pkg));
+  const read = pkg => withDatabase(path, async db => {
+    await sync(db,catalog);
+    await db.use({ namespace:"foreman", database:schemaDatabase(pkg.id) });
+    return [catalog.installed.get(pkg.id), ...(await db.query("SELECT copies,owner FROM ONLY poster:spring"))];
+  });
+  await install(v1);
+  await install(other);
+  const initial = [1,{copies:1,owner:undefined}];
+  assert.deepEqual(await read(v1),initial);
+  const v2 = { ...v1, version:2, schema:{ migrations:{2:"UPDATE poster SET owner = 'curator';"} } };
+  catalog.packages.set(v1.id,v2);
+  await assert.rejects(install({...v2,schema:{migrations:{2:"UPDATE poster SET copies = 7; THROW 'stop';"}}}),/stop/);
+  assert.deepEqual(await read(v1),initial);
+  await install(v2);
+  assert.deepEqual(await read(v2),[2,{copies:1,owner:"curator"}]);
+  await assert.rejects(install(v1),/already installed/);
+  assert.deepEqual(await read(other),initial);
   await assert.rejects(withDatabase(path, async () => { throw new Error("operation failed"); }), /operation failed/);
-  assert.deepEqual(await read(v2), upgraded);
-});
-
-test("core v2 renames only abandoned task statuses and preserves task contents on reopen", async t => {
-  const { home } = await workspace(t);
-  const path = join(home, "db");
-  await withDatabase(path, db => db.query(`
-    UPDATE foreman_schema:current SET version = 1;
-    CREATE task:old SET status = 'INCOMPLETE', data = 'preserved';
-    CREATE task:open SET status = 'ACTIVE';
-    CREATE task:done SET status = 'COMPLETE';`));
-  const read = () => withDatabase(path, db => db.query(`
-    SELECT VALUE version FROM ONLY foreman_schema:current;
-    SELECT status, data FROM ONLY task:old;
-    SELECT VALUE status FROM ONLY task:open;
-    SELECT VALUE status FROM ONLY task:done;`));
-  const expected = [2, { status: "ABANDONED", data: "preserved" }, "ACTIVE", "COMPLETE"];
-  assert.deepEqual(await read(), expected);
-  assert.deepEqual(await read(), expected);
+  assert.deepEqual(await read(v2),[2,{copies:1,owner:"curator"}]);
 });
 
 test("independent processes serialize whole read-modify-write operations", async t => {

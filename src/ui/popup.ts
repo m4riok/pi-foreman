@@ -1,6 +1,19 @@
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
+export const inline = (text: string) => text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+
+export function descriptionPreview(description: string, width: number) {
+  const [first = "", second = "", third = "", overflow] = wrapTextWithAnsi(inline(description), width);
+  return [first, second, overflow === undefined ? third : truncateToWidth(third + "…", width, "…")];
+}
+
+export function listTheme(theme: Theme) {
+  const muted = (s: string) => theme.fg("muted", s);
+  return { selectedPrefix: muted, selectedText: (s: string) => theme.bold(s), description: muted,
+    scrollInfo: (s: string) => theme.fg("dim", s), noMatch: muted };
+}
+
 export function frame(theme: Theme, width: number, title: string, lines: string[], hint: string) {
   const border = (text: string) => theme.fg("border", text);
   const inner = Math.max(0, width - 4);
@@ -22,14 +35,42 @@ export function frame(theme: Theme, width: number, title: string, lines: string[
 
 export const overlay = { overlay: true, overlayOptions: { width: 60, margin: 1 } };
 
-export function confirmTask(ui: ExtensionUIContext, title: string, action: "abandon" | "reopen") {
-  const reopen = action === "reopen";
-  const heading = reopen ? "Reopen task?" : "Abandon task?";
-  const message = reopen
-    ? "This task was abandoned. Reopen it and resume from the saved step?"
-    : "This will mark the task abandoned and keep its history.";
-  const cancel = reopen ? "No" : "Cancel";
-  const confirm = reopen ? "Yes, reopen and resume" : "Abandon Task";
+export function commandRow(theme: Theme, label: string, enabled: boolean, focused: boolean, warning = false) {
+  if (!enabled) return theme.style(`  ✕  ${label}`, { fg: "borderMuted", dim: true });
+  const text = `${focused ? "  ❯" : "   "}  ${label}`;
+  if (focused) return theme.bold(theme.fg(warning ? "warning" : "accent", text));
+  return warning ? theme.fg("warning", text) : text;
+}
+
+interface Confirmation {
+  heading: string;
+  message: string;
+  cancel: string;
+  confirm: string;
+  warning: boolean;
+}
+
+const confirmations = {
+  abandon: {
+    heading: "Abandon task?", message: "This will mark the task abandoned and keep its history.",
+    cancel: "Cancel", confirm: "Abandon Task", warning: true,
+  },
+  reopen: {
+    heading: "Reopen task?", message: "This task was abandoned. Reopen it and resume from the saved step?",
+    cancel: "No", confirm: "Yes, reopen and resume", warning: false,
+  },
+  delete: {
+    heading: "Delete task?", message: "This permanently deletes the task, its artifacts, history and links. This cannot be undone.",
+    cancel: "Cancel", confirm: "Delete Task", warning: true,
+  },
+};
+
+export function confirmTask(ui: ExtensionUIContext, title: string, action: keyof typeof confirmations) {
+  return confirmPopup(ui, title, confirmations[action]);
+}
+
+export function confirmPopup(ui: ExtensionUIContext, title: string,
+  { heading, message, cancel, confirm, warning }: Confirmation) {
   return ui.custom<boolean>((tui, theme, _keys, done) => {
     let selected = false;
     return {
@@ -53,7 +94,7 @@ export function confirmTask(ui: ExtensionUIContext, title: string, action: "aban
           ...wrapTextWithAnsi(message, inner).map(line => theme.fg("muted", line)),
           "",
           choice(cancel, !selected),
-          choice(confirm, selected, !reopen),
+          choice(confirm, selected, warning),
         ], "↑↓ Choose    Enter Select    Esc Cancel");
       },
     };

@@ -13,11 +13,11 @@ const inline = (text: string) => clean(text).replaceAll("\n", " ");
 function projection(view: Snapshot, phase: string) {
   const { task, workflow, active } = view;
   const decision = pending(view);
-  const item = active.step.guide?.current(active.ctx);
+  const item = active.step?.guide?.current(active.ctx);
   const activity = [workflow.name, phase];
-  if (active.step.name !== phase) activity.push(active.step.name);
+  if (active.step && active.step.name !== phase) activity.push(active.step.name);
   if (item) activity.push(item.id);
-  const details = active.features.map(f => f.status?.(active.ctx)).filter((s): s is string => !!s);
+  const details = active.statuses();
   return {
     title: task.title, description: task.description, activity,
     waiting: decision && Object.keys(decision.choices).length ? decision.title : undefined,
@@ -44,7 +44,7 @@ export class StatusPanel {
 
   show(view: Snapshot, phase: string) {
     this.current = projection(view, phase);
-    this.ui?.setStatus(key, `Foreman · ${view.active.ctx.phase}`);
+    this.ui?.setStatus(key, `Foreman · ${view.active.ctx.phase ?? phase}`);
     this.tui?.requestRender();
   }
 

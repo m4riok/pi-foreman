@@ -1,0 +1,384 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { stripVTControlCharacters } from "node:util";
+import { initTheme } from "@earendil-works/pi-coding-agent";
+import { Text, visibleWidth } from "@earendil-works/pi-tui";
+import { createTask, linkTasks, listTasks, maintain, readTask, saveTask } from "../src/tasks.ts";
+import { taskView } from "../src/ui/task-view.ts";
+import { collect, storedDrive, plan, sdk, workspace, provision, full, lightweight } from "./fixtures.mjs";
+
+initTheme("dark", false);
+
+const tab = "\t", enter = "\r", esc = "\x1b", down = "\x1b[B", page = "\x1b[6~";
+const plain = { fg: (_, text) => text, bold: text => text, style: text => text };
+
+test("contributors can override presentation without changing raw access or viewer navigation", async () => {
+  const content = { captions: ["Spring"] };
+  const ui = { custom: build => new Promise(resolve => {
+    const view = build({terminal:{rows:20}, requestRender() {}}, plain, {}, resolve);
+    const show = key => {
+      if (key) view.handleInput(key);
+      return view.render(48).join("\n");
+    };
+    assert.match(show(), /Exhibit/);
+    const rendered = show(enter);
+    assert.match(rendered, /Label: Spring[\s\S]*R Raw/);
+    view.invalidate();
+    const raw = show("r");
+    assert.match(raw, /"captions": \[[\s\S]*"Spring"[\s\S]*R Rendered/);
+    assert.equal(show("r"), rendered);
+    show("r");
+    show(esc);
+    assert.equal(show(enter), rendered);
+    for (const pattern of [/"captions": \[[\s\S]*"Spring"/, /\*\*literal\*\*/]) {
+      show(esc);
+      show(down);
+      const fallback = show(enter);
+      assert.match(fallback, pattern);
+      assert.doesNotMatch(fallback, /R Raw|R Rendered/);
+      assert.equal(show("r"), fallback);
+    }
+    show(esc);
+    show(esc);
+  }) };
+  await taskView(ui, () => [], [
+    { label: "Exhibit", description: "Label", content, render: theme => new Text(theme.bold("Label: " + content.captions[0]), 0, 0) },
+    { label: "Data", description: "JSON", content },
+    { label: "Note", description: "Text", content: "**literal**" },
+  ], [{ action: "DELETE", label: "Delete Task", enabled: true }]);
+});
+
+async function fixture(t) {
+  const work = await workspace(t);
+  const catalog = await provision(work, lightweight, full);
+  const instance = await sdk(work, catalog);
+  t.after(() => instance.session.dispose());
+  return { ...instance, catalog };
+}
+
+// Exercise the real command and overlay stack, including the navigator after Back.
+async function browse({ session, ctx }, ...dialogs) {
+  const ui = {
+    notify: text => assert.fail(text),
+    custom: (build, options) => new Promise(resolve => {
+      assert.equal(options.overlay, true);
+      const component = build({terminal:{rows:26}, requestRender() {}}, plain, {}, resolve);
+      const show = (input, width = 90) => {
+        if (input) component.handleInput(input);
+        const lines = component.render(width);
+        assert.ok(lines.length <= 24);
+        assert.ok(lines.every(line => visibleWidth(line) <= width && !line.includes("\n")));
+        return stripVTControlCharacters(lines.join("\n"));
+      };
+      dialogs.shift()(show);
+    }),
+  };
+  await session.extensionRunner.getCommand("foreman-tasks").handler("", { ...ctx, ui });
+  assert.equal(dialogs.length, 0);
+}
+
+test("Task View lists empty declarations without PRD for Lightweight and never activates them", async t => {
+  const app = await fixture(t);
+  const { controller, ctx } = app;
+  await controller.start(ctx, "lightweight@1/coding", "Labels", "First line\nSecond line");
+  await controller.disable();
+  await browse(app, show => {
+    assert.match(show(), /Enter View/);
+    show(enter);
+  }, show => {
+    const view = show();
+    assert.match(view, /Task View[\s\S]*Labels[\s\S]*First line[\s\S]*Second line[\s\S]*Lightweight › Planning › Discussion/);
+    for (const name of ["Scratchpad", "Questionnaire", "Implementation Plan", "Review Report"]) {
+      assert.ok(view.includes(`✕  ${name}`));
+    }
+    assert.doesNotMatch(view, /PRD|Progress|History|Enter View/);
+    assert.match(view, /❯ ✕  Scratchpad[\s\S]*Scratchpad[\s\S]*Shared working notes/);
+    assert.equal(show(enter), view);
+    const next = show(down);
+    assert.match(next, /❯ ✕  Questionnaire[\s\S]*Questionnaire[\s\S]*Requirements/);
+    assert.equal(next.split("\n").length, view.split("\n").length);
+    assert.equal(show(enter), next);
+    const narrow = show(undefined, 34);
+    assert.match(narrow.split("\n").at(-4), /…/);
+    show(esc);
+  }, show => show(esc));
+  assert.equal(controller.id, undefined);
+});
+
+test("Task View reads revised in-place documents without joining the abandoned task and returns to the filtered task", async t => {
+  const app = await fixture(t);
+  const { catalog, ctx, controller, pi } = app;
+  const {task: current} = await controller.start(ctx, "lightweight@1/coding", "Other task", "Keep participating");
+  const tools = pi.getActiveTools();
+  const d = await storedDrive(app, full);
+  await collect(d);
+  await d.tool("prd", {markdown:"Original document"});
+  await d.advance();
+  await d.tool("plan", plan);
+  await d.advance();
+  await d.owner("advance-phase");
+  await d.owner("planning");
+  for (let i=0; i<9; i++) await d.advance();
+  await d.tool("prd", {markdown:"# Revised document\n\n**Keep Markdown**"});
+  await controller.inProject(ctx, (db, project) => saveTask(db, catalog, { ...d.run, project, status:"ABANDONED", retired:false }));
+  const read = () => controller.inProject(ctx, (db, project) => readTask(db, controller.catalog, project, d.run.id));
+  const before = await read();
+  let filtered;
+  await browse(app, show => {
+    show();
+    filtered = show("1");
+    assert.match(filtered, /Caption feature/);
+    show(enter);
+  }, show => {
+    const view = show();
+    assert.match(view, /Full › Planning[\s\S]*ABANDONED/);
+    assert.match(view, /❯  Questionnaire[\s\S]*PRD[\s\S]*Implementation Plan[\s\S]*✕  Review Report/);
+    assert.doesNotMatch(view, /Progress|Approved revision|Dispositions|Deviation/);
+    const questionnaire = show(enter);
+    assert.doesNotMatch(questionnaire, /Working draft · Not approved/);
+    assert.match(questionnaire, /Requirements · Confirmed[\s\S]*Owner quote: Print captions/);
+    assert.match(questionnaire, /Architectural decisions[\s\S]*How: Pass captions to render\(\)/);
+    const scrolled = show(page);
+    assert.match(scrolled, /File operations[\s\S]*modify render.ts/);
+    const raw = show("r");
+    assert.match(raw, /"decisions": \[/);
+    assert.notEqual(show(page), raw);
+    assert.equal(show("r"), questionnaire);
+    assert.equal(show(esc), view);
+    assert.match(show(down), /❯  PRD/);
+    const prd = show(enter);
+    assert.match(prd, /Revised document[\s\S]*Keep Markdown/);
+    assert.doesNotMatch(prd, /Original document|\*\*Keep Markdown\*\*/);
+    assert.match(show("r"), /# Revised document[\s\S]*\*\*Keep Markdown\*\*/);
+    show(esc);
+    show(down);
+    const steps = show(enter);
+    assert.match(steps, /Print captions[\s\S]*S1  Render[\s\S]*Requirements: R1  ·  Decisions: D1  ·  Files: F1/);
+    assert.match(steps, /Pass captions into render[\s\S]*Verify: Print a caption/);
+    assert.match(show(undefined, 34), /Verify: Print a caption/);
+    assert.match(show("r"), /"overview": "# Print captions"/);
+    show(esc);
+    const report = show(down);
+    assert.match(report, /❯ ✕  Review Report[\s\S]*Shows how the implementation/);
+    assert.doesNotMatch(report, /Enter View/);
+    assert.equal(show(enter), report);
+    assert.match(show(down), /❯ ✕  Scratchpad/);
+    assert.equal(show(down), view);
+    show(esc);
+  }, show => {
+    assert.equal(show(), filtered);
+    show(esc);
+  });
+  assert.deepEqual(await read(), before);
+  assert.equal(controller.id, current.id);
+  assert.deepEqual(pi.getActiveTools(), tools);
+});
+
+test("Task Management abandons with confirmation and reopens without switching participation", async t => {
+  const app = await fixture(t);
+  const { controller, ctx, pi } = app;
+  const {task} = await controller.start(ctx, "lightweight@1/coding", "Mapping", "Keep this task");
+  const read = () => controller.inProject(ctx, (db, project) => readTask(db, controller.catalog, project, task.id));
+  const before = await read();
+  await browse(app, show => {
+    show();
+    show(enter);
+  }, show => {
+    const artifacts = show(down);
+    const manage = show(tab);
+    assert.match(manage, /Task Management[\s\S]*❯  Abandon Task/);
+    assert.match(manage, /✕  Reopen Task[\s\S]*✕  Mark Task Complete/);
+    assert.match(show(tab), /Inspection Pages[\s\S]*Deviation history/);
+    assert.match(show(enter), /\[\]/);
+    show(esc);
+    assert.equal(show(tab), artifacts);
+    show(tab);
+    show(enter);
+  }, show => {
+    assert.match(show(), /Abandon task\?[\s\S]*❯  Cancel/);
+    show(esc);
+  }, show => {
+    assert.match(show(), /❯  Abandon Task/);
+    assert.equal(controller.id, task.id);
+    show(enter);
+  }, show => {
+    show(down);
+    show(enter);
+  }, show => {
+    assert.match(show(), /ABANDONED[\s\S]*❯  Reopen Task/);
+    show(esc);
+  }, show => {
+    assert.match(show(), /Open 0[\s\S]*Abandoned 1/);
+    show(esc);
+  });
+  assert.equal(controller.id, undefined);
+  assert.deepEqual(await read(), {...before, status:"ABANDONED"});
+  const current = await controller.start(ctx, "full@1/coding", "Other", "Stay here");
+  const tools = pi.getActiveTools();
+  const refresh = t.mock.method(controller, "refresh");
+  await browse(app, show => {
+    show();
+    assert.match(show("1"), /Mapping/);
+    show(enter);
+  }, show => {
+    assert.match(show(tab), /❯  Reopen Task/);
+    show(enter);
+  }, show => {
+    assert.match(show(), /OPEN[\s\S]*✕  Reopen Task/);
+    show(esc);
+  }, show => {
+    assert.match(show(), /Open 2[\s\S]*No tasks match/);
+    show(esc);
+  });
+  assert.deepEqual(await read(), before);
+  assert.equal(refresh.mock.callCount(), 0);
+  assert.equal(controller.id, current.task.id);
+  assert.deepEqual(pi.getActiveTools(), tools);
+});
+
+test("linking ignores navigator filters; removal saves only marked links in either direction", async t => {
+  const app = await fixture(t);
+  const {controller, ctx, catalog} = app;
+  const {task: current} = await controller.start(ctx, "full@1/coding", "Current", "Stay here");
+  const {closed, other} = await controller.inProject(ctx, async (db, project) => {
+    const create = title => createTask(db, catalog, project, "lightweight@1/coding", title, "", {cwd:ctx.cwd, settings:{}, prompts:{}});
+    const closed = await create("Archive");
+    const other = await create("Paused");
+    await saveTask(db,catalog,{...closed,position:[]});
+    await maintain(db, catalog, project, closed.id, "COMPLETE");
+    await maintain(db, catalog, project, other.id, "ABANDONED");
+    await linkTasks(db, current, closed.id);
+    await linkTasks(db, current, other.id);
+    return {closed, other};
+  });
+  const links = () => controller.inProject(ctx, async (db, project) =>
+    new Map((await listTasks(db, project)).map(({task, links}) => [task.id, links.sort()])));
+  function select(show) {
+    show("1");
+    assert.match(show("3"), /Archive/);
+    show(enter);
+  }
+  await browse(app, select, show => {
+    assert.match(show(tab), /❯  Link Task/);
+    show(enter);
+  }, show => {
+    const picker = show();
+    assert.match(picker, /Link Task[\s\S]*Abandoned +Paused/);
+    assert.doesNotMatch(picker, /Current|Completed +Archive/);
+    show(enter);
+  }, show => {
+    assert.match(show(), /✕  Link Task[\s\S]*❯  Manage Links/);
+    show(enter);
+  }, show => {
+    assert.match(show(), /Current/);
+    assert.match(show(" "), /\[×\][\s\S]*Save \(1\)/);
+    show(esc);
+  }, show => show(esc), show => show(esc));
+  const pending = await links();
+  assert.deepEqual(pending.get(closed.id), [current.id,other.id].sort());
+  assert.ok(pending.get(other.id).includes(closed.id));
+  await browse(app, select, show => {
+    assert.match(show(tab), /❯  Manage Links/);
+    show(enter);
+  }, show => {
+    assert.match(show(), /Save \(0\)/);
+    show(" ");
+    assert.match(show(" "), /Save \(0\)/);
+    show(" ");
+    show(down);
+    assert.match(show(" "), /Save \(2\)/);
+    show(enter);
+  }, show => {
+    assert.match(show(), /❯  Link Task[\s\S]*✕  Manage Links/);
+    show(esc);
+  }, show => show(esc));
+  const saved = await links();
+  assert.deepEqual(saved.get(closed.id), []);
+  assert.deepEqual(saved.get(current.id), [other.id]);
+  assert.deepEqual(saved.get(other.id), [current.id]);
+  assert.equal(controller.id, current.id);
+});
+
+test("Delete Task defaults to cancel and removes the confirmed task from the navigator", async t => {
+  const app = await fixture(t);
+  const {controller,ctx} = app;
+  const {task} = await controller.start(ctx, "lightweight@1/coding", "Delete me", "Temporary");
+  await browse(app, show => {
+    show();
+    show(enter);
+  }, show => {
+    show(tab);
+    assert.match(show(down), /❯  Delete Task/);
+    show(enter);
+  }, show => {
+    assert.match(show(), /Delete task\?[\s\S]*Delete me[\s\S]*❯  Cancel/);
+    show(enter);
+  }, show => {
+    assert.equal(controller.id, task.id);
+    assert.match(show(), /❯  Delete Task/);
+    show(enter);
+  }, show => {
+    assert.match(show(down), /❯  Delete Task/);
+    show(enter);
+  }, show => {
+    assert.match(show(), /No tasks in this project/);
+    show(esc);
+  });
+  assert.equal(controller.id, undefined);
+  assert.deepEqual(await controller.inProject(ctx, listTasks), []);
+});
+
+test("completed tasks expose the stored review sets after leaving the review phase", async t => {
+  const app = await fixture(t);
+  const {catalog, controller, ctx} = app;
+  const d = await storedDrive(app, lightweight);
+  await collect(d);
+  await d.tool("plan", plan);
+  await d.advance();
+  await d.owner("advance-phase");
+  await d.tool("scratchpad", {action:"append", text:"**Review notes**"});
+  await d.tool("progress",{id:"S1",done:true});
+  await d.tool("implementation_complete");
+  await d.owner("advance-phase");
+  await d.tool("assess", {kind:"file",id:"F1",verdict:"FAIL",reason:"Outside scope"});
+  await d.tool("assess", {kind:"requirement",id:"R1",verdict:"IMPLEMENTED"});
+  await d.tool("assess", {kind:"decision",id:"D1",verdict:"PARTIALLY_IMPLEMENTED"});
+  await controller.inProject(ctx, (db, project) => saveTask(db, catalog, { ...d.run, project, status:"ACTIVE", retired:false }));
+  await browse(app, show => {
+    show();
+    show(enter);
+  }, show => {
+    show(tab);
+    assert.match(show(down), /❯  Mark Task Complete/);
+    show(enter);
+  }, show => {
+    const closed = show();
+    assert.match(closed, /COMPLETED/);
+    for (const label of ["Abandon Task", "Reopen Task", "Mark Task Complete", "Link Task", "Manage Links"]) {
+      assert.ok(closed.includes("✕  " + label));
+    }
+    show(esc);
+  }, show => {
+    assert.match(show(), /Completed 1/);
+    show(esc);
+  });
+  await browse(app, show => {
+    show();
+    show(enter);
+  }, show => {
+    assert.match(show(), /COMPLETED/);
+    assert.match(show(enter), /Review notes/);
+    assert.doesNotMatch(show(), /\*\*Review notes\*\*/);
+    assert.match(show("r"), /\*\*Review notes\*\*/);
+    show(esc);
+    assert.match(show("\x1b[A"), /❯  Review Report/);
+    const report = show(enter);
+    assert.match(report, /Single sequential loop[\s\S]*F1  file  FAIL[\s\S]*Outside scope/);
+    assert.match(report, /R1  requirement  IMPLEMENTED[\s\S]*D1  decision  PARTIALLY IMPLEMENTED/);
+    assert.match(show("r"), /"sets": \[[\s\S]*"findings": \[[\s\S]*"verdict": "FAIL"/);
+    assert.doesNotMatch(report, /Working draft/);
+    show(esc);
+    show(esc);
+  }, show => show(esc));
+  assert.equal(controller.id, undefined);
+});

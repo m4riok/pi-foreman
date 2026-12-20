@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { Type } from "typebox";
-import type { Context, Step, ToolCall } from "../../api.ts";
-import { automaticReview, implementation } from "./coding.ts";
+import { prompt, type Context, type Step, type ToolCall } from "../../api.ts";
+import { artifactTools } from "./artifacts.ts";
+import { ref } from "./ids.ts";
 import type { Discrepancy } from "./git.ts";
-import { completion, incomplete, inspectTree, intervalMs, monitoring, type Implementation } from "./implementation.ts";
+import { completion, implementationFeatures, incomplete, inspectTree, intervalMs, monitoring, type Implementation } from "./implementation.ts";
 import { byId, detail } from "./questionnaire.ts";
-import { empty, investigationTools, launchCheck, readOnly, text, tool } from "./tools.ts";
+import { empty, readOnly, text, tool } from "./tools.ts";
 
 interface Occurrence extends Discrepancy {
   id: string;
@@ -29,11 +30,6 @@ export function record(history: Occurrence[], tree: string, changes: Discrepancy
 export function pending(ctx: Context<Monitored>) {
   return monitoring(ctx) ? ctx.state.deviations.filter(o => o.response === "PENDING") : [];
 }
-export function workerTools(ctx: Context<Monitored>) {
-  if (ctx.phase === implementation && pending(ctx).length) return readOnly;
-  return investigationTools(ctx);
-}
-
 const acknowledge = "foreman_acknowledge";
 const guidance = "Investigate and consult existing workers. Answer for your whole delegation tree with foreman_acknowledge for each ID: ACKNOWLEDGED requires an explanation and intended corrective action; NOT_MINE requires the basis for concluding neither you nor your workers made the change. Implementation, delegation of implementation and implementation completion remain blocked until all responses are recorded. Acknowledgement is not approval or resolution.";
 const investigation = new Set([...readOnly, acknowledge, "foreman_artifacts", "foreman_scratchpad", "foreman_active_review",
@@ -52,22 +48,27 @@ function allowed(call: ToolCall, canRestrictWorkers: boolean) {
 
 export function blocked(ctx: Context<Monitored>, call: ToolCall) {
   const items = pending(ctx);
-  if (!items.length || launchCheck(ctx, call.name) || allowed(call, isAbsolute(ctx.toolSource?.("subagent") ?? ""))) return;
+  if (!items.length || allowed(call, isAbsolute(ctx.toolSource?.("subagent") ?? ""))) return;
   const lines = items.map(o => `${o.id}: ${o.operation} ${o.path}${o.destination ? ` → ${o.destination}` : ""}: ${o.discrepancy}`);
   return `${lines.join("\n")}\n${ctx.prompt("blocked")}`;
 }
 
 export function implementationStep(): Step<Monitored> {
+  const work = implementationFeatures();
+  const notes = artifactTools();
   return {
-    name: "Implementation", phase: implementation, outcomes: ["amend", "review", "continue"],
-    prompts: { blocked: guidance }, intervalMs, deny: blocked,
+    ...work, name: "Implementation", advancement: "automatic", routes: true, routingId: ref("implementation"),
+    workerTools: ctx => pending(ctx).length ? [...readOnly, "subagent"] : undefined,
+    description: "Carry out the approved plan and report progress by step. All steps must be marked done and pending deviations answered before implementation can finish.",
+    prompts: { ...notes.prompts, blocked: prompt(guidance) }, intervalMs, deny: blocked,
     observe: (ctx, event) => inspectTree(ctx, event, (tree, changes) => record(ctx.state.deviations, tree, changes)),
     status(ctx) {
       const live = ctx.state.deviations.filter(o => o.present && o.response !== "NOT_MINE");
       return monitoring(ctx) && live.length ? `⚠ ${live.map(o => `${o.response} ${o.path}`).join(", ")}` : "";
     },
-    display: ctx => ({ "Deviation history": detail(ctx.state.deviations) }),
+    pages: ({state}) => [{ label: "Deviation history", description: "Observed changes and the responses to them.", content: detail(state.deviations) }],
     tools: {
+      ...notes.tools, ...work.tools,
       [acknowledge]: tool("Record a response to one pending deviation for your delegation tree.", Type.Object({
         id: text, response: Type.Union([Type.Literal("ACKNOWLEDGED"), Type.Literal("NOT_MINE")]),
         explanation: text, action: Type.Optional(text),
@@ -84,7 +85,7 @@ export function implementationStep(): Step<Monitored> {
         if (reason) return { message: reason };
         const missing = incomplete(ctx.state);
         if (missing.length) return { message: `Incomplete steps: ${missing.join(", ")}` };
-        return { message: "Implementation complete", outcome: automaticReview(ctx) ? "review" : "continue" };
+        return { message: "Implementation complete", success: true };
       }),
     },
   };

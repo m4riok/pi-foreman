@@ -8,23 +8,21 @@ import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import { createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
-import { loadCatalog, shipped } from "../src/bundled/catalog.ts";
-import { collect, drive, model, plan, repository, response, sdk, simulate, workspace } from "./fixtures.mjs";
+import { collect, storedDrive, model, plan, repository, response, sdk, simulate, workspace, provision, lightweight } from "./fixtures.mjs";
 import { saveTask } from "../src/tasks.ts";
-import { lightweight } from "../src/bundled/v1/lightweight.ts";
 import { test } from "node:test";
-import { delegation, investigationTools, readOnly, selection } from "../src/bundled/v1/tools.ts";
-import { amendment, implementation, planning } from "../src/bundled/v1/coding.ts";
+import { readOnly, selection } from "../src/bundled/lightweight/tools.ts";
+import { planningFeatures } from "../src/bundled/lightweight/questionnaire.ts";
+import { delegation } from "../src/pi/delegation.ts";
 
-const settings = { planningTools: readOnly, amendmentTools: ["read", "grep"] };
-const context = phase => ({ phase, settings });
+const planning = readOnly, narrower = ["read","grep"], implementation = undefined;
+const context = planningTools => ({ step: planningTools && planningFeatures(), ctx: { settings: {planningTools} } });
 
 test("separate general tool choices keep existing coordination without granting it to the main agent", () => {
   const initial = ["write", "subagent", "subagent_supervisor", "bash"];
-  assert.deepEqual(selection(investigationTools(context(planning)), initial), [...readOnly, "subagent", "subagent_supervisor"]);
-  assert.deepEqual(selection(investigationTools(context(amendment)), []), ["read", "grep"]);
-  assert.equal(investigationTools(context(implementation)), undefined);
-  const noProvider = delegation({ id: "fixture", toolSource: () => undefined }, investigationTools);
+  assert.deepEqual(selection(readOnly, initial), [...readOnly, "subagent", "subagent_supervisor"]);
+  assert.deepEqual(selection(narrower, []), ["read", "grep"]);
+  const noProvider = delegation({ id: "fixture", toolSource: () => undefined });
   noProvider.update(context(planning));
   noProvider.dispose();
 });
@@ -37,7 +35,7 @@ test("installed pi-subagents: session ceiling, nesting matrix, inherited snapsho
   const { resolveCurrentSubagentCapabilityCeiling: current } = require("pi-subagents/capability-ceiling");
   const id = crypto.randomUUID();
   const host = { id, toolSource: name => name === "subagent" ? source : undefined };
-  const active = delegation(host, investigationTools);
+  const active = delegation(host);
   const profiles = [{}, { allowNestedSubagents: true }, { tools: ["read", "subagent", "write"] }, { tools: ["read"] }];
   const plans = ceiling => profiles.map(profile => resolvePiLaunchToolPlan({ ...profile, capabilityCeiling: ceiling, builtinMcpTools: [] }));
   const flags = ceiling => plans(ceiling).map(plan => plan.fanoutAuthorized);
@@ -48,7 +46,7 @@ test("installed pi-subagents: session ceiling, nesting matrix, inherited snapsho
   assert.deepEqual(flags(captured), [true, true, true, false]);
   assert.deepEqual(plans(captured)[2].effectiveToolAllowlist, ["read", "subagent"]);
   assert.deepEqual(plans(captured)[3].effectiveToolAllowlist, ["read"]);
-  active.update(context(amendment));
+  active.update(context(narrower));
   assert.deepEqual(current(id).allowedTools, ["grep", "read", "subagent"]);
   const nested = resolvePiLaunchToolPlan({ tools: ["read", "write", "find"], inheritedCapabilityCeiling: captured, builtinMcpTools: [] });
   assert.deepEqual(nested.effectiveToolAllowlist, ["read", "find"]);
@@ -78,7 +76,7 @@ test("isolated pi-subagents launches", { skip: !source }, async t => {
   const work = await repository(t);
   const selectedModel = { ...model, api:"fixture-stream", baseUrl:"http://127.0.0.1:1" };
   const launches = [];
-  const catalog = await loadCatalog(join(work.home,"contributions"),shipped);
+  const catalog = await provision(work, lightweight);
   // Background children resolve models in their own runtime, not the inline host factory.
   let hold;
   const server = createServer(async (req,res) => {
@@ -127,7 +125,7 @@ test("isolated pi-subagents launches", { skip: !source }, async t => {
     await a.controller.refresh(a.ctx);
     assert.ok(a.pi.getActiveTools().includes("subagent"),"Activation must survive the next Foreman refresh");
   };
-  await a.controller.start(a.ctx,"coding@1/lightweight","Test","Launch");
+  await a.controller.start(a.ctx,"lightweight@1/coding","Test","Launch");
   await enable();
   const launch = async input => {
     const [result]=await simulate(a.session,[{name:"subagent",input}]);
@@ -139,17 +137,17 @@ test("isolated pi-subagents launches", { skip: !source }, async t => {
   assert.deepEqual(launches.splice(0),pair,message);
   const parallel = await launch({workflow:"parallel",args:{tasks:[{agent:"specialist",task:"One"},{agent:"specialist",task:"Two"}]},async:false});
   assert.deepEqual(launches.splice(0),[["read"],["read"]],parallel);
-  const d = drive(catalog,lightweight);
+  const d = await storedDrive(a,lightweight);
   await collect(d);
   await d.tool("plan",plan);
   await d.advance();
-  await d.owner("authorize");
-  await a.controller.inProject(a.ctx,(db,project)=>saveTask(db,{...d.run,project,status:"ACTIVE",retired:false}));
+  await d.owner("advance-phase");
+  await a.controller.inProject(a.ctx,(db,project)=>saveTask(db,catalog,{...d.run,project,status:"ACTIVE",retired:false}));
   await a.controller.pick(a.ctx,d.run.id);
   await enable();
   await work.file("extra","unplanned");
   const pending = await a.controller.refresh(a.ctx,"tick");
-  const id = pending.task.data.deviations.find(item=>item.path==="extra").id;
+  const id = pending.task.data.lightweight.deviations.find(item=>item.path==="extra").id;
   const nested = await launch({agent:"code-explorer",task:"Read",async:false});
   assert.deepEqual(launches.splice(0),pair,nested);
   hold = { started:Promise.withResolvers(),release:Promise.withResolvers() };
@@ -170,7 +168,7 @@ test("isolated pi-subagents launches", { skip: !source }, async t => {
   const restored = await launch({agent:"specialist",task:"Read",async:false});
   assert.deepEqual(launches.splice(0),[["read","write","contact_supervisor"]],restored);
   const view = await a.controller.refresh(a.ctx);
-  await a.controller.owner(a.ctx,view.task,"amend");
+  await a.controller.owner(a.ctx,view.task,"planning");
   const amended = await launch({agent:"default-profile",task:"Read",async:false});
   assert.deepEqual(launches.map(list=>list.sort()),[[...readOnly,"subagent"].sort(),["read"]],amended);
 });
