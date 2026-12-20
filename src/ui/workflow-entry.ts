@@ -40,25 +40,31 @@ export function stepPreview(catalog: Catalog, id: string, theme: Theme, width: n
 
 export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], label: (choice: T) => string,
   options: {
-    group?: (choice: T) => string;
+    group?: (choice: T) => string | undefined;
+    current?: T;
+    panel?: (theme: Theme) => string[];
     style?: (choice: T, theme: Theme, text: string) => string;
     toggle?: (choice: T) => void;
     preview?: (choice: T, theme: Theme, width: number) => string[];
   } = {}) {
-  const { group, preview, toggle } = options;
+  const { group, preview, toggle, current } = options;
   const groups = new Map<string | undefined, T[]>();
   for (const choice of choices) {
     const key = group?.(choice);
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(choice);
+    if (choice === current) groups.get(key)!.unshift(choice);
+    else groups.get(key)!.push(choice);
   }
   return ui.custom<T | undefined>((tui, theme, _keys, done) => {
     const expanded = new Set<string>();
-    const room = tui.terminal.rows - 9 - (preview ? 6 : 0);
+    const open = current !== undefined && group?.(current);
+    if (open) expanded.add(open);
+    const panel = options.panel?.(theme) ?? [];
+    const room = tui.terminal.rows - 9 - (preview ? 6 : panel.length ? 1 : 0) - panel.length;
     const height = Math.max(1, Math.min(14, room));
     const hint = toggle ? "↑↓ Move   ←→ Groups   Space Toggle   Enter Apply   Esc Cancel"
       : group ? "↑↓ Move   → Expand   ← Collapse   Enter Select   Esc Back" : "↑↓ Move   Enter Select   PgUp/PgDn   Esc Back";
-    let selected = 0;
+    let selected = current === undefined ? 0 : -1;
     let list: SelectList;
     let rows: { value: string; label: string; header?: string; parent?: number; choice?: T }[];
     return {
@@ -94,16 +100,20 @@ export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], lab
             rows.push({ value: String(rows.length), label: (key ? "    " : "") + name, parent, choice });
           }
         }
+        if (selected < 0) selected = rows.findIndex(row => row.choice === current);
         list = new SelectList(rows, height, listTheme(theme));
         list.setSelectedIndex(selected);
         list.onSelectionChange = row => { selected = Number(row.value); };
         const lines = rows.length ? list.render(inner) : [theme.fg("dim", "No entries available.")];
         if (group) while (lines.length < height + 1) lines.push("");
-        if (preview && rows.length) {
-          const choice = rows[selected].choice;
-          const summary = choice === undefined ? [] : preview(choice, theme, inner);
-          if (group) while (summary.length < 5) summary.push("");
-          lines.push(theme.fg("dim", "─".repeat(inner)), ...summary);
+        if (preview || panel.length) {
+          lines.push(theme.fg("dim", "─".repeat(inner)), ...panel);
+          const choice = rows[selected]?.choice;
+          if (preview) {
+            const summary = choice === undefined ? [] : preview(choice, theme, inner);
+            while (summary.length < 5) summary.push("");
+            lines.push(...summary);
+          }
         }
         return frame(theme, width, inline(title), lines, hint);
       },
@@ -134,11 +144,37 @@ export function modelLabel(pair?: ModelChoice) {
   return pair ? `${pair.provider}/${pair.id} · ${pair.thinking}` : "Active Pi model and thinking level";
 }
 
-export function chooseModel(ctx: ExtensionContext, step: boolean) {
+function modelInfo(flow: Workflow, entry?: Entry) {
+  const scope = entry?.node ? "Step" : entry ? "Phase" : "Workflow";
+  const override = (entry?.node ?? entry?.parent ?? flow).model;
+  const phase = entry?.node && entry.parent.model;
+  const inherited = phase ?? (entry && flow.model);
+  const source = phase ? "Phase" : inherited ? "Workflow" : "Pi";
+  return { scope, override, inherited, source };
+}
+
+export function modelSummary(theme: Theme, flow: Workflow, entry: Entry) {
+  const { override, inherited, source } = modelInfo(flow, entry);
+  if (override) return theme.fg("dim", "Override: ") + theme.fg("success", modelLabel(override));
+  return theme.fg("dim", `${inherited ? source + " default" : "Default"}: ${modelLabel(inherited)}`);
+}
+
+export function chooseModel(ctx: ExtensionContext, flow: Workflow, entry?: Entry) {
+  const { scope, override, inherited, source } = modelInfo(flow, entry);
   const pairs = ctx.modelRegistry.getAvailable().flatMap(model => getSupportedThinkingLevels(model).map(thinking =>
     ({ provider: model.provider, id: model.id, thinking })));
-  return pick(ctx.ui, step ? "Step model · thinking" : "Workflow default · thinking", [null, ...pairs],
-    pair => pair ? modelLabel(pair) : step ? "Use workflow default" : modelLabel());
+  const current = override ? pairs.find(p => p.provider === override.provider && p.id === override.id && p.thinking === override.thinking) : null;
+  const title = scope === "Workflow" ? "Workflow default" : `${scope} model`;
+  const clear = entry ? `Use ${entry.node && entry.parent.model ? "phase" : "workflow"} default` : modelLabel();
+  return pick(ctx.ui, `${title} · thinking`, [null, ...pairs], pair => pair ? `${pair.id} · ${pair.thinking}` : clear, {
+    current,
+    group: pair => pair ? ctx.modelRegistry.getProviderDisplayName(pair.provider) : undefined,
+    style: (pair, theme, text) => pair === current ? theme.fg("success", `✓ ${text}`) : text,
+    panel: theme => [
+      theme.bold(`Current ${scope.toLowerCase()} override`),
+      override ? theme.fg("success", modelLabel(override)) : theme.fg("dim", `None · ${source} default: ${modelLabel(inherited)}`),
+    ],
+  });
 }
 
 function toolGroup({ namespace, sourceInfo }: ToolInfo) {
@@ -186,7 +222,7 @@ export async function chooseTools(session: Participation, ctx: ExtensionContext,
 export function entryAction(ui: ExtensionUIContext, catalog: Catalog, {node, parent}: Entry, editing: boolean) {
   const title = node ? catalog.steps.get(node.step)?.value.name ?? node.step : catalog.phases.get(parent.phase)?.value.name ?? parent.phase;
   const commands = node ? ["Step model", "Step tools", ...editing ? ["Remove step"] : []]
-    : [...editing ? ["Add step"] : [], "Phase tools"];
+    : [...editing ? ["Add step"] : [], "Phase model", "Phase tools"];
   return pick(ui, title, commands, a => a);
 }
 

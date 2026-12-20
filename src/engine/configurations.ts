@@ -68,14 +68,23 @@ function step(workflow: Workflow, id: string) {
   return entry;
 }
 
-export function setModel(db: Surreal, catalog: Catalog, key: string, model?: ModelChoice, occurrence?: string) {
-  return update(db, catalog, key, flow => { (occurrence ? step(flow, occurrence) : flow).model = model; });
+function phase(workflow: Workflow, id: string) {
+  const entry = workflow.phases.find(p => p.phase === id);
+  if (!entry) throw new Error("Phase no longer present");
+  return entry;
+}
+
+export function setModel(db: Surreal, catalog: Catalog, key: string, model?: ModelChoice, target?: PhaseEntry | StepEntry) {
+  return update(db, catalog, key, flow => {
+    const entry = !target ? flow : "step" in target ? step(flow, target.id) : phase(flow, target.phase);
+    entry.model = model;
+  });
 }
 
 export function setTools(db: Surreal, catalog: Catalog, key: string, target: Workflow | PhaseEntry | StepEntry) {
   return update(db, catalog, key, flow => {
     if ("step" in target) step(flow, target.id).toolOverrides = target.toolOverrides;
-    else if ("phase" in target) flow.phases.find(p => p.phase === target.phase)!.tools = target.tools;
+    else if ("phase" in target) phase(flow, target.phase).tools = target.tools;
     else flow.tools = target.tools;
   });
 }

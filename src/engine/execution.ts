@@ -30,10 +30,10 @@ export const finished = (task: Run) => !task.position.length && !task.question &
 /** Package state and prompts are local; artifacts are resolved by workflow declaration. */
 export function activity(catalog: Catalog, workflow: Workflow, run: Run, env: Environment) {
   const [phaseId] = run.position;
+  const container = workflow.phases.find(p => p.phase === phaseId);
   const entry = current(workflow, run.position);
   const toolChanges = new Map(Object.entries(entry?.toolOverrides ?? {}));
   if (entry) {
-    const container = workflow.phases.find(p => p.phase === phaseId);
     for (const name of workflow.tools ?? []) toolChanges.set(name, true);
     for (const name of container?.tools ?? []) toolChanges.set(name, true);
   }
@@ -71,7 +71,7 @@ export function activity(catalog: Catalog, workflow: Workflow, run: Run, env: En
     step?.value.guidance && ctx.prompt("guidance")].filter(Boolean).join("\n\n");
   return {
     ctx, typeCtx, type: type.value, phase: phase?.value, step: step?.value, entry, agents, interactions, guidance,
-    toolChanges,
+    toolChanges, model: entry?.model ?? container?.model ?? workflow.model,
     get waiting() { return run.waiting; },
     actions: step?.value.actions ?? (finished(run) ? type.value.after : undefined),
     decision: () => run.question ?? step?.value.decision?.(ctx) ?? interactions[0],

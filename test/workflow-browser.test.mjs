@@ -4,13 +4,13 @@ import { stripVTControlCharacters } from "node:util";
 import { Type } from "typebox";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { configurations, copy, save, setModel } from "../src/engine/configurations.ts";
-import { lightweight } from "./fixtures.mjs";
+import { lightweight, model, response } from "./fixtures.mjs";
 import { readTask } from "../src/tasks.ts";
 import { sample, sdk, workspace } from "./fixtures.mjs";
 
 const enter = "\r", esc = "\x1b", tab = "\t", down = "\x1b[B", up = "\x1b[A";
 const pageUp = "\x1b[5~", pageDown = "\x1b[6~", right = "\x1b[C", left = "\x1b[D";
-const theme = { fg: (_, text) => text, bold: text => text, style: text => text };
+const theme = { fg: (color, text) => color === "success" ? `\x1b[32m${text}\x1b[39m` : text, bold: text => text, style: text => text };
 
 async function fixture(t, extra) {
   const work = await workspace(t);
@@ -32,11 +32,12 @@ async function fixture(t, extra) {
             assert.ok(lines.length <= 24);
             assert.ok(lines.every(line => visibleWidth(line) <= width && !line.includes("\n")));
           }
-          const frame = stripVTControlCharacters(view.render(90).join("\n"));
+          const rendered = view.render(90).join("\n");
+          const frame = stripVTControlCharacters(rendered);
           assert.ok(script.length, `Unexpected popup: ${frame}`);
           const input = script.shift();
           if (input instanceof RegExp) assert.match(frame, input);
-          else if (typeof input === "function") await input();
+          else if (typeof input === "function") await input(rendered);
           else view.handleInput(input);
         }
         return result;
@@ -135,13 +136,32 @@ test("locked workflows allow model edits in place without exposing structural ed
   const pair = {provider:"fixture", id:"example", thinking:"low"};
   await controller.storage(async db => {
     await setModel(db, catalog, original.id, pair);
-    await setModel(db, catalog, original.id, pair, original.phases[0].steps[0].id);
+    await setModel(db, catalog, original.id, pair, original.phases[0].steps[0]);
   });
   await run(enter, enter, /Curation/, esc, down, /Override: fixture\/example/, enter, enter, /Use workflow default/, enter,
-    /Default: fixture\/example/, tab, down, /❯  Workflow model/, enter, /Workflow default · thinking/, enter, esc, esc);
+    /Workflow default: fixture\/example/, tab, down, /❯  Workflow model/, enter, /Workflow default · thinking/, enter, esc, esc);
   const saved = await configs();
   assert.equal(saved.size, 1);
   assert.deepEqual(saved.get("book").workflow, original);
+});
+
+test("phase picker groups providers, pins the override in green and keeps it visible while browsing", async t => {
+  const {run,configs} = await fixture(t, api => {
+    for (const provider of ["alpha", "beta"]) {
+      const baseUrl = "http://127.0.0.1:1";
+      const models = ["first", "second"].map(id => ({...model, provider, id, baseUrl}));
+      api.registerProvider(provider, {api:"fixture-stream", baseUrl, apiKey:"fixture", models, streamSimple:()=>response()});
+    }
+  });
+  const green = text => frame => assert.ok(frame.includes(`\x1b[32m${text}`), frame);
+  await run(enter, enter, /Phase model/, enter, /Phase model · thinking[\s\S]*▶ alpha[\s\S]*▶ beta/,
+    down, down, right, down, down, /second · off/, enter, green("beta/second · off"),
+    down, /Phase default: beta\/second · off/, enter, enter, /Use phase default/, esc, up,
+    enter, enter, /▼ beta[^\n]*\n[^\n]*✓ second · off[\s\S]*first · off/, green("✓ second · off"),
+    left, left, up, right, down, /Current phase override[\s\S]*beta\/second · off/, esc, esc, esc);
+  const saved = await configs();
+  assert.equal(saved.size, 1);
+  assert.deepEqual(saved.get("book").workflow.phases[0].model, {provider:"beta",id:"second",thinking:"off"});
 });
 
 test("tool selections edit a live package workflow in place, with inherited tools shown separately", async t => {
@@ -155,7 +175,7 @@ test("tool selections edit a live package workflow in place, with inherited tool
   const space = " ";
   await run(enter, tab, down, down, /❯  Workflow tools/, enter, /▶ Pi built-in[\s\S]*▶ Inline extensions[\s\S]*▶ MCP · docs/,
     down, right, down, /✕ ask_user_question/, space, /✓ ask_user_question/, enter, tab,
-    enter, /Phase tools/, enter, down, down, right, down, space, /✓ mcp__docs__search/, enter,
+    enter, down, /Phase tools/, enter, down, down, right, down, space, /✓ mcp__docs__search/, enter,
     down, enter, down, /Step tools/, enter, right, down, /✓ read/, space, /✕ read/,
     left, left, down, right, down, /✓ ask_user_question  · Workflow/, space, /✓ ask_user_question  · Workflow/,
     down, right, down, /✓ mcp__docs__search  · Phase/, enter, esc, esc);

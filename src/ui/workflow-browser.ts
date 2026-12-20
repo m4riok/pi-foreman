@@ -8,7 +8,7 @@ import { activate, configurations, copy, remove, save, setModel, setTools, type 
 import { compose, validate } from "../engine/workflow.ts";
 import type { Participation } from "../pi/session.ts";
 import { commandRow, confirmPopup, frame, inline, listTheme } from "./popup.ts";
-import { addStep, chooseModel, chooseTools, chooseType, details, entryAction, importedRoute, modelLabel, workflowInput, type Entry } from "./workflow-entry.ts";
+import { addStep, chooseModel, chooseTools, chooseType, details, entryAction, importedRoute, modelSummary, workflowInput, type Entry } from "./workflow-entry.ts";
 
 const wide = { overlay: true, overlayOptions: { width: 94, margin: 1 } };
 
@@ -165,7 +165,7 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
             summary.push(...details(catalog, flow, node.step, theme, inner));
             if (node.routingId) summary.push(dim("Routing ID: " + inline(node.routingId)));
           }
-          summary.push(dim((node?.model ? "Override: " : "Default: ") + modelLabel(node?.model ?? flow.model)));
+          summary.push(modelSummary(theme, flow, entry));
           while (summary.length < preview) summary.push("");
           lines.push(...summary.slice(0, preview));
         } else lines.push(dim("No phases declared."));
@@ -216,13 +216,13 @@ async function edit(session: Participation, ctx: ExtensionContext, flow: Workflo
         await session.storage(db => setTools(db, catalog, flow.id, target));
         await session.refresh(ctx);
       }
-    } else if (choice === "Step model" || choice === "Workflow model") {
-      const node = entry?.node;
-      const pair = await chooseModel(ctx, !!node);
+    } else if (choice === "Step model" || choice === "Phase model" || choice === "Workflow model") {
+      const target = entry?.node ?? entry?.parent;
+      const pair = await chooseModel(ctx, flow, entry);
       if (pair === undefined) continue;
-      (node ?? flow).model = pair ?? undefined;
+      (target ?? flow).model = pair ?? undefined;
       if (!editing) {
-        await session.storage(db => setModel(db, catalog, flow.id, pair ?? undefined, node?.id));
+        await session.storage(db => setModel(db, catalog, flow.id, pair ?? undefined, target));
         await session.refresh(ctx);
       }
     } else if (choice === "Rename") {

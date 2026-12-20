@@ -11,7 +11,7 @@ export interface StepEntry {
   /** Only the author's changes to the step's dynamic Pi tool defaults. */
   toolOverrides?: Record<string, boolean>;
 }
-export interface PhaseEntry { phase: string; steps: StepEntry[]; tools?: string[] }
+export interface PhaseEntry { phase: string; steps: StepEntry[]; model?: ModelChoice; tools?: string[] }
 export interface Workflow {
   id: string;
   name: string;

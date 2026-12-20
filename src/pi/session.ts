@@ -222,7 +222,7 @@ export class Participation {
     this.status.show(view, phase);
     this.restoreSelection = expose(this.pi, view.active, view.env, this.selection!.original, this.registered,
       (call, ctx) => this.invoke(ctx, call), this.restoreSelection);
-    await this.useModel(ctx, view.active.entry?.model ?? view.workflow.model);
+    await this.useModel(ctx, view.active.model);
   }
 
   async refresh(ctx: ExtensionContext, event?: "tick" | ToolCall): Promise<Snapshot | undefined> {
