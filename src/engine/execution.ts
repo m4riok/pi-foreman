@@ -1,6 +1,7 @@
 import type { AgentRequest, Context, Interaction, Operation, Result, TaskInfo, Workflow } from "../api.ts";
 import { declarations, scoped, values, type Preferences } from "../settings.ts";
 import type { Catalog } from "./catalog.ts";
+import { artifactRegistry } from "./artifacts.ts";
 import { current, nextPhase, route, start } from "./workflow.ts";
 
 export interface Run extends TaskInfo {
@@ -26,13 +27,14 @@ export type Request =
 type Provider = ReturnType<Catalog["providers"]>[number];
 export const finished = (task: Run) => !task.position.length && !task.question && !task.initialAgents;
 
-/** Each callback sees only its declaring package's data and its own prompt namespace. */
+/** Package state and prompts are local; artifacts are resolved by workflow declaration. */
 export function activity(catalog: Catalog, workflow: Workflow, run: Run, env: Environment) {
   const [phaseId] = run.position;
   const entry = current(workflow, run.position);
   const type = catalog.types.get(workflow.type)!;
   const phase = catalog.phases.get(phaseId);
   const step = entry && catalog.steps.get(entry.step);
+  const artifacts = artifactRegistry(catalog, workflow, run.data);
   const interactions: Interaction[] = [];
   const agents: AgentRequest[] = [];
   let destination: { position: string[]; repeat: boolean } | undefined;
@@ -41,7 +43,7 @@ export function activity(catalog: Catalog, workflow: Workflow, run: Run, env: En
     const prompts = declarations(catalog, provider);
     return {
       task: run, cwd: env.cwd, tree: env.tree, toolSource: env.toolSource, activeTools: env.activeTools ?? [],
-      state: run.data[owner], phase: within?.id, step: entry?.step, repeating: !!run.repeating,
+      state: run.data[owner], artifacts: artifacts.access, phase: within?.id, step: entry?.step, repeating: !!run.repeating,
       settings: values(provider, env), typeSettings: values(type, env), phaseSettings: values(within, env),
       prompt(key) {
         if (!Object.hasOwn(prompts, key)) throw new Error(`Unknown prompt: ${scope}:${key}`);
@@ -53,13 +55,6 @@ export function activity(catalog: Catalog, workflow: Workflow, run: Run, env: En
         destination = { position, repeat: repeat || (position[0] === phaseId && !!run.repeating) };
       } } : {}),
     };
-  }
-  function artifacts(id: string) {
-    const container = workflow.phases.find(p => p.phase === id)!;
-    const parent = catalog.phases.get(id);
-    if (!parent || !container.steps.length) return [];
-    const contributors = new Set([parent, ...container.steps.map(s => catalog.steps.get(s.step))]);
-    return [...contributors].flatMap(p => p?.value.artifacts?.(context(p, parent)) ?? []);
   }
   const typeCtx = context(type, phase, finished(run));
   const phaseCtx = phase && context(phase);
@@ -95,7 +90,7 @@ export function inspectTask(catalog: Catalog, workflow: Workflow, run: Run, env:
       if (p?.value.pages) pages.push(...p.value.pages(view.context(p, parent)));
     }
   }
-  return { pages, artifacts: workflow.phases.flatMap(p => view.artifacts(p.phase)) };
+  return { pages, artifacts: view.artifacts.all() };
 }
 
 export function available<T extends Operation<unknown>>(ctx: Context<unknown>, operation?: T): operation is T {
@@ -208,7 +203,7 @@ export async function execute(catalog: Catalog, workflow: Workflow, run: Run, en
     delete run.waiting;
   }
   const boundary = resolve();
-  const artifacts = boundary.artifacts(phaseId);
+  const artifacts = boundary.artifacts.forPhase(phaseId);
   const outcome = await boundary.phase!.end?.(boundary.phaseEnd(), { artifacts, complete: artifacts.every(a => a.complete()), answer });
   before.interactions.push(...boundary.interactions);
   before.agents.push(...boundary.agents);

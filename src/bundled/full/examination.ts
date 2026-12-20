@@ -1,10 +1,10 @@
 import { prompt, prompts, type Context, type Guide, type Registration, type Step } from "../../api.ts";
 import { ref } from "./ids.ts";
-import { active, detail, invalidate, outstanding, planningFeatures, type Planning } from "./questionnaire.ts";
+import { active, detail, outstanding, pending, planningFeatures, questionnaire, type Planning } from "./questionnaire.ts";
 import { artifactTools, type Draft } from "./artifacts.ts";
 import { planningPrompts } from "./prompts.ts";
 
-export function deficiencies(state: Planning): string[] {
+export function deficiencies(state: Pick<Planning, "book" | "proposals">): string[] {
   const { book } = state;
   const issues: string[] = [];
   if (!book.confirmed || state.proposals.length) issues.push("Requirements awaiting owner decision");
@@ -30,7 +30,7 @@ function guide(kind: "decisions" | "files"): Guide<Planning> {
   const architecture = kind === "decisions";
   return {
     current(ctx) {
-      const { book } = ctx.state;
+      const { book } = questionnaire(ctx);
       if (!architecture && book.decisions.some(outstanding)) return;
       const item = book[kind].find(outstanding);
       if (!item) return;
@@ -40,9 +40,10 @@ function guide(kind: "decisions" | "files"): Guide<Planning> {
       const format = "status: JUSTIFIED | CONSULTATION_REQUIRED | REJECTED; reason: string; crossCheck: string";
       return { id: item.id, instructions: `${prompt}\n${format}\n${detail({ item, linked })}` };
     },
-    submit({state}, current, {status, reason, crossCheck}) {
-      const {book} = state;
-      if (state.proposals.length) throw new Error("Pending requirement changes");
+    submit(ctx, current, {status, reason, crossCheck}) {
+      const doc = questionnaire(ctx);
+      const { book } = doc;
+      if (doc.proposals.length) throw new Error("Pending requirement changes");
       if (status !== "JUSTIFIED" && status !== "CONSULTATION_REQUIRED" && status !== "REJECTED") {
         throw new Error("Expected JUSTIFIED, CONSULTATION_REQUIRED or REJECTED");
       }
@@ -54,8 +55,8 @@ function guide(kind: "decisions" | "files"): Guide<Planning> {
       item.reason = reason;
       item.crossCheck = crossCheck;
       if (status === "REJECTED") {
-        state.rejected.push(structuredClone(item));
-        if (architecture) invalidate(state, [item.id], []);
+        doc.rejected.push(structuredClone(item));
+        if (architecture) doc.invalidate([item.id], []);
       }
       if (architecture) {
         for (const choice of book.choices) {
@@ -63,6 +64,7 @@ function guide(kind: "decisions" | "files"): Guide<Planning> {
           choice.status = status === "JUSTIFIED" ? "RESOLVED_BY_MODEL" : status === "REJECTED" ? "OPEN" : status;
         }
       }
+      ctx.artifacts.save(doc);
     },
   };
 }
@@ -79,11 +81,11 @@ export function registerPlanningStep(api: Registration, key: string, step: Plann
     tools: { ...notes.tools, ...common.tools, ...step.tools },
     actions: { ...common.actions, ...step.actions },
     decision: ctx => common.decision?.(ctx) ?? step.decision?.(ctx),
-    advance: advance && (ctx => ctx.state.proposals.length ? { message: "Awaiting requirement decision" } : advance(ctx)),
+    advance: advance && (ctx => pending(ctx) ? { message: "Awaiting requirement decision" } : advance(ctx)),
   });
 }
-export function redirect(ctx: Context<Planning>, id: string) {
-  ctx.routeTo!(ref(id));
+export function redirect(ctx: Context<Planning>, id: string, repeat = false) {
+  ctx.routeTo!(ref(id), repeat);
   return {};
 }
 const success = () => ({ success: true });
@@ -97,20 +99,25 @@ export function registerExaminations(api: Registration) {
   add("requirements", {
     name: "Architectural user requirements", guidance: prompt(planningPrompts.requirements),
     description: "Record the owner's explicit requirements with a quote or document reference for each. At least one requirement is needed for confirmation.",
-    advance: ctx => ctx.state.book.requirements.length ? success() : { message: "Record the owner's requirements" },
+    advance: ctx => questionnaire(ctx).book.requirements.length ? success() : { message: "Record the owner's requirements" },
   });
   add("confirmation", {
     name: "Confirm requirements", routes: true,
-    description: "Show the recorded requirements to the owner. Confirmation saves the agreed scope; a request for changes sends it back for revision.",
-    decision: ({state}) => state.book.confirmed ? undefined : ({ title: "Confirm the complete set of requirements", text: detail(state.book.requirements),
-      choices: { confirm: "Confirm requirements", changes: "Request changes" } }),
-    advance: ctx => ctx.state.book.confirmed ? success() : { message: "Awaiting owner confirmation" },
+    description: "Show the recorded requirements to the owner. Confirmation saves the agreed scope. Request changes returns to Discussion to clarify and revise the existing requirements.",
+    decision(ctx) {
+      const { book } = questionnaire(ctx);
+      return book.confirmed ? undefined : { title: "Confirm the complete set of requirements", text: detail(book.requirements),
+        choices: { confirm: "Confirm requirements", changes: "Request changes" } };
+    },
+    advance: ctx => questionnaire(ctx).book.confirmed ? success() : { message: "Awaiting owner confirmation" },
     actions: {
-      confirm: { label: "Confirm requirements", panelOnly: true, run({state}) {
-        state.book.confirmed = true;
+      confirm: { label: "Confirm requirements", panelOnly: true, run(ctx) {
+        const doc = questionnaire(ctx);
+        doc.book.confirmed = true;
+        ctx.artifacts.save(doc);
         return success();
       } },
-      changes: { label: "Request changes", panelOnly: true, run: ctx => redirect(ctx, "requirements") },
+      changes: { label: "Request changes", panelOnly: true, run: ctx => redirect(ctx, "discussion", true) },
     },
   });
   for (const [key, name, description] of [
@@ -127,9 +134,9 @@ export function registerExaminations(api: Registration) {
   add("declarations", {
     description: "Check each proposed file operation against its linked decisions. Record a verdict and justification, returning to architecture if another decision needs review.",
     name: "File justification", routes: true, prompts: prompts({ declarations: planningPrompts.declarations }), guide: guide("files"),
-    advance: ctx => ctx.state.book.decisions.some(outstanding) ? redirect(ctx, "decisions") : success(),
+    advance: ctx => questionnaire(ctx).book.decisions.some(outstanding) ? redirect(ctx, "decisions") : success(),
   });
-  const issues = (ctx: Context<Planning>) => deficiencies(ctx.state).join("\n");
+  const issues = (ctx: Context<Planning>) => deficiencies(questionnaire(ctx)).join("\n");
   add("settle", {
     description: "Check the questionnaire for unresolved choices, missing links and outstanding reviews. Proceed to drafting only when the checks pass; otherwise return to consultation.",
     name: "Settlement", routes: true, guidance: prompt(planningPrompts.settle),
@@ -139,6 +146,6 @@ export function registerExaminations(api: Registration) {
     description: "Resolve outstanding questions with the owner, revise the affected records and assess compatibility. Return changed decisions and files for examination.",
     name: "Consultation and revision", routes: true, guidance: prompt(planningPrompts.consult),
     prompts: prompts({ compatibility: planningPrompts.compatibility }),
-    advance: ctx => ctx.state.book.compatibilityDue ? { message: ctx.prompt("compatibility") } : redirect(ctx, "decisions"),
+    advance: ctx => questionnaire(ctx).book.compatibilityDue ? { message: ctx.prompt("compatibility") } : redirect(ctx, "decisions"),
   });
 }

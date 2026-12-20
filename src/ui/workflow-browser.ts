@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { ExtensionContext, ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, ScrollView, SelectList, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Workflow } from "../api.ts";
@@ -24,9 +25,13 @@ function typeName(catalog: Catalog, flow: Workflow) {
   return inline(catalog.types.get(flow.type)?.value.name ?? (flow.type || "Not selected"));
 }
 
+function editable(item: Configuration) {
+  return item.source === "user" && !item.associated;
+}
+
 function access(item: Configuration) {
-  if (item.source === "current") return "Package · Edit a copy";
-  return item.associated ? "Custom · In use · Edit a copy" : "Custom · Editable";
+  if (editable(item)) return "Custom · Editable";
+  return `${item.source === "user" ? "Workflow in use" : "Package workflow"} · Save as copy to edit`;
 }
 
 function browse(ui: ExtensionUIContext, catalog: Catalog, items: Configuration[], index: number) {
@@ -85,8 +90,8 @@ type Tab = "Structure" | "Actions" | "Issues";
 interface Cursor { tab: Tab; row: number; action: number }
 
 function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: string, actions: Action[],
-  cursor: Cursor, issues: string[], editing = false) {
-  const entries = outline(flow);
+  cursor: Cursor, issues: string[], editing: boolean) {
+  let entries = outline(flow);
   const tabs: Tab[] = ["Structure", "Actions"];
   if (issues.length) tabs.push("Issues");
   const enabled = actions.filter(a => a.enabled);
@@ -95,7 +100,7 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
   return ui.custom<Entry | string | undefined>((tui, theme, _keys, done) => {
     const dim = (s: string) => theme.fg("dim", s);
     const digits = String(entries.length).length;
-    const rows = entries.map((entry, i) => ({
+    const rows = () => entries.map((entry, i) => ({
       value: String(i), label: dim(String(i + 1).padStart(digits) + " ") + entryLabel(catalog, flow, entry, theme),
     }));
     const problems = new ScrollView({ invalidate() {}, render: width => issues.flatMap(issue => wrapTextWithAnsi(inline(issue), width)) }, { scrollbar: "hidden" });
@@ -106,17 +111,27 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
         if (matchesKey(data, "escape")) return done(undefined);
         const next = matchesKey(data, "tab") || matchesKey(data, "right");
         const move = matchesKey(data, "down") ? 1 : matchesKey(data, "up") ? -1 : 0;
+        const page = matchesKey(data, "pageDown") ? 1 : matchesKey(data, "pageUp") ? -1 : 0;
         if (next || matchesKey(data, "left")) {
           cursor.tab = tabs[(tabs.indexOf(cursor.tab) + (next ? 1 : -1) + tabs.length) % tabs.length];
         } else if (cursor.tab === "Actions") {
           if (matchesKey(data, "enter")) return done(enabled[cursor.action].label);
           cursor.action = (cursor.action + move + enabled.length) % enabled.length;
         } else if (cursor.tab === "Issues") {
-          const page = matchesKey(data, "pageDown") ? 1 : matchesKey(data, "pageUp") ? -1 : 0;
           problems.scrollBy(move + page * problems.viewportHeight);
         } else if (entries.length) {
-          if (matchesKey(data, "enter")) return done(entries[cursor.row]);
-          list.handleInput(data);
+          const entry = entries[cursor.row];
+          if (matchesKey(data, "enter")) return done(entry);
+          if (editing && page) {
+            const { node, parent: { steps } } = entry;
+            if (!node) return;
+            const index = steps.indexOf(node);
+            if (!steps[index + page]) return;
+            steps.splice(index, 1);
+            steps.splice(index + page, 0, node);
+            cursor.row += page;
+            entries = outline(flow);
+          } else list.handleInput(data);
         }
         tui.requestRender();
       },
@@ -139,7 +154,7 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
           lines.push(...all.slice(problems.scrollTop, problems.scrollTop + room));
         } else if (entries.length) {
           const preview = Math.min(9, room - 1);
-          list = new SelectList(rows, Math.max(1, Math.min(14, room - preview - 1)), listTheme(theme));
+          list = new SelectList(rows(), Math.max(1, Math.min(14, room - preview - 1)), listTheme(theme));
           list.setSelectedIndex(cursor.row);
           list.onSelectionChange = row => { cursor.row = Number(row.value); };
           lines.push(...list.render(inner).slice(0, room - preview));
@@ -154,64 +169,77 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
           while (summary.length < preview) summary.push("");
           lines.push(...summary.slice(0, preview));
         } else lines.push(dim("No phases declared."));
-        const enter = cursor.tab === "Issues" ? "PgUp/PgDn Scroll" : cursor.tab === "Actions" ? "Enter Run"
-          : editing ? "Enter Edit" : "Enter Step model";
-        const title = editing ? "Workflow Editor" : "Workflow";
-        return frame(theme, width, `${title}  ·  ${inline(flow.name)}`, lines,
-          `Tab Switch   ↑↓ Move   ${enter}   Esc ${editing ? "Discard" : "Back"}`);
+        let hint = "";
+        if (cursor.tab === "Issues") hint = "PgUp/PgDn Scroll";
+        else if (cursor.tab === "Actions") hint = "Enter Run";
+        else if (entries[cursor.row]?.node) hint = editing ? "Enter Step actions   PgUp/PgDn Reorder" : "Enter Step model";
+        else if (editing) hint = "Enter Add step";
+        return frame(theme, width, `Workflow Editor  ·  ${inline(flow.name)}`, lines,
+          ["Tab Switch", "↑↓ Move", hint, editing ? "Esc Discard" : "Esc Back"].filter(Boolean).join("   "));
       },
     };
   }, wide);
 }
 
-function management(item: Configuration): Action[] {
-  const user = item.source === "user";
-  return [
-    { label: "Edit", enabled: user && !item.associated },
-    { label: "Save as copy", enabled: true },
-    { label: item.active ? "Deactivate" : "Activate", enabled: !item.issues.length },
-    { label: "Workflow model", enabled: true },
-    { label: "Delete workflow", enabled: user, warning: true },
-  ];
-}
-
-async function changeAvailability(session: Participation, ctx: ExtensionContext, item: Configuration, action: string) {
-  const { workflow } = item;
-  if (action === "Delete workflow") {
-    if (!await confirmPopup(ctx.ui, inline(workflow.name), {
-      heading: "Delete workflow?", message: "Existing tasks will become permanently read-only and cannot be resumed.",
-      cancel: "Cancel", confirm: "Delete workflow", warning: true,
-    })) return false;
-    await session.storage(db => remove(db, session.catalog, workflow.id));
-    await session.refresh(ctx);
-  } else {
-    await session.storage(db => activate(db, session.catalog, workflow.id, !item.active));
-  }
-  return true;
-}
-
-async function edit(session: Participation, ctx: ExtensionContext, flow: Workflow, active = false) {
+async function edit(session: Participation, ctx: ExtensionContext, flow: Workflow, stored?: Configuration) {
   const { ui } = ctx;
   const { catalog } = session;
   const cursor: Cursor = { tab: "Structure", row: 0, action: 0 };
   for (;;) {
+    const editing = !stored || editable(stored);
     const issues = validate(flow, catalog);
-    const actions = [
-      { label: "Rename", enabled: true }, { label: "Workflow model", enabled: true },
-      { label: "Save", enabled: !active || !issues.length },
+    const mode = stored ? `${stored.active ? "Active" : "Inactive"}  ·  ${access(stored)}` : "Inactive";
+    const actions: Action[] = [
+      { label: "Save", enabled: editing && (!stored?.active || !issues.length) },
+      { label: "Save as copy", enabled: !!stored },
+      { label: "Rename", enabled: editing },
+      { label: "Workflow model", enabled: true },
     ];
-    const choice = await screen(ui, catalog, flow, active ? "Active" : "Inactive", actions, cursor, issues, true);
-    if (!choice) return;
-    if (typeof choice !== "string") {
+    if (stored) actions.push(
+      { label: stored.active ? "Deactivate" : "Activate", enabled: !stored.issues.length },
+      { label: "Delete workflow", enabled: stored.source === "user", warning: true },
+    );
+    const choice = await screen(ui, catalog, flow, mode, actions, cursor, issues, editing);
+    if (!choice) return stored?.workflow.id;
+    if (typeof choice !== "string" && editing) {
       const focus = await editEntry(ctx, catalog, flow, choice);
       if (focus) cursor.row = outline(flow).findIndex(row => row.node === focus);
-    } else if (choice === "Rename") flow.name = await workflowInput(ui, "Workflow name", flow.name) || flow.name;
-    else if (choice === "Workflow model") {
-      const pair = await chooseModel(ctx, false);
-      if (pair !== undefined) flow.model = pair ?? undefined;
+    } else if (typeof choice !== "string" || choice === "Workflow model") {
+      const node = typeof choice === "string" ? undefined : choice.node;
+      if (!node && typeof choice !== "string") continue;
+      const pair = await chooseModel(ctx, !!node);
+      if (pair === undefined) continue;
+      (node ?? flow).model = pair ?? undefined;
+      if (!editing) {
+        await session.storage(db => setModel(db, catalog, flow.id, pair ?? undefined, node?.id));
+        await session.refresh(ctx);
+      }
+    } else if (choice === "Rename") {
+      flow.name = await workflowInput(ui, "Workflow name", flow.name) || flow.name;
     } else if (choice === "Save") {
       await session.storage(db => save(db, catalog, flow));
       return flow.id;
+    } else if (choice === "Save as copy") {
+      const name = await workflowInput(ui, "New workflow name");
+      if (!name) continue;
+      flow = copy(flow, name);
+      await session.storage(db => save(db, catalog, flow, false));
+      stored = { workflow: structuredClone(flow), source: "user", active: false, associated: false, issues: validate(flow, catalog) };
+      cursor.tab = "Structure";
+      cursor.row = cursor.action = 0;
+    } else if (stored && (choice === "Activate" || choice === "Deactivate")) {
+      const active = !stored.active;
+      await session.storage(db => activate(db, catalog, flow.id, active));
+      if (isDeepStrictEqual(flow, stored.workflow)) return flow.id;
+      stored.active = active;
+    } else if (choice === "Delete workflow") {
+      if (!await confirmPopup(ui, inline(flow.name), {
+        heading: "Delete workflow?", message: "Existing tasks will become permanently read-only and cannot be resumed.",
+        cancel: "Cancel", confirm: "Delete workflow", warning: true,
+      })) continue;
+      await session.storage(db => remove(db, catalog, flow.id));
+      await session.refresh(ctx);
+      return;
     }
   }
 }
@@ -233,33 +261,6 @@ export async function workflowBrowser(session: Participation, ctx: ExtensionCont
       }
       continue;
     }
-    selected = item.workflow.id;
-    const cursor: Cursor = { tab: "Structure", row: 0, action: 0 };
-    for (;;) {
-      const mode = `${item.active ? "Active" : "Inactive"}  ·  ${access(item)}`;
-      const choice = await screen(ctx.ui, session.catalog, item.workflow, mode, management(item), cursor, item.issues);
-      if (!choice) break;
-      if (typeof choice !== "string" || choice === "Workflow model") {
-        const node = typeof choice === "string" ? undefined : choice.node;
-        if (!node && typeof choice !== "string") continue;
-        const pair = await chooseModel(ctx, !!node);
-        if (pair === undefined) continue;
-        await session.storage(db => setModel(db, session.catalog, item.workflow.id, pair ?? undefined, node?.id));
-        (node ?? item.workflow).model = pair ?? undefined;
-        await session.refresh(ctx);
-      } else if (choice === "Save as copy") {
-        const name = await workflowInput(ctx.ui, "New workflow name");
-        if (!name) continue;
-        const draft = copy(item.workflow, name);
-        await session.storage(db => save(db, session.catalog, draft, false));
-        selected = draft.id;
-        await edit(session, ctx, draft);
-        break;
-      } else if (choice === "Edit") {
-        if (await edit(session, ctx, structuredClone(item.workflow), item.active)) break;
-      } else if (choice === "Activate" || choice === "Deactivate" || choice === "Delete workflow") {
-        if (await changeAvailability(session, ctx, item, choice)) break;
-      }
-    }
+    selected = await edit(session, ctx, editable(item) ? structuredClone(item.workflow) : item.workflow, item);
   }
 }

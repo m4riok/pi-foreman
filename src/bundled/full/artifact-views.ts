@@ -1,14 +1,8 @@
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Markdown, Text } from "@earendil-works/pi-tui";
-import type { Artifact } from "../../api.ts";
 import type { Plan } from "./artifacts.ts";
 import type { Examined, Questionnaire } from "./questionnaire.ts";
 import type { Review } from "./reviewer.ts";
-
-export function presentation<T extends string | object>(content: T | undefined,
-  render: (value: T, theme: Theme) => Component): Pick<Artifact, "content" | "render"> {
-  return content === undefined ? {} : { content, render: theme => render(content, theme) };
-}
 
 export function markdown(source: string) {
   return new Markdown(source, 0, 0, getMarkdownTheme());

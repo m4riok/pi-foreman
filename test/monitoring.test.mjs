@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { baseline, observe } from "../src/bundled/lightweight/git.ts";
 import { completion, inspectTree, intervalMs } from "../src/bundled/lightweight/implementation.ts";
-import { collect, declaration, storedDrive, plan, repository, sdk, simulate, provision, lightweight } from "./fixtures.mjs";
+import { collect, declaration, drive, released, storedDrive, plan, repository, sdk, simulate, provision, lightweight } from "./fixtures.mjs";
 import { saveTask } from "../src/tasks.ts";
 import { Type } from "typebox";
 import { blocked, implementationStep, record } from "../src/bundled/lightweight/deviations.ts";
@@ -31,7 +31,7 @@ for (const last of ["ACKNOWLEDGED","NOT_MINE"]) test(`last ${last} restores poli
   for (const name of ["bash","write","edit","unknown",completion,"foreman_progress"]) {
     assert.match(deny(name, {command:"ls"}),/create extra.ts: Undeclared path.*\n.*\n.*foreman_acknowledge/);
   }
-  for (const name of ["read","grep","find","ls","foreman_acknowledge","subagent_supervisor"]) assert.equal(deny(name),undefined);
+  for (const name of ["read","grep","find","ls","codemode","foreman_acknowledge","subagent_supervisor"]) assert.equal(deny(name),undefined);
   assert.equal(deny("subagent",{action:"status"}),undefined);
   assert.equal(deny("intercom",{action:"reply"}),undefined);
   assert.ok(deny("subagent",{agent:"worker"}));
@@ -123,7 +123,7 @@ test("operations and both rename endpoints must match; a clean linked tree canno
 
 test("off or non-Git performs no tracking; every completion, but not ordinary calls, samples", async t => {
   const { cwd, file } = await repository(t);
-  const ctx = {state:{ baselines:[], book:{files:[]} }, settings:{monitor:true,interval:60} };
+  const ctx = { ...drive(released(lightweight), lightweight).view().ctx, settings:{monitor:true,interval:60} };
   const observations = [];
   const check = event => inspectTree(ctx,event,(_,changes)=>observations.push(changes));
   await check("tick");

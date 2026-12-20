@@ -99,33 +99,26 @@ export function chooseModel(ctx: ExtensionContext, step: boolean) {
 
 export async function editEntry(ctx: ExtensionContext, catalog: Catalog, flow: Workflow, { node, parent }: Entry) {
   const { steps } = parent;
-  const index = node ? steps.indexOf(node) : steps.length;
-  const commands = node ? ["Step model", "Replace step", ...(index ? ["Move up"] : []),
-    ...(index < steps.length - 1 ? ["Move down"] : []), "Remove step"] : ["Add step"];
-  const action = node ? await pick(ctx.ui, catalog.steps.get(node.step)?.value.name ?? node.step, commands, a => a) : "Add step";
-  if (!action) return;
-  if (node && action === "Step model") {
-    const pair = await chooseModel(ctx, true);
-    if (pair !== undefined) node.model = pair ?? undefined;
-    return node;
-  }
-  if (node && action === "Remove step") {
-    steps.splice(index, 1);
-    return;
-  }
-  if (node && (action === "Move up" || action === "Move down")) {
-    steps.splice(index, 1);
-    steps.splice(index + (action === "Move up" ? -1 : 1), 0, node);
+  if (node) {
+    const title = catalog.steps.get(node.step)?.value.name ?? node.step;
+    const action = await pick(ctx.ui, title, ["Step model", "Remove step"], a => a);
+    if (action === "Remove step") {
+      steps.splice(steps.indexOf(node), 1);
+      return;
+    }
+    if (action === "Step model") {
+      const pair = await chooseModel(ctx, true);
+      if (pair !== undefined) node.model = pair ?? undefined;
+    }
     return node;
   }
   const choices = [...catalog.steps.values()].filter(s => s.source === "current");
-  const selected = await pick(ctx.ui, action, choices, s => `${s.value.name}  ·  ${s.id}`, {
+  const selected = await pick(ctx.ui, "Add step", choices, s => `${s.value.name}  ·  ${s.id}`, {
     warn: s => importedRoute(catalog, flow, s.id),
     preview: (s, theme, width) => details(catalog, flow, s.id, theme, width),
   });
-  if (!selected || selected.id === node?.step) return node;
-  if (node) steps.splice(index, 1);
+  if (!selected) return;
   const added = occurrence(catalog, flow, selected.id);
-  steps.splice(index, 0, added);
+  steps.push(added);
   return added;
 }

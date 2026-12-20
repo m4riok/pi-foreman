@@ -5,7 +5,9 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 import { Text, visibleWidth } from "@earendil-works/pi-tui";
 import { createTask, linkTasks, listTasks, maintain, readTask, saveTask } from "../src/tasks.ts";
 import { taskView } from "../src/ui/task-view.ts";
-import { collect, storedDrive, plan, sdk, workspace, provision, full, lightweight } from "./fixtures.mjs";
+import { compose } from "../src/engine/workflow.ts";
+import { save } from "../src/engine/configurations.ts";
+import { collect, storedDrive, plan, request, sdk, simulate, workspace, provision, full, lightweight } from "./fixtures.mjs";
 
 initTheme("dark", false);
 
@@ -57,7 +59,7 @@ async function fixture(t) {
 }
 
 // Exercise the real command and overlay stack, including the navigator after Back.
-async function browse({ session, ctx }, ...dialogs) {
+async function browse({ session, ctx, command = "foreman-tasks" }, ...dialogs) {
   const ui = {
     notify: text => assert.fail(text),
     custom: (build, options) => new Promise(resolve => {
@@ -73,8 +75,57 @@ async function browse({ session, ctx }, ...dialogs) {
       dialogs.shift()(show);
     }),
   };
-  await session.extensionRunner.getCommand("foreman-tasks").handler("", { ...ctx, ui });
+  await session.extensionRunner.getCommand(command).handler("", { ...ctx, ui });
   assert.equal(dialogs.length, 0);
+}
+
+for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
+  test(`${steps.name} tools update ${host.name} phase artifacts in storage and View Current Task`, async t => {
+    const app = await fixture(t);
+    const { controller, catalog, ctx, session } = app;
+    const flow = compose(catalog, {
+      id: "kitsos", name: "kitsos", type: `${host.id}@1/coding`,
+      steps: [["discussion", "requirements", "confirmation"].map(id => `${steps.id}@1/${id}`), [], []],
+    });
+    await controller.storage(db => save(db, catalog, flow, true));
+    const { task } = await controller.start(ctx, flow.id, "Captions", "Review the wording");
+    const tool = async (name, input = {}) => {
+      const [result] = await simulate(session, [{ name: `foreman_${name}`, input }]);
+      assert.equal(result.isError, false, JSON.stringify(result.content));
+      return result.content[0].text;
+    };
+    const inspect = check => browse({ ...app, command: "foreman" }, show => {
+      assert.match(show(), /❯  View Current Task/);
+      show(enter);
+    }, check);
+    await tool("scratchpad", {action:"append", text:"# First draft"});
+    await tool("scratchpad", {action:"replace", match:"First", text:"Revised"});
+    assert.match(await tool("scratchpad", {action:"read"}), /# Revised draft/);
+    await inspect(show => {
+      const frame = show();
+      assert.match(frame, /Discussion[\s\S]*❯  Scratchpad[\s\S]*✕  Questionnaire/);
+      assert.doesNotMatch(frame, /✕  Scratchpad/);
+      assert.match(show(enter), /Revised draft/);
+      assert.match(show("r"), /# Revised draft/);
+      show(esc); show(esc);
+    });
+    await tool("advance");
+    await tool("requirements", {items:[request]});
+    await inspect(show => {
+      assert.match(show(down), /❯  Questionnaire/);
+      assert.match(show(enter), /Not confirmed[\s\S]*Print captions/);
+      show(esc); show(esc);
+    });
+    await tool("advance");
+    await controller.owner(ctx, (await controller.refresh(ctx)).task, "confirm");
+    const stored = await controller.inProject(ctx, (db, project) => readTask(db, catalog, project, task.id));
+    assert.deepEqual(stored.position, []);
+    assert.equal(stored.data[host.id].scratchpad, "# Revised draft");
+    assert.deepEqual(stored.data[host.id].book.requirements, [request]);
+    assert.equal(stored.data[host.id].book.confirmed, true);
+    assert.equal(stored.data[steps.id].scratchpad, "");
+    assert.deepEqual(stored.data[steps.id].book.requirements, []);
+  });
 }
 
 test("Task View lists empty declarations without PRD for Lightweight and never activates them", async t => {

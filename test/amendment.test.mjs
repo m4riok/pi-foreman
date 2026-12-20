@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collect, drive, full, lightweight, plan, provision, released, request, sdk, storedDrive, workspace } from "./fixtures.mjs";
 import { saveTask } from "../src/tasks.ts";
+import { compose } from "../src/engine/workflow.ts";
 
 async function implementing(d, pkg) {
   await collect(d);
@@ -60,6 +61,27 @@ for (const pkg of [lightweight,full]) {
     assert.match((await d.tool("implementation_complete")).result.message,/S2, S4/);
   });
 }
+
+test("a phase-owned questionnaire reopens work in a step-owned plan across packages", async () => {
+  const catalog = released(lightweight, full);
+  const template = catalog.workflows.get("full@1/coding").value;
+  const flow = compose(catalog, { ...template, id: "mixed", type: "lightweight@1/coding" });
+  const d = drive(catalog, full, ".", flow);
+  const host = d.run.data.lightweight = lightweight.data.initial();
+  await implementing(d, full);
+  assert.deepEqual(host.book.requirements, [request]);
+  assert.deepEqual(d.state.book.requirements, []);
+  assert.equal(host.plan, undefined);
+  assert.equal(d.state.prd, "Caption contract");
+  assert.ok(d.view().statuses().includes("4/4 complete"));
+  await d.owner("planning");
+  const proposed = { ...request, interpretation: "Print the selected captions" };
+  await d.tool("revise_requirements", {changes:[{id:"R1", proposed, reason:"Narrow selection", decisions:[], files:[]}]});
+  await d.owner("approve");
+  assert.deepEqual(host.book.requirements, [proposed]);
+  assert.deepEqual(d.state.progress, {S3:true});
+  assert.deepEqual(host.progress, {});
+});
 
 test("returning to Planning in one session applies Planning tool restrictions to another",async t=>{
   const work=await workspace(t);

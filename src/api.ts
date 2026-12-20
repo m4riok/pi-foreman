@@ -46,6 +46,7 @@ export interface Context<S> {
   readonly activeTools: readonly string[];
   /** The originating package's data API, even when placed in a different package's workflow. */
   readonly state: S;
+  readonly artifacts: ArtifactAccess;
   readonly phase?: string;
   readonly step?: string;
   readonly repeating: boolean;
@@ -81,7 +82,30 @@ export interface Page {
   content?: string | object;
   render?(theme: Theme): Component;
 }
-export interface Artifact extends Page { complete(): boolean }
+/** IDs address workflow deliverables, independently of the consuming step's package. */
+export interface ArtifactAccess {
+  get<T extends Artifact>(id: string): T;
+  find<T extends Artifact>(id: string): T | undefined;
+  save(artifact: Artifact): void;
+}
+
+/** Load and save use the declaring package's task data. Only plain data goes to storage. */
+export abstract class Artifact<S = unknown> implements Page {
+  readonly id: string;
+  protected readonly artifacts: ArtifactAccess;
+  constructor(id: string, artifacts: ArtifactAccess) {
+    this.id = id;
+    this.artifacts = artifacts;
+  }
+  abstract readonly label: string;
+  abstract readonly description: string;
+  abstract readonly content: string | object | undefined;
+  render?(theme: Theme): Component;
+  abstract load(state: S): void;
+  abstract save(state: S): void;
+  abstract complete(): boolean;
+}
+export type ArtifactClass<S> = new (id: string, artifacts: ArtifactAccess) => Artifact<S>;
 export interface Features<S> {
   settings?: Record<string, Setting>;
   pages?(ctx: Context<S>): Page[];
@@ -100,7 +124,7 @@ export interface TaskType<S> extends Features<S> {
 interface Producer<S> extends Features<S> {
   name: string;
   guidance?: ModelPrompt;
-  artifacts?(ctx: Context<S>): Artifact[];
+  artifacts?: Record<string, ArtifactClass<S>>;
 }
 export interface PhaseEnd {
   artifacts: Artifact[];

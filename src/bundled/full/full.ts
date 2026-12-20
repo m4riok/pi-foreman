@@ -1,7 +1,7 @@
 import { Type } from "typebox";
-import { prompt, type Registration } from "../../api.ts";
-import { settled } from "./artifacts.ts";
-import { markdown, presentation } from "./artifact-views.ts";
+import { Artifact, prompt, type Registration } from "../../api.ts";
+import { settled, type Draft } from "./artifacts.ts";
+import { markdown } from "./artifact-views.ts";
 import { registerPlanningStep, redirect } from "./examination.ts";
 import { writing } from "./prompts.ts";
 import { text, tool } from "./tools.ts";
@@ -17,21 +17,30 @@ export const prdPrompt = `Write one free-form Markdown PRD from confirmed requir
 ## Acceptance scenarios: reference requirement IDs and use Given/When/Then where helpful
 ${writing}`;
 
+export class Prd extends Artifact<Draft> {
+  readonly label = "PRD";
+  readonly description = "Product requirements, observable behavior and acceptance criteria.";
+  content: string | undefined;
+  load(state: Draft) { this.content = state.prd; }
+  save(state: Draft) { state.prd = this.content; }
+  render() { return markdown(this.content!); }
+  complete() { return !!this.content?.trim(); }
+}
+
 export function registerPrd(api: Registration) {
   registerPlanningStep(api, "prd", {
     name: "Product requirements", routes: true, guidance: prompt(prdPrompt),
-    artifacts: ({state}) => [{
-      label: "PRD", ...presentation(state.prd, markdown), complete: () => !!state.prd?.trim(),
-      description: "Product requirements, observable behavior and acceptance criteria.",
-    }],
+    artifacts: { prd: Prd },
     description: "Turn confirmed requirements and settled decisions into a Markdown PRD with observable behavior and acceptance criteria. Submit the document before planning implementation.",
-    tools: { foreman_prd: tool("Submit one Markdown PRD.", Type.Object({ markdown: text }), ({state}, input) => {
-      state.prd = input.markdown;
+    tools: { foreman_prd: tool("Submit one Markdown PRD.", Type.Object({ markdown: text }), ({artifacts}, input) => {
+      const doc = artifacts.get<Prd>("prd");
+      doc.content = input.markdown;
+      artifacts.save(doc);
       return {};
     }, settled) },
     advance(ctx) {
       if (!settled(ctx)) return redirect(ctx, "consult");
-      return ctx.state.prd ? { success: true } : { message: "Missing PRD" };
+      return ctx.artifacts.get("prd").complete() ? { success: true } : { message: "Missing PRD" };
     },
   });
 }

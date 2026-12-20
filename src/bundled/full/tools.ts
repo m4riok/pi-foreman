@@ -14,7 +14,7 @@ export function tool<S, T extends TSchema>(description: string, parameters: T,
   } };
 }
 
-export const readOnly = ["read", "grep", "find", "ls"];
+export const readOnly = ["read", "grep", "find", "ls", "codemode"];
 const coordination = new Set(["subagent", "subagents_enable", "subagent_supervisor", "bg_wait", "intercom"]);
 export function selection(tools: string[], original: string[]) {
   return [...new Set([...tools, ...original.filter(name => coordination.has(name))])];

@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { Type } from "typebox";
 import { prompt, type Context, type Step, type ToolCall } from "../../api.ts";
-import { artifactTools } from "./artifacts.ts";
+import { artifactTools, type ImplementationPlan } from "./artifacts.ts";
 import { ref } from "./ids.ts";
 import type { Discrepancy } from "./git.ts";
-import { completion, implementationFeatures, incomplete, inspectTree, intervalMs, monitoring, type Implementation } from "./implementation.ts";
+import { completion, implementationFeatures, inspectTree, intervalMs, monitoring, type Implementation } from "./implementation.ts";
 import { byId, detail } from "./questionnaire.ts";
 import { empty, readOnly, text, tool } from "./tools.ts";
 
@@ -83,7 +83,7 @@ export function implementationStep(): Step<Monitored> {
       [completion]: tool("Request implementation completion, not task closure.", empty, ctx => {
         const reason = blocked(ctx, {name: completion, input:{}});
         if (reason) return { message: reason };
-        const missing = incomplete(ctx.state);
+        const missing = ctx.artifacts.get<ImplementationPlan>("plan").incomplete();
         if (missing.length) return { message: `Incomplete steps: ${missing.join(", ")}` };
         return { message: "Implementation complete", success: true };
       }),

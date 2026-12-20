@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prompt } from '../src/api.ts';
+import { Artifact, prompt } from '../src/api.ts';
 import { Catalog } from '../src/engine/catalog.ts';
 import { activity, execute, inspectTask } from '../src/engine/execution.ts';
 import { compose, occurrence } from '../src/engine/workflow.ts';
@@ -53,9 +53,43 @@ test('phase boundaries, repeat guidance, free conversation and post-workflow rou
   assert.match(view().guidance, /being repeated/);
 });
 
+class Part extends Artifact {
+  label = 'Part';
+  description = 'A numbered part';
+  load(state) { this.content = String(state.x); }
+  save(state) { state.x = Number(this.content); }
+  increment() { this.content = String(Number(this.content) + 1); }
+  complete() { return this.content === '3'; }
+}
+
+test('phase and imported step artifacts save to their declarations, not the current caller', async () => {
+  const { send, run, view, workflow, catalog } = fixture({
+    phase: { artifacts: { document: Part } },
+    step: { artifacts: { part: Part }, advance({ artifacts }) {
+      const doc = artifacts.get('document');
+      doc.increment();
+      artifacts.save(doc);
+      return {success:true};
+    } },
+    final: { end({ artifacts }) {
+      const part = artifacts.get('part');
+      part.increment();
+      artifacts.save(part);
+    } },
+  });
+  await send();
+  await send(advance);
+  assert.deepEqual(run.data, {a:{x:2}, b:{x:2}});
+  await send(owner('advance-phase'));
+  await send(advance);
+  assert.deepEqual(run.data, {a:{x:2}, b:{x:3}});
+  workflow.phases[0].steps.push(occurrence(catalog, workflow, 'import'));
+  assert.deepEqual(view().artifacts.all().map(a => [a.id,a.content,a.complete()]), [['document','2',false],['part','3',true]]);
+});
+
 test('phase code precedes navigation and owns the decision on incomplete imported artifacts', async () => {
   const { send, run, view, catalog, workflow } = fixture({
-    step: { artifacts: ctx => [{ label: 'Part', content: String(ctx.state.x), complete: () => false }] },
+    step: { artifacts: { part: Part } },
     phase: { end(ctx, result) {
       assert.equal(result.complete, false);
       assert.equal(ctx.state.x, 1);

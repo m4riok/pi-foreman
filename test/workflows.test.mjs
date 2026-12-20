@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
+import { createCodemodeExtension } from "@earendil-works/pi-coding-agent";
 import { controls } from "../src/settings.ts";
 import { actions } from "../src/ui/menu.ts";
 import { save } from "../src/engine/configurations.ts";
@@ -33,8 +34,8 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   const catalog=await provision(work,workflow);
   assert.deepEqual(validate(compose(catalog,[...catalog.workflows.values()][0].value),catalog),[]);
   const {uiContext,pages}=scriptedPanel();
-  const a=await sdk(work,catalog,{uiContext});
-  const b=await sdk(work,catalog,{uiContext});
+  const a=await sdk(work,catalog,{uiContext, extra:createCodemodeExtension()});
+  const b=await sdk(work,catalog,{uiContext, extra:createCodemodeExtension()});
   t.after(()=>Promise.all([a.session.dispose(),b.session.dispose()]));
   let actor=a;
   const current=()=>actor.controller.refresh(actor.ctx);
@@ -47,6 +48,7 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   const advance=()=>tool("advance");
   const original=a.pi.getActiveTools();
   const {task}=await a.controller.start(a.ctx,workflow.id+"@1/coding","Caption feature","Print captions");
+  assert.ok(a.pi.getActiveTools().includes("codemode"));
   assert.ok(!a.pi.getActiveTools().includes("write"));
   assert.ok(!a.pi.getActiveTools().includes("foreman_complete"));
   await assert.rejects(a.controller.maintainTask(a.ctx, task.id, "COMPLETE"), /running workflow/);
@@ -70,6 +72,7 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   assert.ok(b.pi.getActiveTools().includes("write"));
   for (const id of ["S2","S1"]) await tool("progress",{id,done:true});
   await owner("planning");
+  assert.ok(b.pi.getActiveTools().includes("codemode"));
   assert.ok(!b.pi.getActiveTools().includes("write"));
   assert.match((await current()).active.guidance,/Preserve unaffected/);
   for (let i=0;i<9;i++) await advance();

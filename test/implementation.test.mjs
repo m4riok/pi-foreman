@@ -1,20 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { implementationFeatures, incomplete } from "../src/bundled/lightweight/implementation.ts";
-import { plan } from "./fixtures.mjs";
+import { collect, drive, lightweight, plan, released } from "./fixtures.mjs";
 
 test("unordered progress is independent from approval and cannot redefine work", async () => {
-  const features = implementationFeatures();
-  const approved = { plan: { ...plan, steps:[...plan.steps, {...plan.steps[0],id:"S2"}] } };
+  const d = drive(released(lightweight), lightweight);
+  await collect(d);
+  const approved = { ...plan, steps:[...plan.steps, {...plan.steps[0],id:"S2"}] };
   const snapshot = structuredClone(approved);
-  const state = { ...approved, progress:{ S1:false, S2:false } };
-  const report = async (id, done) => features.tools.foreman_progress.run({state},{id,done});
+  await d.tool("plan", approved);
+  await d.advance();
+  await d.owner("advance-phase");
+  const report = (id, done) => d.tool("progress", {id,done});
   await report("S2", true);
-  assert.deepEqual(incomplete(state),["S1"]);
+  assert.deepEqual(d.view().ctx.artifacts.get("plan").incomplete(),["S1"]);
   await report("S1", true);
-  assert.equal(features.status({state}),"2/2 complete");
+  assert.ok(d.view().statuses().includes("2/2 complete"));
   await report("S2",false);
-  assert.deepEqual(incomplete(state),["S2"]);
+  assert.deepEqual(d.view().ctx.artifacts.get("plan").incomplete(),["S2"]);
   await assert.rejects(report("unplanned",true), /Unknown/);
-  assert.deepEqual(state.plan,snapshot.plan);
+  assert.deepEqual(d.state.plan,snapshot);
 });
