@@ -169,10 +169,12 @@ export const mechanism = {
   mechanism:"Render captions", operation:"Pass captions to render() before print layout", effects:"Visible captions",
   links:[{requirement_id:"R001",contribution:"Print captions on paper."}],
 };
-export const declaration = { id:"F1", path:"render.ts", operation:"modify", change:"Pass caption", purpose:"Print it", requirements:["R001"], decisions:["D001"] };
-export const justified = { status:"JUSTIFIED", reason:"Needed for captions", crossCheck:"D001 implemented in F1" };
-export const plan = { overview: "# Print captions", steps: [{ id:"S1", title:"Render", requirements:["R001"], decisions:["D001"], files:["F1"], instructions:"Pass captions into render", verification:"Print a caption" }] };
-export async function collect(d) {
+export const declaration = {
+  path:"render.ts", operation:"create", change:"Pass caption", links:[{decision_id:"D001",contribution:"Draw captions."}],
+};
+export const justified = { status:"JUSTIFIED", reason:"Needed for captions", crossCheck:"D001 implemented in F001" };
+export const plan = { overview: "# Print captions", steps: [{ id:"S1", title:"Render", requirements:["R001"], decisions:["D001"], files:["F001"], instructions:"Pass captions into render", verification:"Print a caption" }] };
+export async function collect(d, file = declaration) {
   await d.owner("finish");
   await d.tool("create_requirement", request);
   await d.advance();
@@ -180,11 +182,11 @@ export async function collect(d) {
   await d.owner("finish");
   await d.tool("create_architectural_decision", mechanism);
   await d.advance();
-  await d.tool("files", {items:[declaration]});
+  await d.tool("create_file_operation",file);
   await d.advance();
   await d.answer("D001", justified);
   await d.advance();
-  await d.answer("F1", justified);
+  await d.answer("F001", justified);
   await d.advance();
   await d.advance();
 }

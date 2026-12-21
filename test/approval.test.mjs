@@ -17,7 +17,7 @@ test("coverage identifies all omissions and ineligible references before owner r
   const step = {...plan.steps[0],instructions:"",verification:"",requirements:["R002"],decisions:["D002"],files:[]};
   await d.tool("plan",{...plan,steps:[step]});
   const errors = (await d.advance()).result.message;
-  for (const fragment of ["instructions","verification","R001","R002","D001","D002","F1"]) assert.ok(errors.includes(fragment));
+  for (const fragment of ["instructions","verification","R001","R002","D001","D002","F001"]) assert.ok(errors.includes(fragment));
   assert.ok(coverage(d.state).includes("Missing PRD"));
   assert.equal(d.view().ctx.step,"lightweight@1/plan");
   await d.tool("create_open_decision",{requirement_id:"R001",question:"Which font?",ambiguity:"Caption font is unspecified."});

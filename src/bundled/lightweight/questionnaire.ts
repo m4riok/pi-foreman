@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { lstat, readFile } from "node:fs/promises";
+import { isAbsolute, resolve, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Type, type Static, type TProperties, type TSchema } from "typebox";
 import { Artifact, type Context, type Step } from "../../api.ts";
@@ -60,8 +60,13 @@ const decision = record({
   mechanism: plain(300), operation: plain(750), effects: plain(500),
   links: Type.Array(link, { minItems: 1 }),
 });
-const file = Type.Object({ id: text, path: text, operation: Type.Union(["create", "modify", "rename", "delete"].map(v => Type.Literal(v))),
-  destination: Type.Optional(text), change: text, purpose: text, requirements: ids, decisions: ids });
+const fileId = Type.String({ pattern: "^F[0-9]{3,}$" });
+const file = record({
+  path: text, operation: Type.Union([Type.Literal("create"), Type.Literal("modify"), Type.Literal("delete"), Type.Literal("rename")]),
+  destination: Type.Optional(text), change: plain(1000),
+  links: Type.Array(record({ decision_id: decisionId, contribution: plain(500) }), { minItems: 1 }),
+});
+type FileOperation = Static<typeof file>;
 export type Requirement = Static<typeof requirement> & { id: string };
 export type OpenDecision = Static<typeof openDecision> & {
   id: string;
@@ -79,7 +84,7 @@ export interface Examined {
   crossCheck?: string;
 }
 export type Decision = Static<typeof decision> & Examined;
-export type Declaration = Static<typeof file> & Examined;
+export type Declaration = FileOperation & Examined;
 export interface Questionnaire {
   requirements: Requirement[];
   openDecisions: OpenDecision[];
@@ -92,12 +97,12 @@ export interface Planning {
   book: Questionnaire;
   plan?: Plan;
   progress: Record<string, boolean>;
-  sequence: { requirement: number; openDecision: number; decision: number };
+  sequence: { requirement: number; openDecision: number; decision: number; file: number };
   rejected: Array<Decision | Declaration>;
 }
 export function initialPlanning(): Planning {
   return { book: { requirements: [], openDecisions: [], decisions: [], files: [], compatibilityDue: false, assessments: [] },
-    progress: {}, sequence: { requirement: 0, openDecision: 0, decision: 0 }, rejected: [] };
+    progress: {}, sequence: { requirement: 0, openDecision: 0, decision: 0, file: 0 }, rejected: [] };
 }
 export const detail = (value: unknown) => JSON.stringify(value, null, 2);
 export const at = (ctx: Context<unknown>, name: string) => ctx.step?.endsWith(`/${name}`) === true;
@@ -125,6 +130,42 @@ export function missingLinks(book: Questionnaire, proposal: Static<typeof decisi
   return proposal.links.filter(link => "requirement_id" in link
     ? !book.requirements.some(r => r.id === link.requirement_id)
     : !book.openDecisions.some(o => o.id === link.open_decision_id)).map(linkTarget);
+}
+
+export function fileLinksTo(file: Declaration, id: string) {
+  return file.links.some(link => link.decision_id === id);
+}
+
+export function missingFileLinks(book: Questionnaire, file: FileOperation) {
+  return file.links.map(link => link.decision_id).filter(id => !book.decisions.some(d => d.id === id && active(d)));
+}
+
+async function checkPath(root: string, path: string, mustExist: boolean) {
+  const parts = path.split(/[\\/]/);
+  if (win32.parse(path).root || /[*?\r\n]/.test(path) || parts.includes("..") || !parts.at(-1) || parts.at(-1) === ".") {
+    throw new Error(`Expected one repository-relative file path without wildcards: ${path}`);
+  }
+  let entry;
+  try {
+    entry = await lstat(resolve(root, path));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (mustExist) {
+    if (!entry) throw new Error(`File does not exist: ${path}`);
+    if (!entry.isFile() && !entry.isSymbolicLink()) throw new Error(`Expected a file: ${path}`);
+  } else if (entry) throw new Error(`Path already exists: ${path}`);
+}
+
+async function checkOperation(ctx: Context<Planning>, input: FileOperation, previous?: Declaration) {
+  const { operation, path, destination } = input;
+  if (operation === "rename" && !destination) throw new Error(`Missing destination for ${path}`);
+  if (operation !== "rename" && destination !== undefined) throw new Error("Only rename accepts a destination.");
+  // On repeat the original operation may already have been carried out.
+  if (ctx.repeating && previous?.operation === operation && previous.path === path && previous.destination === destination) return;
+  const root = ctx.tree ?? ctx.cwd;
+  await checkPath(root, path, operation !== "create");
+  if (destination) await checkPath(root, destination, false);
 }
 
 export class QuestionnaireArtifact extends Artifact<Planning> {
@@ -178,8 +219,7 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
       delete item.reaffirmation;
     }
     if (this.hasProposals()) {
-      const files = book.files.filter(f => active(f) && f.requirements.includes(id)).map(f => f.id);
-      this.invalidate(this.linkedDecisions(affected), files, [id]);
+      this.invalidate(this.linkedDecisions(affected), [], [id]);
       book.compatibilityDue = true;
     }
   }
@@ -226,6 +266,28 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
     if (reassess) book.compatibilityDue = true;
     return id;
   }
+  async recordFile(ctx: Context<Planning>, input: FileOperation, id?: string) {
+    const { book } = this;
+    const previous = id ? byId(book.files, id) : undefined;
+    const missing = missingFileLinks(book, input);
+    if (missing.length) throw new Error(`Missing or rejected architectural decisions: ${missing.join(", ")}`);
+    await checkOperation(ctx, input, previous);
+    const assigned = previous?.id ?? "F" + String(++this.sequence.file).padStart(3, "0");
+    if (revise(book.files, { id: assigned, ...input })) {
+      this.invalidate([], [assigned]);
+      if (editing(ctx)) book.compatibilityDue = true;
+    }
+    return assigned;
+  }
+  removeFile(id: string, reassess: boolean) {
+    const { book } = this;
+    const item = byId(book.files, id);
+    if (!active(item)) throw new Error(`Rejected record retained: ${id}`);
+    this.invalidate([], [id]);
+    book.files.splice(book.files.indexOf(item), 1);
+    if (reassess) book.compatibilityDue = true;
+    return id;
+  }
   invalidate(decisions: string[], files: string[], requirements: string[] = []) {
     const { book } = this;
     const affected = new Set(files);
@@ -241,7 +303,7 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
     }
     for (const id of files) byId(book.files, id);
     for (const file of book.files) {
-      if (!active(file) || (!affected.has(file.id) && !file.decisions.some(id => decisions.includes(id)))) continue;
+      if (!active(file) || (!affected.has(file.id) && !file.links.some(link => decisions.includes(link.decision_id)))) continue;
       affected.add(file.id);
       if (!outstanding(file)) file.status = "REEXAMINATION_REQUIRED";
     }
@@ -295,6 +357,7 @@ const canChangeRequirements = (ctx: Context<Planning>) =>
 const canChangeQuestions = (ctx: Context<Planning>) =>
   (canEdit(ctx, "open-decisions") || reviewing(ctx)) && !!ctx.artifacts.find("questionnaire");
 const canChangeDecisions = (ctx: Context<Planning>) => canEdit(ctx, "architecture");
+const canChangeFiles = (ctx: Context<Planning>) => canEdit(ctx, "files");
 const canResolve = (ctx: Context<Planning>) => canChangeQuestions(ctx) || at(ctx, "architecture") || at(ctx, "files");
 
 function scopeTool<T extends TSchema>(description: string, schema: T, available: (ctx: Context<Planning>) => boolean,
@@ -389,19 +452,13 @@ export function planningFeatures(): Pick<Step<Planning>, "selection" | "workerTo
       foreman_remove_architectural_decision: scopeTool("Remove an obsolete mechanism by ID. Reassess the files and plan items that depended on it.",
         record({ decision_id: decisionId }), canChangeDecisions,
         (doc, { decision_id }, ctx) => doc.removeDecision(decision_id, editing(ctx))),
-      foreman_files: tool(planningPrompts.files, Type.Object({ items: Type.Array(file) }), (ctx, {items}) => {
-        const doc = questionnaire(ctx);
-        const { book } = doc;
-        for (const item of items) {
-          if (item.operation === "rename" && !item.destination) throw new Error(`Missing destination for ${item.path}`);
-          for (const id of item.requirements) byId(book.requirements, id);
-          for (const id of item.decisions) byId(book.decisions, id);
-          if (revise(book.files, item)) doc.invalidate([], [item.id]);
-        }
-        if (editing(ctx)) book.compatibilityDue = true;
-        ctx.artifacts.save(doc);
-        return {};
-      }, ctx => canEdit(ctx, "files")),
+      foreman_create_file_operation: scopeTool("Declare one file operation with a specific change and a contribution per architectural decision. Only rename requires a destination.",
+        file, canChangeFiles, (doc, input, ctx) => doc.recordFile(ctx, input)),
+      foreman_update_file_operation: scopeTool("Revise one file operation by file_id. Submit the complete operation, including all links.",
+        record({ file_id: fileId, ...file.properties }), canChangeFiles,
+        (doc, { file_id, ...input }, ctx) => doc.recordFile(ctx, input, file_id)),
+      foreman_remove_file_operation: scopeTool("Remove an obsolete file declaration by file_id. This does not change the filesystem.",
+        record({ file_id: fileId }), canChangeFiles, (doc, { file_id }, ctx) => doc.removeFile(file_id, editing(ctx))),
       foreman_compatibility: tool(planningPrompts.compatibility, Type.Object({ findings: text, decisions: ids, files: ids, reopen: ids }), (ctx, input) => {
         const doc = questionnaire(ctx);
         const { book } = doc;

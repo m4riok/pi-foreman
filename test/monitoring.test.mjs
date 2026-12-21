@@ -11,7 +11,8 @@ import { blocked, implementationStep, record } from "../src/bundled/lightweight/
 import { delegation } from "../src/pi/delegation.ts";
 import { createRequire } from "node:module";
 
-const approved = { ...declaration, status:"JUSTIFIED" };
+const modified = { ...declaration, operation:"modify" };
+const approved = { ...modified, id:"F001", status:"JUSTIFIED" };
 const extra = {path:"extra.ts",operation:"create",discrepancy:"Undeclared path"};
 function pendingFixture() {
   const step = implementationStep();
@@ -158,7 +159,7 @@ test("completion blocks direct and nested writes across two participating Git tr
   const b=await sdk({...work,cwd:linked},catalog);
   t.after(()=>Promise.all([a.session.dispose(),b.session.dispose()]));
   const d=await storedDrive(a,lightweight);
-  await collect(d);
+  await collect(d,modified);
   await d.tool("plan",plan);
   await d.advance();
   await d.owner("advance-phase");

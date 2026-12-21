@@ -78,9 +78,8 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
     const path = file.destination ? `${file.path} → ${file.destination}` : file.path;
     record(file.id, `${file.operation} ${path}`, file.status);
     field("Change", file.change);
-    field("Purpose", file.purpose);
+    for (const link of file.links) field(`Contribution to ${link.decision_id}`, link.contribution);
     examination(file);
-    lines.push(references(theme, file));
   }
   if (book.compatibilityDue || book.assessments.length) {
     section(book.compatibilityDue ? "Compatibility · Assessment due" : "Compatibility");

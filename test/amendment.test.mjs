@@ -11,7 +11,7 @@ async function implementing(d, pkg) {
     await d.advance();
   }
   const item = plan.steps[0];
-  const items = [["requirements","R001"],["decisions","D001"],["files","F1"],["files",null]];
+  const items = [["requirements","R001"],["decisions","D001"],["files","F001"],["files",null]];
   await d.tool("plan",{overview:plan.overview,steps:items.map(([kind,id],i)=>({
     ...item, id:"S"+i, files:[], decisions:[], requirements:[], [kind]:id?[id]:[],
   }))});

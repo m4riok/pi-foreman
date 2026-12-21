@@ -90,7 +90,7 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   assert.ok(actions(amended).has("Advance to Implementation"));
   await owner("advance-phase");
   await tool("progress",{id:"S2",done:true});
-  const results=[{kind:"file",id:"F1",verdict:"PASS",reason:"Only captions"},
+  const results=[{kind:"file",id:"F001",verdict:"PASS",reason:"Only captions"},
     {kind:"requirement",id:"R001",verdict:"IMPLEMENTED"},{kind:"decision",id:"D001",verdict:"IMPLEMENTED"}];
   t.mock.method(b.ctx.modelRegistry,"streamSimple",(_m,{messages})=>{
     assert.match(JSON.stringify(messages),/Print on A4/);

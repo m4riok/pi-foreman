@@ -6,7 +6,7 @@ import { artifactTools, type Draft, type ImplementationPlan } from "./artifacts.
 import { ref } from "./ids.ts";
 import type { Prd } from "./full.ts";
 import type { Monitored } from "./deviations.ts";
-import { detail, type QuestionnaireArtifact } from "./questionnaire.ts";
+import { byId, detail, fileLinksTo, type QuestionnaireArtifact } from "./questionnaire.ts";
 import { readOnly, text, tool } from "./tools.ts";
 
 const sequential = "Single sequential loop";
@@ -75,11 +75,18 @@ function same(a: Key, b: Key) { return a.id === b.id && a.kind === b.kind; }
 
 function focus(scope: Scope, key: Key) {
   const { file, decision, requirement } = records(scope);
-  const files = file.filter(f => key.kind === "file" ? f.id === key.id :
-    (key.kind === "decision" ? f.decisions : f.requirements).includes(key.id));
+  const origins = new Map(decision.map(d => [d.id, d.links.map(link =>
+    "requirement_id" in link ? link.requirement_id : byId(scope.book.openDecisions, link.open_decision_id).requirement_id)]));
+  const files = file.filter(f => {
+    if (key.kind === "file") return f.id === key.id;
+    if (key.kind === "decision") return fileLinksTo(f, key.id);
+    return f.links.some(link => origins.get(link.decision_id)?.includes(key.id));
+  });
+  const decisions = decision.filter(d => key.kind === "decision" && d.id === key.id || files.some(f => fileLinksTo(f, d.id)));
+  const requirements = requirement.filter(r => key.kind === "requirement" && r.id === key.id ||
+    decisions.some(d => origins.get(d.id)?.includes(r.id)));
   return { key, files, overview: scope.plan!.overview, prd: scope.prd,
-    decisions: decision.filter(d => key.kind === "decision" && d.id === key.id || files.some(f => f.decisions.includes(d.id))),
-    requirements: requirement.filter(r => key.kind === "requirement" && r.id === key.id || files.some(f => f.requirements.includes(r.id))),
+    decisions, requirements,
     steps: scope.plan!.steps.filter(s => s[`${key.kind}s`].includes(key.id)),
   };
 }

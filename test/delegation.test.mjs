@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import { createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
-import { collect, storedDrive, model, plan, repository, response, sdk, simulate, workspace, provision, lightweight } from "./fixtures.mjs";
+import { collect, declaration, storedDrive, model, plan, repository, response, sdk, simulate, workspace, provision, lightweight } from "./fixtures.mjs";
 import { saveTask } from "../src/tasks.ts";
 import { setTools } from "../src/engine/configurations.ts";
 import { test } from "node:test";
@@ -140,7 +140,7 @@ test("isolated pi-subagents launches", { skip: !source }, async t => {
   const parallel = await launch({workflow:"parallel",args:{tasks:[{agent:"specialist",task:"One"},{agent:"specialist",task:"Two"}]},async:false});
   assert.deepEqual(launches.splice(0),[["read"],["read"]],parallel);
   const d = await storedDrive(a,lightweight);
-  await collect(d);
+  await collect(d,{...declaration,operation:"modify"});
   await d.tool("plan",plan);
   await d.advance();
   await d.owner("advance-phase");

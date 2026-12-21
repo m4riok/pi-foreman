@@ -1,6 +1,6 @@
 import { prompt, prompts, type Context, type Guide, type Registration, type Step } from "../../api.ts";
 import { ref } from "./ids.ts";
-import { active, detail, linkTarget, missingLinks, outstanding, planningFeatures, questionnaire, scopeIssues,
+import { active, detail, fileLinksTo, linkTarget, missingFileLinks, missingLinks, outstanding, planningFeatures, questionnaire, scopeIssues,
   type Planning, type Questionnaire } from "./questionnaire.ts";
 import { artifactTools, type Draft } from "./artifacts.ts";
 import { planningPrompts } from "./prompts.ts";
@@ -23,22 +23,28 @@ function architectureIssues(book: Questionnaire) {
   return issues;
 }
 
+function brokenFileLinks(book: Questionnaire) {
+  return book.files.filter(active).flatMap(file =>
+    missingFileLinks(book, file).map(id => `${file.id}: missing or rejected decision ${id}. Update or remove the file operation.`));
+}
+
+function fileIssues(book: Questionnaire) {
+  const issues = brokenFileLinks(book);
+  const covered = new Set(book.files.filter(active).flatMap(file => file.links.map(link => link.decision_id)));
+  for (const decision of book.decisions.filter(active)) {
+    if (!covered.has(decision.id)) issues.push(`${decision.id}: no linked file operation`);
+  }
+  return issues;
+}
+
 export function deficiencies({ book }: Pick<Planning, "book">): string[] {
-  const issues = [...scopeIssues(book), ...brokenLinks(book)];
+  const issues = [...scopeIssues(book), ...brokenLinks(book), ...brokenFileLinks(book)];
   if (book.compatibilityDue) issues.push("Compatibility assessment required");
   for (const choice of book.openDecisions) {
     if (choice.status !== "RESOLVED_BY_OWNER" && choice.status !== "RESOLVED_BY_MODEL") issues.push(`${choice.id}: ${choice.status}`);
   }
   for (const item of [...book.decisions, ...book.files].filter(active)) {
     if (item.status !== "JUSTIFIED") issues.push(`${item.id}: ${item.status}`);
-  }
-  for (const file of book.files.filter(active)) {
-    for (const id of file.requirements) {
-      if (!book.requirements.some(r => r.id === id)) issues.push(`${file.id}: missing requirement ${id}`);
-    }
-    for (const id of file.decisions) {
-      if (!book.decisions.some(d => d.id === id && active(d))) issues.push(`${file.id}: missing decision ${id}`);
-    }
   }
   return issues;
 }
@@ -51,8 +57,8 @@ function guide(kind: "decisions" | "files"): Guide<Planning> {
       if (!architecture && book.decisions.some(outstanding)) return;
       const item = book[kind].find(outstanding);
       if (!item) return;
-      const linked = architecture ? book.files.filter(f => active(f) && f.decisions.includes(item.id))
-        : book.decisions.filter(d => "decisions" in item && item.decisions.includes(d.id));
+      const linked = "path" in item ? book.decisions.filter(d => fileLinksTo(item, d.id))
+        : book.files.filter(f => active(f) && fileLinksTo(f, item.id));
       const prompt = ctx.prompt(architecture ? "decisions" : "declarations");
       const format = "status: JUSTIFIED | CONSULTATION_REQUIRED | REJECTED; reason: string; crossCheck: string";
       return { id: item.id, instructions: `${prompt}\n${format}\n${detail({ item, linked })}` };
@@ -144,8 +150,11 @@ export function registerExaminations(api: Registration) {
   });
   add("files", {
     name: "Files", guidance: prompt(planningPrompts.files),
-    description: "List the files each proposed mechanism would create, modify, rename or delete. Record the change, its purpose and the decisions and requirements it serves.",
-    advance: success,
+    description: "Declare exact file operations and explain each contribution. Every active architectural decision needs a linked file operation.",
+    advance(ctx) {
+      const issues = fileIssues(questionnaire(ctx).book);
+      return issues.length ? { message: issues.join("\n") } : success();
+    },
   });
   add("decisions", {
     description: "Examine each pending decision against the requirements and proposed files. Record a verdict, reason and cross-check for every decision under review.",

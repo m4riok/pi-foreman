@@ -9,7 +9,7 @@ import { schemaDatabase } from "../src/storage/migrations.ts";
 import { collect, drive, plan, response, sdk, workspace, provision, released, lightweight, full, storedDrive } from "./fixtures.mjs";
 
 const strategies = reviewStep().settings.reviewStrategy.choices;
-const file = {kind:"file",id:"F1",verdict:"FAIL",reason:"Ten unrelated defensive checks"};
+const file = {kind:"file",id:"F001",verdict:"FAIL",reason:"Ten unrelated defensive checks"};
 const requirement = {kind:"requirement",id:"R001",verdict:"IMPLEMENTED"};
 const decision = {kind:"decision",id:"D001",verdict:"PARTIALLY_IMPLEMENTED"};
 async function ready(workflow = lightweight, instance) {

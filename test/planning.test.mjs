@@ -172,7 +172,7 @@ for (const pkg of [lightweight, full]) {
 test("ordered collection, model vs owner resolution, independent examinations and consultation", async () => {
   const d = await draft();
   await recordRequirements(d);
-  await assert.rejects(d.tool("files", {items:[declaration]}), /unavailable/);
+  await assert.rejects(d.tool("create_file_operation",declaration), /unavailable/);
   await d.tool("create_open_decision",gap);
   await d.tool("create_open_decision",{...gap,question:"Which font?",ambiguity:"Font unspecified."});
   assert.equal(d.state.book.openDecisions[0].status, "OPEN");
@@ -191,7 +191,8 @@ test("ordered collection, model vs owner resolution, independent examinations an
   assert.equal(d.state.book.openDecisions[0].status, "PROPOSED");
   assert.equal(d.state.book.decisions[1].status,"PENDING");
   await d.advance();
-  await d.tool("files", {items:[declaration]});
+  await d.tool("create_file_operation",declaration);
+  await d.tool("create_file_operation",{...declaration,path:"font.ts",links:[{decision_id:"D002",contribution:"Set font."}]});
   await d.advance();
   d.env.prompts['["lightweight","step","lightweight@1/decisions"]:decisions'] = "Custom check";
   assert.match((await d.advance()).result.message, /Custom check/);
@@ -203,7 +204,8 @@ test("ordered collection, model vs owner resolution, independent examinations an
   await d.answer("D002", {...justified,status:"CONSULTATION_REQUIRED"});
   await d.advance();
   assert.doesNotMatch((await d.advance()).result.message, /Custom check/);
-  await d.answer("F1", justified);
+  await d.answer("F001", justified);
+  await d.answer("F002",{...justified,status:"REJECTED",reason:"No font change needed."});
   await d.advance();
   await d.advance();
   assert.deepEqual(d.view().ctx.step,"lightweight@1/consult");
@@ -216,12 +218,12 @@ test("ordered collection, model vs owner resolution, independent examinations an
   await assert.rejects(d.advance(), /requires a contributed action/);
   await d.owner("finish");
   await d.answer("D002", {...justified,status:"REJECTED",reason:"Unnecessary"});
-  assert.equal(d.state.rejected[0].reason,"Unnecessary");
+  assert.deepEqual(d.state.rejected.map(r=>r.reason),["No font change needed.","Unnecessary"]);
   await assert.rejects(d.tool("update_architectural_decision", {...mechanism,decision_id:"D002"}), /retained/);
   assert.deepEqual(deficiencies(d.state),[]);
 });
 
-test("withdrawing a question on repeat Planning leaves its mechanism for explicit correction", async () => {
+async function implementingThroughQuestion() {
   const d = draft();
   await recordRequirements(d);
   await d.tool("create_open_decision",gap);
@@ -230,17 +232,34 @@ test("withdrawing a question on repeat Planning leaves its mechanism for explici
   await d.tool("create_architectural_decision",withPlacement);
   await d.tool("propose_resolution",{...target,decision_id:"D001"});
   await d.advance();
-  await d.tool("files",{items:[declaration]});
+  await d.tool("create_file_operation",declaration);
   await d.advance();
   await d.answer("D001",justified);
   await d.advance();
-  await d.answer("F1",justified);
+  await d.answer("F001",justified);
   await d.advance();
   await d.advance();
   await d.tool("plan",plan);
   await d.advance();
   await d.owner("advance-phase");
   await d.tool("progress",{id:"S1",done:true});
+  return d;
+}
+
+test("targeted review traces a file through a decision and its question to the requirement", async () => {
+  const d = await implementingThroughQuestion();
+  d.env.settings['["lightweight","step","lightweight@1/review"]:reviewStrategy'] = "Multiple targeted loops";
+  await d.tool("implementation_complete");
+  await d.owner("advance-phase");
+  const prompt = () => d.view().step.agent(d.view().ctx).prompt;
+  assert.match(prompt(), /"statement": "Print captions"/);
+  await d.tool("assess",{kind:"file",id:"F001",verdict:"PASS",reason:"Matches the proposed change"});
+  assert.match(prompt(), /"path": "render.ts"/);
+  assert.match(prompt(), /"mechanism": "Render captions"/);
+});
+
+test("withdrawing a question on repeat Planning leaves its mechanism for explicit correction", async () => {
+  const d = await implementingThroughQuestion();
   await d.owner("planning");
   await d.tool("remove_open_decision",target);
   assert.deepEqual(d.state.progress,{});
@@ -282,16 +301,16 @@ test("new mechanisms found during file examination and requirement corrections r
   const titleLink = {requirement_id:"R002",contribution:"Print titles."};
   await d.tool("create_architectural_decision", {...mechanism,links:[placement,titleLink]});
   await d.advance();
-  await d.tool("files", {items:[declaration]});
+  await d.tool("create_file_operation",declaration);
   await d.advance();
   await d.answer("D001", justified);
   await d.advance();
   await d.tool("create_architectural_decision", {...mechanism,links:[titleLink]});
-  await assert.rejects(d.answer("F1", justified), /current/);
+  await assert.rejects(d.answer("F001", justified), /current/);
   await d.advance();
   await d.answer("D002", justified);
   await d.advance();
-  await d.answer("F1", justified);
+  await d.answer("F001", justified);
   await assert.rejects(d.tool("propose_resolution",{...target,decision_id:"D002"}),/must be active and linked to O001/);
   await d.advance();
   await d.advance();
