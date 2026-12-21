@@ -91,7 +91,7 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   await owner("advance-phase");
   await tool("progress",{id:"S2",done:true});
   const results=[{kind:"file",id:"F1",verdict:"PASS",reason:"Only captions"},
-    {kind:"requirement",id:"R001",verdict:"IMPLEMENTED"},{kind:"decision",id:"D1",verdict:"IMPLEMENTED"}];
+    {kind:"requirement",id:"R001",verdict:"IMPLEMENTED"},{kind:"decision",id:"D001",verdict:"IMPLEMENTED"}];
   t.mock.method(b.ctx.modelRegistry,"streamSimple",(_m,{messages})=>{
     assert.match(JSON.stringify(messages),/Print on A4/);
     const input=results.shift();
@@ -193,7 +193,7 @@ for (const pkg of [lightweight, full]) test(`${pkg.name} SDK enforces individual
   const before = await controller.refresh(ctx);
   assert.equal(before.active.ctx.step, pkg.id+"@1/scope-review");
   assert.ok(!pi.getActiveTools().includes("foreman_advance"));
-  assert.ok(!pi.getActiveTools().includes("foreman_decisions"));
+  assert.ok(!pi.getActiveTools().includes("foreman_create_architectural_decision"));
   assert.equal(before.active.decision(), undefined);
   const correction = {statement:"Print selected captions",source:{quote:"Only selected captions"}};
   const update = {requirement_id:"R001", ...correction};

@@ -165,23 +165,24 @@ export async function storedDrive(instance, pkg) {
 }
 
 export const request = { statement:"Print captions", source:{quote:"Print captions"} };
-export const mechanism = { id:"D1", title:"Render captions", requirements:["R001"], how:"Pass captions to render()",
-  reuseOrChange:"Reuse existing renderer", trigger:"Print", order:"Before layout", effects:"Visible captions",
-  necessity:"Text must appear on paper", tradeoffs:"Uses a line" };
-export const declaration = { id:"F1", path:"render.ts", operation:"modify", change:"Pass caption", purpose:"Print it", requirements:["R001"], decisions:["D1"] };
-export const justified = { status:"JUSTIFIED", reason:"Needed for captions", crossCheck:"D1 implemented in F1" };
-export const plan = { overview: "# Print captions", steps: [{ id:"S1", title:"Render", requirements:["R001"], decisions:["D1"], files:["F1"], instructions:"Pass captions into render", verification:"Print a caption" }] };
+export const mechanism = {
+  mechanism:"Render captions", operation:"Pass captions to render() before print layout", effects:"Visible captions",
+  links:[{requirement_id:"R001",contribution:"Print captions on paper."}],
+};
+export const declaration = { id:"F1", path:"render.ts", operation:"modify", change:"Pass caption", purpose:"Print it", requirements:["R001"], decisions:["D001"] };
+export const justified = { status:"JUSTIFIED", reason:"Needed for captions", crossCheck:"D001 implemented in F1" };
+export const plan = { overview: "# Print captions", steps: [{ id:"S1", title:"Render", requirements:["R001"], decisions:["D001"], files:["F1"], instructions:"Pass captions into render", verification:"Print a caption" }] };
 export async function collect(d) {
   await d.owner("finish");
   await d.tool("create_requirement", request);
   await d.advance();
   await d.advance();
   await d.owner("finish");
-  await d.tool("decisions", {items:[mechanism]});
+  await d.tool("create_architectural_decision", mechanism);
   await d.advance();
   await d.tool("files", {items:[declaration]});
   await d.advance();
-  await d.answer("D1", justified);
+  await d.answer("D001", justified);
   await d.advance();
   await d.answer("F1", justified);
   await d.advance();

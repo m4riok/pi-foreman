@@ -11,7 +11,7 @@ import { collect, drive, plan, response, sdk, workspace, provision, released, li
 const strategies = reviewStep().settings.reviewStrategy.choices;
 const file = {kind:"file",id:"F1",verdict:"FAIL",reason:"Ten unrelated defensive checks"};
 const requirement = {kind:"requirement",id:"R001",verdict:"IMPLEMENTED"};
-const decision = {kind:"decision",id:"D1",verdict:"PARTIALLY_IMPLEMENTED"};
+const decision = {kind:"decision",id:"D001",verdict:"PARTIALLY_IMPLEMENTED"};
 async function ready(workflow = lightweight, instance) {
   const catalog = instance?.controller.catalog ?? released(workflow);
   const d = instance ? await storedDrive(instance,workflow) : drive(catalog,workflow);

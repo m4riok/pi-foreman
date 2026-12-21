@@ -13,11 +13,11 @@ async function drafting(pkg) {
 test("coverage identifies all omissions and ineligible references before owner review", async () => {
   const d = await drafting(lightweight);
   await assert.rejects(d.tool("prd", {markdown:"Not applicable"}), /unavailable/);
-  d.state.book.decisions.push({...mechanism,id:"D2",status:"REJECTED"});
-  const step = {...plan.steps[0],instructions:"",verification:"",requirements:["R002"],decisions:["D2"],files:[]};
+  d.state.book.decisions.push({...mechanism,id:"D002",status:"REJECTED"});
+  const step = {...plan.steps[0],instructions:"",verification:"",requirements:["R002"],decisions:["D002"],files:[]};
   await d.tool("plan",{...plan,steps:[step]});
   const errors = (await d.advance()).result.message;
-  for (const fragment of ["instructions","verification","R001","R002","D1","D2","F1"]) assert.ok(errors.includes(fragment));
+  for (const fragment of ["instructions","verification","R001","R002","D001","D002","F1"]) assert.ok(errors.includes(fragment));
   assert.ok(coverage(d.state).includes("Missing PRD"));
   assert.equal(d.view().ctx.step,"lightweight@1/plan");
   await d.tool("create_open_decision",{requirement_id:"R001",question:"Which font?",ambiguity:"Caption font is unspecified."});
@@ -53,7 +53,7 @@ test("Full PRD uses free Markdown with a resettable prompt; the phase boundary r
 
 test("in-place planning changes reopen only affected records for compatibility examination",async()=>{
   const d=await drafting(lightweight);
-  await d.tool("decisions",{items:[{...mechanism,how:"Use new output"}]});
+  await d.tool("update_architectural_decision",{...mechanism,decision_id:"D001",operation:"Use new output"});
   assert.equal(d.state.book.compatibilityDue,true);
   assert.equal(d.state.book.files[0].status,"REEXAMINATION_REQUIRED");
   await d.advance();

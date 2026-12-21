@@ -1,22 +1,41 @@
 import { prompt, prompts, type Context, type Guide, type Registration, type Step } from "../../api.ts";
 import { ref } from "./ids.ts";
-import { active, detail, outstanding, planningFeatures, questionnaire, scopeIssues, type Planning } from "./questionnaire.ts";
+import { active, detail, linkTarget, missingLinks, outstanding, planningFeatures, questionnaire, scopeIssues,
+  type Planning, type Questionnaire } from "./questionnaire.ts";
 import { artifactTools, type Draft } from "./artifacts.ts";
 import { planningPrompts } from "./prompts.ts";
 
+function brokenLinks(book: Questionnaire) {
+  return book.decisions.filter(active).flatMap(d =>
+    missingLinks(book, d).map(id => `${d.id}: missing link target ${id}. Update or remove the decision.`));
+}
+
+function architectureIssues(book: Questionnaire) {
+  const issues = brokenLinks(book);
+  const covered = new Set(book.decisions.filter(active).flatMap(d => d.links.map(linkTarget)));
+  for (const question of book.openDecisions) {
+    if (covered.has(question.id)) covered.add(question.requirement_id);
+    else issues.push(`${question.id}: no linked architectural decision`);
+  }
+  for (const requirement of book.requirements) {
+    if (!covered.has(requirement.id)) issues.push(`${requirement.id}: no linked architectural decision`);
+  }
+  return issues;
+}
+
 export function deficiencies({ book }: Pick<Planning, "book">): string[] {
-  const issues = scopeIssues(book);
+  const issues = [...scopeIssues(book), ...brokenLinks(book)];
   if (book.compatibilityDue) issues.push("Compatibility assessment required");
   for (const choice of book.openDecisions) {
     if (choice.status !== "RESOLVED_BY_OWNER" && choice.status !== "RESOLVED_BY_MODEL") issues.push(`${choice.id}: ${choice.status}`);
   }
   for (const item of [...book.decisions, ...book.files].filter(active)) {
     if (item.status !== "JUSTIFIED") issues.push(`${item.id}: ${item.status}`);
-    for (const id of item.requirements) {
-      if (!book.requirements.some(r => r.id === id)) issues.push(`${item.id}: missing requirement ${id}`);
-    }
   }
   for (const file of book.files.filter(active)) {
+    for (const id of file.requirements) {
+      if (!book.requirements.some(r => r.id === id)) issues.push(`${file.id}: missing requirement ${id}`);
+    }
     for (const id of file.decisions) {
       if (!book.decisions.some(d => d.id === id && active(d))) issues.push(`${file.id}: missing decision ${id}`);
     }
@@ -115,12 +134,19 @@ export function registerExaminations(api: Registration) {
       } },
     },
   });
-  for (const [key, name, description] of [
-    ["architecture", "Architecture", "Propose how to meet the confirmed requirements. Record each mechanism, its trigger, order, effects, necessity and trade-offs for examination."],
-    ["files", "Files", "List the files each proposed mechanism would create, modify, rename or delete. Record the change, its purpose and the decisions and requirements it serves."],
-  ]) {
-    add(key, { name, description, guidance: prompt(planningPrompts[key as keyof typeof planningPrompts]), advance: success });
-  }
+  add("architecture", {
+    name: "Architecture", guidance: prompt(planningPrompts.architecture),
+    description: "Declare each mechanism, how it operates and its effects. Explain its contribution to every linked requirement or Open Decision.",
+    advance(ctx) {
+      const issues = architectureIssues(questionnaire(ctx).book);
+      return issues.length ? { message: issues.join("\n") } : success();
+    },
+  });
+  add("files", {
+    name: "Files", guidance: prompt(planningPrompts.files),
+    description: "List the files each proposed mechanism would create, modify, rename or delete. Record the change, its purpose and the decisions and requirements it serves.",
+    advance: success,
+  });
   add("decisions", {
     description: "Examine each pending decision against the requirements and proposed files. Record a verdict, reason and cross-check for every decision under review.",
     name: "Architectural justification", prompts: prompts({ decisions: planningPrompts.decisions }), guide: guide("decisions"), advance: success,

@@ -50,8 +50,16 @@ const requirementId = Type.String({ pattern: "^R[0-9]{3,}$" });
 const openDecisionId = Type.String({ pattern: "^O[0-9]{3,}$" });
 const openDecision = record({ requirement_id: requirementId, question: plain(200), ambiguity: plain(300) });
 const target = record({ open_decision_id: openDecisionId });
-const decision = Type.Object({ id: text, title: text, requirements: ids, how: text, reuseOrChange: text,
-  trigger: text, order: text, effects: text, necessity: text, tradeoffs: text, fallback: Type.Optional(text) });
+const decisionId = Type.String({ pattern: "^D[0-9]{3,}$" });
+const contribution = plain(400);
+const link = Type.Union([
+  record({ requirement_id: requirementId, contribution }),
+  record({ open_decision_id: openDecisionId, contribution }),
+]);
+const decision = record({
+  mechanism: plain(300), operation: plain(750), effects: plain(500),
+  links: Type.Array(link, { minItems: 1 }),
+});
 const file = Type.Object({ id: text, path: text, operation: Type.Union(["create", "modify", "rename", "delete"].map(v => Type.Literal(v))),
   destination: Type.Optional(text), change: text, purpose: text, requirements: ids, decisions: ids });
 export type Requirement = Static<typeof requirement> & { id: string };
@@ -84,12 +92,12 @@ export interface Planning {
   book: Questionnaire;
   plan?: Plan;
   progress: Record<string, boolean>;
-  sequence: { requirement: number; openDecision: number };
+  sequence: { requirement: number; openDecision: number; decision: number };
   rejected: Array<Decision | Declaration>;
 }
 export function initialPlanning(): Planning {
   return { book: { requirements: [], openDecisions: [], decisions: [], files: [], compatibilityDue: false, assessments: [] },
-    progress: {}, sequence: { requirement: 0, openDecision: 0 }, rejected: [] };
+    progress: {}, sequence: { requirement: 0, openDecision: 0, decision: 0 }, rejected: [] };
 }
 export const detail = (value: unknown) => JSON.stringify(value, null, 2);
 export const at = (ctx: Context<unknown>, name: string) => ctx.step?.endsWith(`/${name}`) === true;
@@ -104,6 +112,19 @@ function replace<T extends { id: string }>(list: T[], record: T) {
   const index = list.findIndex(r => r.id === record.id);
   if (index < 0) list.push(record);
   else list[index] = record;
+}
+
+export const linkTarget = (target: Static<typeof link>) =>
+  "requirement_id" in target ? target.requirement_id : target.open_decision_id;
+
+function linksTo(decision: Decision, id: string) {
+  return decision.links.some(link => linkTarget(link) === id);
+}
+
+export function missingLinks(book: Questionnaire, proposal: Static<typeof decision>) {
+  return proposal.links.filter(link => "requirement_id" in link
+    ? !book.requirements.some(r => r.id === link.requirement_id)
+    : !book.openDecisions.some(o => o.id === link.open_decision_id)).map(linkTarget);
 }
 
 export class QuestionnaireArtifact extends Artifact<Planning> {
@@ -149,19 +170,25 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
     } else book.requirements.splice(book.requirements.indexOf(previous), 1);
 
     // Keep dependents visible for the model. Never guess which ones should survive.
+    const affected = new Set([id]);
     for (const item of book.openDecisions) {
       if (item.requirement_id !== id) continue;
+      affected.add(item.id);
       item.needsReview = true;
       delete item.reaffirmation;
     }
-    const linked = (records: (Decision | Declaration)[]) =>
-      records.filter(r => active(r) && r.requirements.includes(id)).map(r => r.id);
-    const decisions = linked(book.decisions);
-    const files = linked(book.files);
     if (this.hasProposals()) {
-      this.invalidate(decisions, files, [id]);
+      const files = book.files.filter(f => active(f) && f.requirements.includes(id)).map(f => f.id);
+      this.invalidate(this.linkedDecisions(affected), files, [id]);
       book.compatibilityDue = true;
     }
+  }
+  private linkedDecisions(targets: Set<string>) {
+    return this.book.decisions.filter(d => active(d) && d.links.some(link => targets.has(linkTarget(link)))).map(d => d.id);
+  }
+  invalidateQuestion(id: string) {
+    const linked = this.linkedDecisions(new Set([id]));
+    if (linked.length) this.invalidate(linked, []);
   }
   recordOpenDecision(input: Static<typeof openDecision>, id?: string) {
     const { requirements, openDecisions } = this.book;
@@ -170,8 +197,33 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
       const current = byId(openDecisions, id);
       if (current.requirement_id === input.requirement_id && current.question === input.question &&
           current.ambiguity === input.ambiguity) throw new Error("Unchanged open decision. Reaffirm it with a reason instead.");
+      this.invalidateQuestion(id);
     } else id = "O" + String(++this.sequence.openDecision).padStart(3, "0");
     replace(openDecisions, { id, ...input, status: "OPEN" });
+    return id;
+  }
+  recordDecision(input: Static<typeof decision>, reassess: boolean, id?: string) {
+    const { book } = this;
+    const missing = missingLinks(book, input);
+    if (missing.length) throw new Error(`Unknown architectural link targets: ${missing.join(", ")}`);
+    if (id) byId(book.decisions, id);
+    else id = "D" + String(++this.sequence.decision).padStart(3, "0");
+    if (revise(book.decisions, { id, ...input })) {
+      this.invalidate([id], []);
+      if (reassess) book.compatibilityDue = true;
+    }
+    return id;
+  }
+  removeDecision(id: string, reassess: boolean) {
+    const { book } = this;
+    const item = byId(book.decisions, id);
+    if (!active(item)) throw new Error(`Rejected record retained: ${id}`);
+    this.invalidate([id], []);
+    for (const question of book.openDecisions) {
+      if (question.decision === id) reopen(question);
+    }
+    book.decisions.splice(book.decisions.indexOf(item), 1);
+    if (reassess) book.compatibilityDue = true;
     return id;
   }
   invalidate(decisions: string[], files: string[], requirements: string[] = []) {
@@ -182,7 +234,7 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
       if (active(item) && !outstanding(item)) item.status = "REEXAMINATION_REQUIRED";
       for (const choice of book.openDecisions) {
         if (choice.decision !== id) continue;
-        if (choice.status === "RESOLVED_BY_MODEL" || !active(item) || !item.requirements.includes(choice.requirement_id)) {
+        if (choice.status === "RESOLVED_BY_MODEL" || !active(item) || !linksTo(item, choice.id)) {
           reopen(choice);
         }
       }
@@ -242,6 +294,7 @@ const canChangeRequirements = (ctx: Context<Planning>) =>
   (at(ctx, "requirements") || reviewing(ctx) || at(ctx, "consult")) && !!ctx.artifacts.find("questionnaire");
 const canChangeQuestions = (ctx: Context<Planning>) =>
   (canEdit(ctx, "open-decisions") || reviewing(ctx)) && !!ctx.artifacts.find("questionnaire");
+const canChangeDecisions = (ctx: Context<Planning>) => canEdit(ctx, "architecture");
 const canResolve = (ctx: Context<Planning>) => canChangeQuestions(ctx) || at(ctx, "architecture") || at(ctx, "files");
 
 function scopeTool<T extends TSchema>(description: string, schema: T, available: (ctx: Context<Planning>) => boolean,
@@ -291,8 +344,10 @@ export function planningFeatures(): Pick<Step<Planning>, "selection" | "workerTo
         record({ ...target.properties, ...openDecision.properties }), canChangeQuestions, (doc, { open_decision_id, ...input }) =>
           doc.recordOpenDecision(input, open_decision_id)),
       foreman_remove_open_decision: scopeTool("Remove a question that no longer arises from an owner requirement.",
-        target, canChangeQuestions, ({ book }, { open_decision_id }) => {
+        target, canChangeQuestions, (doc, { open_decision_id }) => {
+          const { book } = doc;
           const item = byId(book.openDecisions, open_decision_id);
+          doc.invalidateQuestion(item.id);
           book.openDecisions.splice(book.openDecisions.indexOf(item), 1);
           return item.id;
         }),
@@ -312,13 +367,13 @@ export function planningFeatures(): Pick<Step<Planning>, "selection" | "workerTo
           item.source = input.source;
           return item.id;
         }),
-      foreman_propose_resolution: scopeTool("Link a proposed solution to the architectural decision directly addressing the originating requirement.",
-        record({ ...target.properties, decision_id: text }), canResolve, ({ book }, input) => {
+      foreman_propose_resolution: scopeTool("Designate an already linked architectural decision as a proposed answer. This does not create links.",
+        record({ ...target.properties, decision_id: decisionId }), canResolve, ({ book }, input) => {
           const linked = byId(book.decisions, input.decision_id);
-          const item = resolution(book, input.open_decision_id, linked.status === "JUSTIFIED" ? "RESOLVED_BY_MODEL" : "PROPOSED");
-          if (!active(linked) || !linked.requirements.includes(item.requirement_id)) {
-            throw new Error(`${linked.id} must be active and address ${item.requirement_id}`);
+          if (!active(linked) || !linksTo(linked, input.open_decision_id)) {
+            throw new Error(`${linked.id} must be active and linked to ${input.open_decision_id}`);
           }
+          const item = resolution(book, input.open_decision_id, linked.status === "JUSTIFIED" ? "RESOLVED_BY_MODEL" : "PROPOSED");
           item.decision = linked.id;
           return item.id;
         }),
@@ -326,17 +381,14 @@ export function planningFeatures(): Pick<Step<Planning>, "selection" | "workerTo
         ({ book }, input) => resolution(book, input.open_decision_id, "CONSULTATION_REQUIRED").id),
       foreman_reopen_open_decision: scopeTool("Reopen a question whose previous resolution no longer applies.", target, canResolve,
         ({ book }, input) => resolution(book, input.open_decision_id, "OPEN").id),
-      foreman_decisions: tool(planningPrompts.architecture, Type.Object({ items: Type.Array(decision) }), (ctx, {items}) => {
-        const doc = questionnaire(ctx);
-        const { book } = doc;
-        for (const item of items) {
-          for (const id of item.requirements) byId(book.requirements, id);
-          if (revise(book.decisions, item)) doc.invalidate([item.id], []);
-        }
-        if (editing(ctx)) book.compatibilityDue = true;
-        ctx.artifacts.save(doc);
-        return {};
-      }, ctx => canEdit(ctx, "architecture")),
+      foreman_create_architectural_decision: scopeTool("Declare one mechanism with its operation, effects and a contribution for each link.",
+        decision, canChangeDecisions, (doc, input, ctx) => doc.recordDecision(input, editing(ctx))),
+      foreman_update_architectural_decision: scopeTool("Revise one mechanism by ID. Submit the complete decision including all links and contributions.",
+        record({ decision_id: decisionId, ...decision.properties }), canChangeDecisions,
+        (doc, { decision_id, ...input }, ctx) => doc.recordDecision(input, editing(ctx), decision_id)),
+      foreman_remove_architectural_decision: scopeTool("Remove an obsolete mechanism by ID. Reassess the files and plan items that depended on it.",
+        record({ decision_id: decisionId }), canChangeDecisions,
+        (doc, { decision_id }, ctx) => doc.removeDecision(decision_id, editing(ctx))),
       foreman_files: tool(planningPrompts.files, Type.Object({ items: Type.Array(file) }), (ctx, {items}) => {
         const doc = questionnaire(ctx);
         const { book } = doc;

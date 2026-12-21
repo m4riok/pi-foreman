@@ -1,7 +1,7 @@
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Markdown, Text } from "@earendil-works/pi-tui";
 import type { Plan } from "./artifacts.ts";
-import type { Examined, Questionnaire } from "./questionnaire.ts";
+import { linkTarget, type Examined, type Questionnaire } from "./questionnaire.ts";
 import type { Review } from "./reviewer.ts";
 
 export function markdown(source: string) {
@@ -33,10 +33,9 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
   function field(label: string, value?: string) {
     if (value) lines.push(`  ${theme.fg("muted", label + ":")} ${value}`);
   }
-  function examination(item: Examined & { requirements: string[] }) {
+  function examination(item: Examined) {
     field("Reason", item.reason);
     field("Cross-check", item.crossCheck);
-    lines.push(references(theme, item));
   }
 
   function evidence(source: Questionnaire["requirements"][number]["source"]) {
@@ -68,15 +67,10 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
   }
   if (book.decisions.length) section("Architectural decisions");
   for (const d of book.decisions) {
-    record(d.id, d.title, d.status);
-    field("How", d.how);
-    field("Reuse or change", d.reuseOrChange);
-    field("Trigger", d.trigger);
-    field("Order", d.order);
-    field("Fallback", d.fallback);
+    record(d.id, d.mechanism, d.status);
+    field("Operation", d.operation);
     field("Effects", d.effects);
-    field("Necessity", d.necessity);
-    field("Trade-offs", d.tradeoffs);
+    for (const link of d.links) field(`Contribution to ${linkTarget(link)}`, link.contribution);
     examination(d);
   }
   if (book.files.length) section("File operations");
@@ -86,6 +80,7 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
     field("Change", file.change);
     field("Purpose", file.purpose);
     examination(file);
+    lines.push(references(theme, file));
   }
   if (book.compatibilityDue || book.assessments.length) {
     section(book.compatibilityDue ? "Compatibility · Assessment due" : "Compatibility");
