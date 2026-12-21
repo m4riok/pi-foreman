@@ -1,15 +1,13 @@
 import { prompt, prompts, type Context, type Guide, type Registration, type Step } from "../../api.ts";
 import { ref } from "./ids.ts";
-import { active, detail, outstanding, pending, planningFeatures, questionnaire, type Planning } from "./questionnaire.ts";
+import { active, detail, outstanding, planningFeatures, questionnaire, scopeIssues, type Planning } from "./questionnaire.ts";
 import { artifactTools, type Draft } from "./artifacts.ts";
 import { planningPrompts } from "./prompts.ts";
 
-export function deficiencies(state: Pick<Planning, "book" | "proposals">): string[] {
-  const { book } = state;
-  const issues: string[] = [];
-  if (!book.confirmed || state.proposals.length) issues.push("Requirements awaiting owner decision");
+export function deficiencies({ book }: Pick<Planning, "book">): string[] {
+  const issues = scopeIssues(book);
   if (book.compatibilityDue) issues.push("Compatibility assessment required");
-  for (const choice of book.choices) {
+  for (const choice of book.openDecisions) {
     if (choice.status !== "RESOLVED_BY_OWNER" && choice.status !== "RESOLVED_BY_MODEL") issues.push(`${choice.id}: ${choice.status}`);
   }
   for (const item of [...book.decisions, ...book.files].filter(active)) {
@@ -43,7 +41,6 @@ function guide(kind: "decisions" | "files"): Guide<Planning> {
     submit(ctx, current, {status, reason, crossCheck}) {
       const doc = questionnaire(ctx);
       const { book } = doc;
-      if (doc.proposals.length) throw new Error("Pending requirement changes");
       if (status !== "JUSTIFIED" && status !== "CONSULTATION_REQUIRED" && status !== "REJECTED") {
         throw new Error("Expected JUSTIFIED, CONSULTATION_REQUIRED or REJECTED");
       }
@@ -59,7 +56,7 @@ function guide(kind: "decisions" | "files"): Guide<Planning> {
         if (architecture) doc.invalidate([item.id], []);
       }
       if (architecture) {
-        for (const choice of book.choices) {
+        for (const choice of book.openDecisions) {
           if (choice.decision !== item.id || choice.status !== "PROPOSED") continue;
           choice.status = status === "JUSTIFIED" ? "RESOLVED_BY_MODEL" : status === "REJECTED" ? "OPEN" : status;
         }
@@ -74,14 +71,10 @@ type PlanningStep = Omit<Step<Draft>, "advancement" | "routes"> & { routes?: boo
 export function registerPlanningStep(api: Registration, key: string, step: PlanningStep) {
   const common = planningFeatures();
   const notes = artifactTools();
-  const { advance } = step;
   api.step<Draft>(ref(key), {
     advancement: "automatic", routes: false, ...common, ...step, routingId: ref(key),
     prompts: { ...notes.prompts, ...step.prompts },
     tools: { ...notes.tools, ...common.tools, ...step.tools },
-    actions: { ...common.actions, ...step.actions },
-    decision: ctx => common.decision?.(ctx) ?? step.decision?.(ctx),
-    advance: advance && (ctx => pending(ctx) ? { message: "Awaiting requirement decision" } : advance(ctx)),
   });
 }
 export function redirect(ctx: Context<Planning>, id: string, repeat = false) {
@@ -93,35 +86,36 @@ export function registerExaminations(api: Registration) {
   const add = (name: string, step: PlanningStep) => registerPlanningStep(api, name, step);
   add("discussion", {
     name: "Discussion", guidance: prompt(planningPrompts.discussion),
-    description: "Clarify the request with the owner. Once the scope is understood, move on to recording the requirements.",
-    advance: success,
+    description: "Clarify the request with the owner. Only the owner can finish the discussion and advance.",
+    actions: {
+      finish: { label: "Finish discussion", run: success },
+    },
   });
   add("requirements", {
     name: "Architectural user requirements", guidance: prompt(planningPrompts.requirements),
-    description: "Record the owner's explicit requirements with a quote or document reference for each. At least one requirement is needed for confirmation.",
+    description: "Record each explicit owner request separately, with evidence. Preserve ambiguities for Open Decisions.",
     advance: ctx => questionnaire(ctx).book.requirements.length ? success() : { message: "Record the owner's requirements" },
   });
-  add("confirmation", {
-    name: "Confirm requirements", routes: true,
-    description: "Show the recorded requirements to the owner. Confirmation saves the agreed scope. Request changes returns to Discussion to clarify and revise the existing requirements.",
-    decision(ctx) {
-      const { book } = questionnaire(ctx);
-      return book.confirmed ? undefined : { title: "Confirm the complete set of requirements", text: detail(book.requirements),
-        choices: { confirm: "Confirm requirements", changes: "Request changes" } };
+  add("open-decisions", {
+    name: "Open Decisions", guidance: prompt(planningPrompts.openDecisions),
+    description: "Identify material gaps in specific requirements. Each question must explain what the owner left unspecified.",
+    advance(ctx) {
+      const issues = scopeIssues(questionnaire(ctx).book);
+      return issues.length ? { message: issues.join("\n") } : success();
     },
-    advance: ctx => questionnaire(ctx).book.confirmed ? success() : { message: "Awaiting owner confirmation" },
+  });
+  add("scope-review", {
+    name: "Scope Review", guidance: prompt(planningPrompts.scopeReview),
+    description: "Review requirements and open decisions with the owner. Only the owner can finish this discussion.",
     actions: {
-      confirm: { label: "Confirm requirements", panelOnly: true, run(ctx) {
-        const doc = questionnaire(ctx);
-        doc.book.confirmed = true;
-        ctx.artifacts.save(doc);
+      finish: { label: "Finish scope review", run(ctx) {
+        const issues = scopeIssues(questionnaire(ctx).book);
+        if (issues.length) throw new Error(issues.join("\n"));
         return success();
       } },
-      changes: { label: "Request changes", panelOnly: true, run: ctx => redirect(ctx, "discussion", true) },
     },
   });
   for (const [key, name, description] of [
-    ["choices", "Choices", "Identify open questions where different answers would change the result. Record each question and any answers already supplied by the owner."],
     ["architecture", "Architecture", "Propose how to meet the confirmed requirements. Record each mechanism, its trigger, order, effects, necessity and trade-offs for examination."],
     ["files", "Files", "List the files each proposed mechanism would create, modify, rename or delete. Record the change, its purpose and the decisions and requirements it serves."],
   ]) {
@@ -143,9 +137,13 @@ export function registerExaminations(api: Registration) {
     advance: ctx => issues(ctx) ? { message: issues(ctx), success: true } : redirect(ctx, "prd"),
   });
   add("consult", {
-    description: "Resolve outstanding questions with the owner, revise the affected records and assess compatibility. Return changed decisions and files for examination.",
+    description: "Resolve questions with the owner, revise affected records and assess compatibility. Only the owner can finish consultation and return to examination.",
     name: "Consultation and revision", routes: true, guidance: prompt(planningPrompts.consult),
-    prompts: prompts({ compatibility: planningPrompts.compatibility }),
-    advance: ctx => questionnaire(ctx).book.compatibilityDue ? { message: ctx.prompt("compatibility") } : redirect(ctx, "decisions"),
+    actions: {
+      finish: { label: "Finish consultation", run(ctx) {
+        if (questionnaire(ctx).book.compatibilityDue) throw new Error("Compatibility assessment required before finishing consultation.");
+        return redirect(ctx, "decisions");
+      } },
+    },
   });
 }

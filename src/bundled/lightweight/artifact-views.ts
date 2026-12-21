@@ -39,17 +39,32 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
     lines.push(references(theme, item));
   }
 
-  section(`Requirements · ${book.confirmed ? "Confirmed" : "Not confirmed"}`);
-  for (const { id, interpretation, source } of book.requirements) {
-    record(id, interpretation);
+  function evidence(source: Questionnaire["requirements"][number]["source"]) {
     if ("quote" in source) field("Owner quote", source.quote);
-    else field("Document", source.document);
+    else if ("selection" in source) {
+      field("Question", source.question);
+      field("Owner selected", source.selection);
+    } else {
+      field("Document", source.document);
+      field("Passage", source.passage);
+    }
   }
-  if (book.choices.length) section("Open decisions and resolutions");
-  for (const choice of book.choices) {
-    record(choice.id, choice.question, choice.status);
-    field("Answer", choice.answer);
-    field("Decision", choice.decision);
+
+  section("Architectural user requirements");
+  for (const { id, statement, source } of book.requirements) {
+    record(id, statement);
+    evidence(source);
+  }
+  if (book.openDecisions.length) section("Open decisions and resolutions");
+  for (const item of book.openDecisions) {
+    record(item.id, item.question, item.status);
+    field("Originating requirement", item.requirement_id);
+    field("Ambiguity", item.ambiguity);
+    field("Answer", item.answer);
+    if (item.source) evidence(item.source);
+    field("Decision", item.decision);
+    if (item.needsReview) lines.push(theme.fg("warning", "  Reassessment required"));
+    field("Reaffirmed", item.reaffirmation);
   }
   if (book.decisions.length) section("Architectural decisions");
   for (const d of book.decisions) {

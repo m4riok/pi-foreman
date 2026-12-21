@@ -49,6 +49,7 @@ export class Participation {
   }
 
   get id() { return this.selection?.task; }
+  get piEffort() { return this.selection?.baseline?.thinking ?? this.pi.getThinkingLevel(); }
 
   async restore(ctx: ExtensionContext) {
     this.disconnect();

@@ -85,7 +85,7 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
     const { controller, catalog, ctx, session } = app;
     const flow = compose(catalog, {
       id: "kitsos", name: "kitsos", type: `${host.id}@1/coding`,
-      steps: [["discussion", "requirements", "confirmation"].map(id => `${steps.id}@1/${id}`), [], []],
+      steps: [["discussion", "requirements", "open-decisions", "scope-review"].map(id => `${steps.id}@1/${id}`), [], []],
     });
     await controller.storage(db => save(db, catalog, flow, true));
     const { task } = await controller.start(ctx, flow.id, "Captions", "Review the wording");
@@ -109,20 +109,30 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
       assert.match(show("r"), /# Revised draft/);
       show(esc); show(esc);
     });
+    await browse({ ...app, command: "foreman" }, show => {
+      assert.match(show("\x1b[A"), /❯  Finish discussion/);
+      show(enter);
+    });
+    await tool("create_requirement", request);
     await tool("advance");
-    await tool("requirements", {items:[request]});
+    await tool("create_open_decision", {requirement_id:"R001", question:"Which captions?", ambiguity:"Selection is unspecified."});
+    await tool("advance");
+    assert.match(await controller.preflight(ctx, {name:"foreman_advance",input:{}}), /unavailable at Scope Review/);
     await inspect(show => {
       assert.match(show(down), /❯  Questionnaire/);
-      assert.match(show(enter), /Not confirmed[\s\S]*Print captions/);
+      assert.match(show(enter), /R001  Print captions[\s\S]*Owner quote: Print captions[\s\S]*O001  Which captions[\s\S]*Originating requirement: R001/);
       show(esc); show(esc);
     });
-    await tool("advance");
-    await controller.owner(ctx, (await controller.refresh(ctx)).task, "confirm");
+    await browse({ ...app, command: "foreman" }, show => {
+      assert.match(show("\x1b[A"), /❯  Finish scope review/);
+      show(enter);
+    });
     const stored = await controller.inProject(ctx, (db, project) => readTask(db, catalog, project, task.id));
     assert.deepEqual(stored.position, []);
     assert.equal(stored.data[host.id].scratchpad, "# Revised draft");
-    assert.deepEqual(stored.data[host.id].book.requirements, [request]);
-    assert.equal(stored.data[host.id].book.confirmed, true);
+    assert.deepEqual(stored.data[host.id].book.requirements, [{id:"R001", ...request}]);
+    assert.equal(stored.data[host.id].book.openDecisions[0].requirement_id, "R001");
+    assert.deepEqual(stored.data[steps.id].book.openDecisions, []);
     assert.equal(stored.data[steps.id].scratchpad, "");
     assert.deepEqual(stored.data[steps.id].book.requirements, []);
   });
@@ -169,7 +179,11 @@ test("Task View reads revised in-place documents without joining the abandoned t
   await d.advance();
   await d.owner("advance-phase");
   await d.owner("planning");
-  for (let i=0; i<9; i++) await d.advance();
+  await d.owner("finish");
+  await d.advance();
+  await d.advance();
+  await d.owner("finish");
+  for (let i=0; i<5; i++) await d.advance();
   await d.tool("prd", {markdown:"# Revised document\n\n**Keep Markdown**"});
   await controller.inProject(ctx, (db, project) => saveTask(db, catalog, { ...d.run, project, status:"ABANDONED", retired:false }));
   const read = () => controller.inProject(ctx, (db, project) => readTask(db, controller.catalog, project, d.run.id));
@@ -187,7 +201,7 @@ test("Task View reads revised in-place documents without joining the abandoned t
     assert.doesNotMatch(view, /Progress|Approved revision|Dispositions|Deviation/);
     const questionnaire = show(enter);
     assert.doesNotMatch(questionnaire, /Working draft · Not approved/);
-    assert.match(questionnaire, /Requirements · Confirmed[\s\S]*Owner quote: Print captions/);
+    assert.match(questionnaire, /Architectural user requirements[\s\S]*Owner quote: Print captions/);
     assert.match(questionnaire, /Architectural decisions[\s\S]*How: Pass captions to render\(\)/);
     const scrolled = show(page);
     assert.match(scrolled, /File operations[\s\S]*modify render.ts/);
@@ -204,7 +218,7 @@ test("Task View reads revised in-place documents without joining the abandoned t
     show(esc);
     show(down);
     const steps = show(enter);
-    assert.match(steps, /Print captions[\s\S]*S1  Render[\s\S]*Requirements: R1  ·  Decisions: D1  ·  Files: F1/);
+    assert.match(steps, /Print captions[\s\S]*S1  Render[\s\S]*Requirements: R001  ·  Decisions: D1  ·  Files: F1/);
     assert.match(steps, /Pass captions into render[\s\S]*Verify: Print a caption/);
     assert.match(show(undefined, 34), /Verify: Print a caption/);
     assert.match(show("r"), /"overview": "# Print captions"/);
@@ -392,7 +406,7 @@ test("completed tasks expose the stored review sets after leaving the review pha
   await d.tool("implementation_complete");
   await d.owner("advance-phase");
   await d.tool("assess", {kind:"file",id:"F1",verdict:"FAIL",reason:"Outside scope"});
-  await d.tool("assess", {kind:"requirement",id:"R1",verdict:"IMPLEMENTED"});
+  await d.tool("assess", {kind:"requirement",id:"R001",verdict:"IMPLEMENTED"});
   await d.tool("assess", {kind:"decision",id:"D1",verdict:"PARTIALLY_IMPLEMENTED"});
   await controller.inProject(ctx, (db, project) => saveTask(db, catalog, { ...d.run, project, status:"ACTIVE", retired:false }));
   await browse(app, show => {
@@ -425,7 +439,7 @@ test("completed tasks expose the stored review sets after leaving the review pha
     assert.match(show("\x1b[A"), /❯  Review Report/);
     const report = show(enter);
     assert.match(report, /Single sequential loop[\s\S]*F1  file  FAIL[\s\S]*Outside scope/);
-    assert.match(report, /R1  requirement  IMPLEMENTED[\s\S]*D1  decision  PARTIALLY IMPLEMENTED/);
+    assert.match(report, /R001  requirement  IMPLEMENTED[\s\S]*D1  decision  PARTIALLY IMPLEMENTED/);
     assert.match(show("r"), /"sets": \[[\s\S]*"findings": \[[\s\S]*"verdict": "FAIL"/);
     assert.doesNotMatch(report, /Working draft/);
     show(esc);

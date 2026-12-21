@@ -53,8 +53,8 @@ export class ImplementationPlan extends Artifact<Planning> {
   render(theme: Theme) { return planView(this.content!, theme); }
   complete() { return !this.issues().length; }
   issues() {
-    const { book, proposals } = this.artifacts.get<QuestionnaireArtifact>("questionnaire");
-    return coverage({ book, proposals, plan: this.content, prd: this.artifacts.find<Prd>("prd")?.content });
+    const { book } = this.artifacts.get<QuestionnaireArtifact>("questionnaire");
+    return coverage({ book, plan: this.content, prd: this.artifacts.find<Prd>("prd")?.content });
   }
   revise(input: Plan) {
     for (const old of this.content?.steps ?? []) {
@@ -75,7 +75,7 @@ export class ImplementationPlan extends Artifact<Planning> {
   }
 }
 
-export function coverage(state: Pick<Draft, "book" | "proposals" | "plan" | "prd">) {
+export function coverage(state: Pick<Draft, "book" | "plan" | "prd">) {
   const issues = deficiencies(state);
   if (!state.prd?.trim()) issues.push("Missing PRD");
   if (!state.plan) return [...issues, "Missing plan"];

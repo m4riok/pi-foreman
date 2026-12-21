@@ -8,7 +8,7 @@ import { activate, configurations, copy, remove, save, setModel, setTools, type 
 import { compose, validate } from "../engine/workflow.ts";
 import type { Participation } from "../pi/session.ts";
 import { commandRow, confirmPopup, frame, inline, listTheme } from "./popup.ts";
-import { addStep, chooseModel, chooseTools, chooseType, details, entryAction, importedRoute, modelSummary, workflowInput, type Entry } from "./workflow-entry.ts";
+import { addStep, chooseModel, chooseTools, chooseType, details, entryAction, modelSummary, workflowInput, type Entry } from "./workflow-entry.ts";
 
 const wide = { overlay: true, overlayOptions: { width: 94, margin: 1 } };
 
@@ -74,7 +74,7 @@ function browse(ui: ExtensionUIContext, catalog: Catalog, items: Configuration[]
   }, wide);
 }
 
-function entryLabel(catalog: Catalog, flow: Workflow, {node, parent}: Entry, theme: Theme) {
+function entryLabel(catalog: Catalog, {node, parent}: Entry, theme: Theme) {
   if (!node) {
     const name = inline(catalog.phases.get(parent.phase)?.value.name ?? parent.phase);
     return parent.steps.length ? theme.bold(name) : theme.fg("dim", name + "  ·  Empty");
@@ -82,7 +82,7 @@ function entryLabel(catalog: Catalog, flow: Workflow, {node, parent}: Entry, the
   const step = catalog.steps.get(node.step);
   if (!step) return theme.fg("warning", "  ! Missing " + inline(node.step));
   const label = "  │ " + inline(step.value.name);
-  return importedRoute(catalog, flow, node.step) ? theme.fg("warning", label) : label;
+  return step.value.routes ? theme.fg("warning", label) : label;
 }
 
 interface Action { label: string; enabled: boolean; warning?: boolean }
@@ -101,7 +101,7 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
     const dim = (s: string) => theme.fg("dim", s);
     const digits = String(entries.length).length;
     const rows = () => entries.map((entry, i) => ({
-      value: String(i), label: dim(String(i + 1).padStart(digits) + " ") + entryLabel(catalog, flow, entry, theme),
+      value: String(i), label: dim(String(i + 1).padStart(digits) + " ") + entryLabel(catalog, entry, theme),
     }));
     const problems = new ScrollView({ invalidate() {}, render: width => issues.flatMap(issue => wrapTextWithAnsi(inline(issue), width)) }, { scrollbar: "hidden" });
     let list: SelectList;
@@ -162,7 +162,7 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
           const {node} = entry;
           const summary = [rule, theme.bold(inline(node?.step ?? entry.parent.phase))];
           if (node) {
-            summary.push(...details(catalog, flow, node.step, theme, inner));
+            summary.push(...details(catalog, node.step, theme, inner));
             if (node.routingId) summary.push(dim("Routing ID: " + inline(node.routingId)));
           }
           summary.push(modelSummary(theme, flow, entry));
@@ -218,7 +218,7 @@ async function edit(session: Participation, ctx: ExtensionContext, flow: Workflo
       }
     } else if (choice === "Step model" || choice === "Phase model" || choice === "Workflow model") {
       const target = entry?.node ?? entry?.parent;
-      const pair = await chooseModel(ctx, flow, entry);
+      const pair = await chooseModel(ctx, flow, session.piEffort, entry);
       if (pair === undefined) continue;
       (target ?? flow).model = pair ?? undefined;
       if (!editing) {

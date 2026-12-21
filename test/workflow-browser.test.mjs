@@ -10,7 +10,8 @@ import { sample, sdk, workspace } from "./fixtures.mjs";
 
 const enter = "\r", esc = "\x1b", tab = "\t", down = "\x1b[B", up = "\x1b[A";
 const pageUp = "\x1b[5~", pageDown = "\x1b[6~", right = "\x1b[C", left = "\x1b[D";
-const theme = { fg: (color, text) => color === "success" ? `\x1b[32m${text}\x1b[39m` : text, bold: text => text, style: text => text };
+const colors = { success: 32, warning: 33 };
+const theme = { fg: (color, text) => colors[color] ? `\x1b[${colors[color]}m${text}\x1b[39m` : text, bold: text => text, style: text => text };
 
 async function fixture(t, extra) {
   const work = await workspace(t);
@@ -114,10 +115,22 @@ test("Add step expands packages independently and previews imported routing befo
       assert.doesNotMatch(frame, /\x1b\[32mLightweight/);
     }, /Task type package: Exhibition/,
     right, down, /Choose the artwork/, left, left, /▶ Exhibition/, down, enter, /▼ Lightweight/,
-    down, /Clarify the request/, down, down, /Task type package: Exhibition[\s\S]*Uses programmatic routing[\s\S]*Read its source code/,
-    enter, /lightweight@1\/confirmation/, tab, enter, esc);
+    down, /Clarify the request/, down, down, down, down, down, down, down, /Task type package: Exhibition[\s\S]*Uses programmatic routing[\s\S]*Read its source code/,
+    enter, /lightweight@1\/declarations/, tab, enter, esc);
   const mixed = [...(await configs()).values()].find(c => c.workflow.name === "Mixed");
-  assert.equal(mixed.workflow.phases[0].steps.at(-1).step, "lightweight@1/confirmation");
+  assert.equal(mixed.workflow.phases[0].steps.at(-1).step, "lightweight@1/declarations");
+});
+
+test("native steps warn in the picker and outline only when they initiate routing", async t => {
+  const {catalog, command, run} = await fixture(t);
+  catalog.discover(lightweight);
+  await command("foreman-packages", down, enter, enter, esc);
+  await run("n", ..."Native", enter, down, enter, enter, enter, down, right, down,
+    /Task type package: Lightweight/, frame => {
+      assert.doesNotMatch(frame, /\x1b\[33mDiscussion|Uses programmatic routing/);
+      assert.match(frame, /\x1b\[33mFile justification/);
+    }, down, down, down, down, down, down, down, /Uses programmatic routing/, enter,
+    frame => assert.match(frame, /\x1b\[33m  │ File justification/), /Uses programmatic routing/, esc, esc);
 });
 
 test("activation uses the saved workflow without discarding unsaved edits", async t => {
@@ -159,13 +172,40 @@ test("phase picker groups providers, pins the override in green and keeps it vis
   });
   const green = text => frame => assert.ok(frame.includes(`\x1b[32m${text}`), frame);
   await run(enter, enter, /Phase model/, enter, /Phase model · thinking[\s\S]*▶ alpha[\s\S]*▶ beta/,
-    down, down, right, down, down, /second · off/, enter, green("beta/second · off"),
+    down, down, right, down, down, /second[\s\S]*Reasoning effort[\s\S]*✓ off +✕ minimal[\s\S]*✕ max/, enter, green("beta/second · off"),
     down, /Phase default: beta\/second · off/, enter, enter, /Use phase default/, esc, up,
-    enter, enter, /▼ beta[^\n]*\n[^\n]*✓ second · off[\s\S]*first · off/, green("✓ second · off"),
+    enter, enter, /▼ beta[^\n]*\n[^\n]*✓ second[\s\S]*first[\s\S]*✓ off/, green("✓ second"),
     left, left, up, right, down, /Current phase override[\s\S]*beta\/second · off/, esc, esc, esc);
   const saved = await configs();
   assert.equal(saved.size, 1);
   assert.deepEqual(saved.get("book").workflow.phases[0].model, {provider:"beta",id:"second",thinking:"off"});
+});
+
+test("model rows are unique and reasoning effort cycles separately, skipping disabled levels and saving one pair", async t => {
+  const {run,configs,controller,catalog} = await fixture(t, api => {
+    const baseUrl = "http://127.0.0.1:1";
+    const models = [
+      {id:"all", thinkingLevelMap:{xhigh:"xhigh", max:"max"}},
+      {id:"limited", thinkingLevelMap:{minimal:null, xhigh:"xhigh"}},
+      {id:"sparse", thinkingLevelMap:{low:null, medium:null}},
+    ].map(fields => ({...model, baseUrl, reasoning:true, ...fields}));
+    api.registerProvider("fixture", {api:"fixture-stream", baseUrl, apiKey:"fixture", models, streamSimple:()=>response()});
+  });
+  const shiftTab = "\x1b[Z";
+  const pair = (id, thinking) => ({provider:"fixture",id,thinking});
+  const phase = async () => (await configs()).get("book").workflow.phases[0];
+  await controller.storage(db => setModel(db, catalog, "book", pair("all", "max")));
+  await run(enter, enter, enter, down, right, /▼ fixture  \(3\)/, down, /✓ max/,
+    down, /✓ xhigh +✕ max/, tab, /✓ off +✕ minimal/, tab, /✕ minimal +✓ low/,
+    down, /✓ minimal +✕ low +✕ medium +○ high/, up, /✓ low/, shiftTab, /✓ off/, shiftTab, /✓ xhigh/,
+    enter, /Override: fixture\/limited · xhigh/, esc, esc);
+  assert.deepEqual((await phase()).model, pair("limited", "xhigh"));
+  await run(enter, enter, enter, /✓ limited[\s\S]*✓ xhigh/, shiftTab, /✓ high/, esc, esc, esc);
+  assert.deepEqual((await phase()).model, pair("limited", "xhigh"));
+  await run(enter, down, enter, enter, down, right, down, /✓ xhigh +○ max/, tab, /✓ max/, enter,
+    /Override: fixture\/all · max/, enter, enter, up, up, /Use phase default/, enter,
+    /Phase default: fixture\/limited · xhigh/, esc, esc);
+  assert.equal((await phase()).steps[0].model, undefined);
 });
 
 test("tool selections edit a live package workflow in place, with inherited tools shown separately", async t => {

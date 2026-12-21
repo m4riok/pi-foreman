@@ -10,7 +10,7 @@ import { collect, drive, plan, response, sdk, workspace, provision, released, li
 
 const strategies = reviewStep().settings.reviewStrategy.choices;
 const file = {kind:"file",id:"F1",verdict:"FAIL",reason:"Ten unrelated defensive checks"};
-const requirement = {kind:"requirement",id:"R1",verdict:"IMPLEMENTED"};
+const requirement = {kind:"requirement",id:"R001",verdict:"IMPLEMENTED"};
 const decision = {kind:"decision",id:"D1",verdict:"PARTIALLY_IMPLEMENTED"};
 async function ready(workflow = lightweight, instance) {
   const catalog = instance?.controller.catalog ?? released(workflow);
@@ -71,7 +71,7 @@ test("accepted completion starts default guided loop; incomplete or malformed re
   const report=reviewReport(d.state);
   assert.match(report,/PARTIALLY_IMPLEMENTED/);
   assert.deepEqual(reportArtifact().content, d.state.review);
-  assert.match(report,/R1: IMPLEMENTED/);
+  assert.match(report,/R001: IMPLEMENTED/);
   assert.deepEqual(d.run.position,[]);
 });
 

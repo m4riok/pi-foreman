@@ -11,7 +11,7 @@ async function implementing(d, pkg) {
     await d.advance();
   }
   const item = plan.steps[0];
-  const items = [["requirements","R1"],["decisions","D1"],["files","F1"],["files",null]];
+  const items = [["requirements","R001"],["decisions","D1"],["files","F1"],["files",null]];
   await d.tool("plan",{overview:plan.overview,steps:items.map(([kind,id],i)=>({
     ...item, id:"S"+i, files:[], decisions:[], requirements:[], [kind]:id?[id]:[],
   }))});
@@ -30,14 +30,14 @@ for (const pkg of [lightweight,full]) {
     assert.equal(d.run.repeating,true);
     assert.equal(d.view().step.name,"Discussion");
     assert.match(d.view().guidance,/Inspect them before revising/);
-    const proposed = {...request, interpretation:"Change the print format"};
-    await d.tool("revise_requirements",{changes:[{id:"R1",proposed,reason:"Change format",decisions:[],files:[]}]});
+    const proposed = {statement:"Change the print format",source:{quote:"Change the print format"}};
     assert.equal(Object.keys(d.state.progress).length,4);
-    await d.owner("approve");
+    await d.tool("update_requirement",{requirement_id:"R001",...proposed});
+    assert.equal(d.view().decision(), undefined);
     assert.deepEqual(d.state.progress,{S3:true});
     assert.equal(d.state.book.decisions[0].status,"REEXAMINATION_REQUIRED");
     assert.equal(d.state.book.files[0].status,"REEXAMINATION_REQUIRED");
-    assert.deepEqual(d.state.book.requirements,[proposed]);
+    assert.deepEqual(d.state.book.requirements,[{id:"R001", ...proposed}]);
     assert.ok(!("revisions" in d.state || "approvals" in d.state));
   });
 
@@ -45,7 +45,12 @@ for (const pkg of [lightweight,full]) {
     const d = drive(released(pkg),pkg);
     await implementing(d,pkg);
     await d.owner("planning");
-    for(let i=0;i<9;i++) await d.advance();
+    await d.owner("finish");
+    await d.advance();
+    await d.advance();
+    await assert.rejects(d.advance(), /requires a contributed action/);
+    await d.owner("finish");
+    for(let i=0;i<5;i++) await d.advance();
     if(pkg===full) {
       await d.tool("prd",{markdown:"Revised"});
       await d.advance();
@@ -69,16 +74,15 @@ test("a phase-owned questionnaire reopens work in a step-owned plan across packa
   const d = drive(catalog, full, ".", flow);
   const host = d.run.data.lightweight = lightweight.data.initial();
   await implementing(d, full);
-  assert.deepEqual(host.book.requirements, [request]);
+  assert.deepEqual(host.book.requirements, [{id:"R001", ...request}]);
   assert.deepEqual(d.state.book.requirements, []);
   assert.equal(host.plan, undefined);
   assert.equal(d.state.prd, "Caption contract");
   assert.ok(d.view().statuses().includes("4/4 complete"));
   await d.owner("planning");
-  const proposed = { ...request, interpretation: "Print the selected captions" };
-  await d.tool("revise_requirements", {changes:[{id:"R1", proposed, reason:"Narrow selection", decisions:[], files:[]}]});
-  await d.owner("approve");
-  assert.deepEqual(host.book.requirements, [proposed]);
+  const proposed = { statement: "Print the selected captions", source:{quote:"Print selected captions"} };
+  await d.tool("update_requirement", {requirement_id:"R001", ...proposed});
+  assert.deepEqual(host.book.requirements, [{id:"R001", ...proposed}]);
   assert.deepEqual(d.state.progress, {S3:true});
   assert.deepEqual(host.progress, {});
 });

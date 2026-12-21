@@ -30,7 +30,7 @@ const lightweight: Package = {
     api.phase<Draft>(planning, {
       name: "Planning",
       guidance: prompt(`Investigate and prepare the questionnaire and implementation plan. Do not implement until the owner advances to Implementation. ${planningPrompts.delegation}`),
-      repeatPrompt: prompt("Revisit the existing deliverables. Inspect them before revising only what has changed. Preserve unaffected IDs and records. Suspend implementation and tell workers to pause until the owner advances again."),
+      repeatPrompt: prompt("Revisit the existing deliverables. Inspect them before revising only what has changed. Preserve unaffected IDs and records. Apply owner corrections with the dedicated update and removal tools. Trace actual dependencies, not topical similarity. Address each affected open decision individually. Remove obsolete questions; reaffirm unchanged ones only with a specific reason. Reassess dependent mechanisms, files and deliverables at their steps. Suspend implementation and tell workers to pause until the owner advances again."),
       artifacts: { scratchpad: Scratchpad, questionnaire: QuestionnaireArtifact },
     });
     registerExaminations(api);
@@ -39,7 +39,7 @@ const lightweight: Package = {
     api.step(implementation, implementationStep());
     registerReview(api);
     api.workflow({ id: type, type, name: "Lightweight", steps: [
-      ["discussion", "requirements", "confirmation", "choices", "architecture", "files", "decisions", "declarations",
+      ["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files", "decisions", "declarations",
         "settle", "consult", "plan"].map(ref),
       [implementation], [review],
     ] });

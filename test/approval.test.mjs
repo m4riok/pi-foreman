@@ -14,13 +14,13 @@ test("coverage identifies all omissions and ineligible references before owner r
   const d = await drafting(lightweight);
   await assert.rejects(d.tool("prd", {markdown:"Not applicable"}), /unavailable/);
   d.state.book.decisions.push({...mechanism,id:"D2",status:"REJECTED"});
-  const step = {...plan.steps[0],instructions:"",verification:"",requirements:["R2"],decisions:["D2"],files:[]};
+  const step = {...plan.steps[0],instructions:"",verification:"",requirements:["R002"],decisions:["D2"],files:[]};
   await d.tool("plan",{...plan,steps:[step]});
   const errors = (await d.advance()).result.message;
-  for (const fragment of ["instructions","verification","R1","R2","D1","D2","F1"]) assert.ok(errors.includes(fragment));
+  for (const fragment of ["instructions","verification","R001","R002","D1","D2","F1"]) assert.ok(errors.includes(fragment));
   assert.ok(coverage(d.state).includes("Missing PRD"));
   assert.equal(d.view().ctx.step,"lightweight@1/plan");
-  await d.tool("choices",{items:[{id:"Q1",question:"Which font?"}]});
+  await d.tool("create_open_decision",{requirement_id:"R001",question:"Which font?",ambiguity:"Caption font is unspecified."});
   await assert.rejects(d.tool("plan",plan),/unavailable/);
   await d.advance();
   assert.equal(d.view().ctx.step,"lightweight@1/consult");
@@ -58,5 +58,6 @@ test("in-place planning changes reopen only affected records for compatibility e
   assert.equal(d.state.book.files[0].status,"REEXAMINATION_REQUIRED");
   await d.advance();
   assert.equal(d.view().step.name,"Consultation and revision");
-  assert.match((await d.advance()).result.message,/indirect dependencies/);
+  assert.match(d.view().ctx.prompt("tool:foreman_compatibility"), /indirect dependencies/);
+  await assert.rejects(d.owner("finish"), /Compatibility assessment required/);
 });

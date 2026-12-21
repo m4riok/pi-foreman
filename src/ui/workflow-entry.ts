@@ -1,7 +1,7 @@
 import { basename, dirname } from "node:path";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { ExtensionContext, ExtensionUIContext, Theme, ToolInfo } from "@earendil-works/pi-coding-agent";
-import { Editor, Input, matchesKey, SelectList } from "@earendil-works/pi-tui";
+import { Editor, Input, matchesKey, SelectList, visibleWidth } from "@earendil-works/pi-tui";
 import type { ModelChoice, PhaseEntry, StepEntry, Workflow } from "../api.ts";
 import type { Catalog } from "../engine/catalog.ts";
 import { occurrence } from "../engine/workflow.ts";
@@ -43,12 +43,13 @@ export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], lab
     group?: (choice: T) => string | undefined;
     groupLabel?: (key: string, theme: Theme) => string;
     current?: T;
-    panel?: (theme: Theme) => string[];
+    panel?: (theme: Theme, choice: T | undefined, width: number) => string[];
+    cycle?: (choice: T, direction: number) => void;
     style?: (choice: T, theme: Theme, text: string) => string;
     toggle?: (choice: T) => void;
     preview?: (choice: T, theme: Theme, width: number) => string[];
   } = {}) {
-  const { group, preview, toggle, current } = options;
+  const { group, preview, toggle, current, cycle } = options;
   const groups = new Map<string | undefined, T[]>();
   for (const choice of choices) {
     const key = group?.(choice);
@@ -60,10 +61,8 @@ export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], lab
     const expanded = new Set<string>();
     const open = current !== undefined && group?.(current);
     if (open) expanded.add(open);
-    const panel = options.panel?.(theme) ?? [];
-    const room = tui.terminal.rows - 9 - (preview ? 6 : panel.length ? 1 : 0) - panel.length;
-    const height = Math.max(1, Math.min(14, room));
-    const hint = toggle ? "↑↓ Move   ←→ Groups   Space Toggle   Enter Apply   Esc Cancel"
+    const hint = cycle ? "↑↓ Model   ←→ Groups   Tab/Shift+Tab Effort   Enter Apply   Esc Cancel"
+      : toggle ? "↑↓ Move   ←→ Groups   Space Toggle   Enter Apply   Esc Cancel"
       : group ? "↑↓ Move   → Expand   ← Collapse   Enter Select   Esc Back" : "↑↓ Move   Enter Select   PgUp/PgDn   Esc Back";
     let selected = current === undefined ? 0 : -1;
     let list: SelectList;
@@ -80,6 +79,8 @@ export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], lab
         } else if (group && matchesKey(data, "left")) {
           if (row.header) expanded.delete(row.header);
           else if (row.parent !== undefined) selected = row.parent;
+        } else if (cycle && row.choice !== undefined && (matchesKey(data, "tab") || matchesKey(data, "shift+tab"))) {
+          cycle(row.choice, matchesKey(data, "shift+tab") ? -1 : 1);
         } else if (toggle && row.choice !== undefined && matchesKey(data, "space")) toggle(row.choice);
         else if (matchesKey(data, "enter")) return done(row.choice);
         else list.handleInput(data);
@@ -103,6 +104,10 @@ export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], lab
           }
         }
         if (selected < 0) selected = rows.findIndex(row => row.choice === current);
+        const choice = rows[selected]?.choice;
+        const panel = options.panel?.(theme, choice, inner) ?? [];
+        const room = tui.terminal.rows - 9 - (preview ? 6 : panel.length ? 1 : 0) - panel.length;
+        const height = Math.max(1, Math.min(14, room));
         list = new SelectList(rows, height, listTheme(theme));
         list.setSelectedIndex(selected);
         list.onSelectionChange = row => { selected = Number(row.value); };
@@ -110,7 +115,6 @@ export function pick<T>(ui: ExtensionUIContext, title: string, choices: T[], lab
         if (group) while (lines.length < height + 1) lines.push("");
         if (preview || panel.length) {
           lines.push(theme.fg("dim", "─".repeat(inner)), ...panel);
-          const choice = rows[selected]?.choice;
           if (preview) {
             const summary = choice === undefined ? [] : preview(choice, theme, inner);
             while (summary.length < 5) summary.push("");
@@ -128,14 +132,9 @@ export function chooseType(ui: ExtensionUIContext, catalog: Catalog) {
   return pick(ui, "Task type", types, t => `${t.value.name}  ·  ${t.id}`);
 }
 
-export function importedRoute(catalog: Catalog, flow: Workflow, id: string) {
-  const step = catalog.steps.get(id);
-  return step?.value.routes === true && step.owner !== catalog.types.get(flow.type)?.owner;
-}
-
-export function details(catalog: Catalog, flow: Workflow, id: string, theme: Theme, width: number) {
+export function details(catalog: Catalog, id: string, theme: Theme, width: number) {
   const lines = stepPreview(catalog, id, theme, width);
-  if (importedRoute(catalog, flow, id)) lines.push(
+  if (catalog.steps.get(id)?.value.routes) lines.push(
     theme.fg("warning", "Uses programmatic routing."),
     theme.fg("warning", "Read its source code to identify required destinations."),
   );
@@ -161,22 +160,57 @@ export function modelSummary(theme: Theme, flow: Workflow, entry: Entry) {
   return theme.fg("dim", `${inherited ? source + " default" : "Default"}: ${modelLabel(inherited)}`);
 }
 
-export function chooseModel(ctx: ExtensionContext, flow: Workflow, entry?: Entry) {
+type Effort = ModelChoice["thinking"];
+const effortOrder: readonly Effort[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+function nearestEffort(levels: Effort[], preferred: Effort) {
+  const index = effortOrder.indexOf(preferred);
+  const distance = (level: Effort) => Math.abs(effortOrder.indexOf(level) - index);
+  // Pi normally searches upwards first. Prefer the higher level only for equal distances.
+  return levels.reduce((best, level) => distance(level) <= distance(best) ? level : best);
+}
+
+function effortRows(theme: Theme, width: number, levels: Effort[], preferred: Effort) {
+  const selected = levels.length ? nearestEffort(levels, preferred) : undefined;
+  const lines = [""];
+  for (const level of effortOrder) {
+    const item = !levels.includes(level) ? theme.fg("dim", `✕ ${level}`)
+      : level === selected ? theme.fg("success", `✓ ${level}`) : `○ ${level}`;
+    const row = lines.length - 1;
+    const text = lines[row] ? `${lines[row]}   ${item}` : item;
+    if (visibleWidth(text) > width && lines[row]) lines.push(item);
+    else lines[row] = text;
+  }
+  return lines;
+}
+
+export async function chooseModel(ctx: ExtensionContext, flow: Workflow, piEffort: Effort, entry?: Entry) {
   const { scope, override, inherited, source } = modelInfo(flow, entry);
-  const pairs = ctx.modelRegistry.getAvailable().flatMap(model => getSupportedThinkingLevels(model).map(thinking =>
-    ({ provider: model.provider, id: model.id, thinking })));
-  const current = override ? pairs.find(p => p.provider === override.provider && p.id === override.id && p.thinking === override.thinking) : null;
+  const models = ctx.modelRegistry.getAvailable();
+  const current = override ? models.find(m => m.provider === override.provider && m.id === override.id) : null;
   const title = scope === "Workflow" ? "Workflow default" : `${scope} model`;
-  const clear = entry ? `Use ${entry.node && entry.parent.model ? "phase" : "workflow"} default` : modelLabel();
-  return pick(ctx.ui, `${title} · thinking`, [null, ...pairs], pair => pair ? `${pair.id} · ${pair.thinking}` : clear, {
+  const clear = entry ? `Use ${source === "Phase" ? "phase" : "workflow"} default` : modelLabel();
+  let preferred = (override ?? inherited)?.thinking ?? piEffort;
+  const selected = await pick(ctx.ui, `${title} · thinking`, [null, ...models], model => model?.id ?? clear, {
     current,
-    group: pair => pair ? ctx.modelRegistry.getProviderDisplayName(pair.provider) : undefined,
-    style: (pair, theme, text) => pair === current ? theme.fg("success", `✓ ${text}`) : text,
-    panel: theme => [
+    group: model => model ? ctx.modelRegistry.getProviderDisplayName(model.provider) : undefined,
+    style: (model, theme, text) => model === current ? theme.fg("success", `✓ ${text}`) : text,
+    cycle(model, direction) {
+      if (!model) return;
+      const levels = getSupportedThinkingLevels(model);
+      const index = levels.indexOf(nearestEffort(levels, preferred));
+      preferred = levels[(index + direction + levels.length) % levels.length];
+    },
+    panel: (theme, model, width) => [
+      theme.bold("Reasoning effort"),
+      ...effortRows(theme, width, model ? getSupportedThinkingLevels(model) : [], preferred),
+      theme.fg("dim", "─".repeat(width)),
       theme.bold(`Current ${scope.toLowerCase()} override`),
       override ? theme.fg("success", modelLabel(override)) : theme.fg("dim", `None · ${source} default: ${modelLabel(inherited)}`),
     ],
   });
+  if (!selected) return selected;
+  return { provider: selected.provider, id: selected.id, thinking: nearestEffort(getSupportedThinkingLevels(selected), preferred) };
 }
 
 function toolGroup({ namespace, sourceInfo }: ToolInfo) {
@@ -239,8 +273,8 @@ export async function addStep(ctx: ExtensionContext, catalog: Catalog, flow: Wor
     group: s => s.owner,
     groupLabel: packageName,
     panel: theme => owner ? [theme.fg("dim", "Task type package: ") + packageName(owner, theme)] : [],
-    style: (s, theme, text) => importedRoute(catalog, flow, s.id) ? theme.fg("warning", text) : text,
-    preview: (s, theme, width) => details(catalog, flow, s.id, theme, width),
+    style: (s, theme, text) => s.value.routes ? theme.fg("warning", text) : text,
+    preview: (s, theme, width) => details(catalog, s.id, theme, width),
   });
   if (!selected) return;
   const added = occurrence(catalog, flow, selected.id);
