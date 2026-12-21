@@ -50,6 +50,8 @@ export interface Context<S> {
   readonly task: Readonly<TaskInfo>;
   readonly cwd: string;
   readonly tree?: string;
+  /** Text of user messages on the current Pi branch, one message at a time. */
+  userMessages(): Iterable<string>;
   readonly toolSource?: SessionHost["toolSource"];
   readonly activeTools: readonly string[];
   /** The originating package's data API, even when placed in a different package's workflow. */

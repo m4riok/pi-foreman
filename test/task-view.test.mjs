@@ -113,6 +113,7 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
       assert.match(show("\x1b[A"), /❯  Finish discussion/);
       show(enter);
     });
+    await simulate(session, [], "Print captions");
     await tool("create_requirement", request);
     await tool("advance");
     await tool("create_open_decision", {requirement_id:"R001", question:"Which captions?", ambiguity:"Selection is unspecified."});

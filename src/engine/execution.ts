@@ -15,6 +15,7 @@ export interface Run extends TaskInfo {
 export interface Environment extends Preferences {
   cwd: string;
   tree?: string;
+  userMessages: Context<unknown>["userMessages"];
   toolSource?: Context<unknown>["toolSource"];
   activeTools?: string[];
 }
@@ -48,7 +49,8 @@ export function activity(catalog: Catalog, workflow: Workflow, run: Run, env: En
     const { owner, scope } = provider;
     const prompts = declarations(catalog, provider);
     return {
-      task: run, cwd: env.cwd, tree: env.tree, toolSource: env.toolSource, activeTools: env.activeTools ?? [],
+      task: run, cwd: env.cwd, tree: env.tree, userMessages: env.userMessages,
+      toolSource: env.toolSource, activeTools: env.activeTools ?? [],
       state: run.data[owner], artifacts: artifacts.access, phase: within?.id, step: entry?.step, repeating: !!run.repeating,
       settings: values(provider, env), typeSettings: values(type, env), phaseSettings: values(within, env),
       prompt(key) {

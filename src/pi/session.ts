@@ -91,7 +91,16 @@ export class Participation {
   private toolSource = (name: string) => this.pi.getAllTools().find(tool => tool.name === name)?.sourceInfo.path;
 
   async environment(db: Surreal, ctx: ExtensionContext): Promise<Environment> {
-    return { cwd: ctx.cwd, tree: this.tree, toolSource: this.toolSource, activeTools: this.pi.getActiveTools(), ...await preferences(db) };
+    return {
+      cwd: ctx.cwd, tree: this.tree, toolSource: this.toolSource, activeTools: this.pi.getActiveTools(), ...await preferences(db),
+      *userMessages() {
+        for (const entry of ctx.sessionManager.getBranch()) {
+          if (entry.type !== "message" || entry.message.role !== "user") continue;
+          const { content } = entry.message;
+          yield typeof content === "string" ? content : content.filter(part => part.type === "text").map(part => part.text).join("\n");
+        }
+      },
+    };
   }
 
   /** Evaluate the same selection callback as execution, without entering a task or running hooks. */

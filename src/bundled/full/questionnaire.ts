@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { Type, type Static, type TProperties, type TSchema } from "typebox";
 import { Artifact, type Context, type Step } from "../../api.ts";
@@ -23,6 +25,27 @@ const source = Type.Union([
   record({ question: excerpt, selection: excerpt }),
 ]);
 const requirement = record({ statement: plain(250), source });
+
+const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
+
+async function verifyRequirementSource(ctx: Context<Planning>, evidence: Requirement["source"]) {
+  if ("quote" in evidence) {
+    const quote = normalize(evidence.quote);
+    for (const message of ctx.userMessages()) {
+      if (normalize(message).includes(quote)) return;
+    }
+    throw new Error("Quote not found in a user message on the current session branch. Cite the owner's exact words.");
+  }
+  if ("document" in evidence) {
+    const { document, passage } = evidence;
+    if (!isAbsolute(document)) throw new Error("Provide an absolute document path, without section or line numbers.");
+    const content = await readFile(document, "utf8");
+    if (!normalize(content).includes(normalize(passage))) {
+      throw new Error(`Passage not found in ${document}. Cite the exact text of the document.`);
+    }
+  }
+}
+
 const requirementId = Type.String({ pattern: "^R[0-9]{3,}$" });
 const openDecisionId = Type.String({ pattern: "^O[0-9]{3,}$" });
 const openDecision = record({ requirement_id: requirementId, question: plain(200), ambiguity: plain(300) });
@@ -222,10 +245,10 @@ const canChangeQuestions = (ctx: Context<Planning>) =>
 const canResolve = (ctx: Context<Planning>) => canChangeQuestions(ctx) || at(ctx, "architecture") || at(ctx, "files");
 
 function scopeTool<T extends TSchema>(description: string, schema: T, available: (ctx: Context<Planning>) => boolean,
-  apply: (doc: QuestionnaireArtifact, input: Static<T>) => string) {
-  return tool<Planning, T>(description, schema, (ctx, input) => {
+  apply: (doc: QuestionnaireArtifact, input: Static<T>, ctx: Context<Planning>) => string | Promise<string>) {
+  return tool<Planning, T>(description, schema, async (ctx, input) => {
     const doc = questionnaire(ctx);
-    const message = apply(doc, input);
+    const message = await apply(doc, input, ctx);
     ctx.artifacts.save(doc);
     return { message };
   }, available);
@@ -245,11 +268,15 @@ export function planningFeatures(): Pick<Step<Planning>, "selection" | "workerTo
     selection: (ctx, original) => selection(ctx.settings.planningTools as string[], [...original, ...ctx.activeTools]),
     workerTools: ctx => [...ctx.settings.planningTools as string[], "subagent"],
     tools: {
-      foreman_create_requirement: scopeTool("Record one explicit owner commitment in plain text with an exact quote, document passage or owner selection.", requirement,
-        canChangeRequirements, (doc, input) => doc.createRequirement(input)),
+      foreman_create_requirement: scopeTool("Record one explicit commitment with an exact user quote, absolute document path and passage, or owner selection.",
+        requirement, canChangeRequirements, async (doc, input, ctx) => {
+          await verifyRequirementSource(ctx, input.source);
+          return doc.createRequirement(input);
+        }),
       foreman_update_requirement: scopeTool("Correct one existing requirement from owner evidence. Retain its ID. Reassess dependent records.",
         record({ requirement_id: requirementId, ...requirement.properties }), canChangeRequirements,
-        (doc, { requirement_id, statement, source }) => {
+        async (doc, { requirement_id, statement, source }, ctx) => {
+          await verifyRequirementSource(ctx, source);
           doc.changeRequirement(requirement_id, { statement, source });
           return requirement_id;
         }),

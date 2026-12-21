@@ -52,6 +52,7 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   assert.ok(!a.pi.getActiveTools().includes("write"));
   assert.ok(!a.pi.getActiveTools().includes("foreman_complete"));
   await assert.rejects(a.controller.maintainTask(a.ctx, task.id, "COMPLETE"), /running workflow/);
+  await simulate(a.session, [], "Please print the following: Print captions");
   await collect({advance,tool,owner,answer:(item,answer)=>tool("answer",{item,answer})});
   if (workflow===full) { await tool("prd",{markdown:"Only approved captions"}); await advance(); }
   else assert.ok(!a.pi.getActiveTools().includes("foreman_prd"));
@@ -164,10 +165,10 @@ for (const pkg of [lightweight, full]) test(`${pkg.name} SDK enforces individual
   const work = await workspace(t);
   const catalog = await provision(work, pkg);
   const {uiContext,pages} = scriptedPanel([]);
-  const {controller,ctx,session,pi} = await sdk(work, catalog, {uiContext});
+  const {controller,ctx,session,pi,sessionManager} = await sdk(work, catalog, {uiContext});
   t.after(() => session.dispose());
-  const call = async (name, input = {}, error = false) => {
-    const [result] = await simulate(session, [{name:"foreman_" + name,input}]);
+  const call = async (name, input = {}, error = false, prompt) => {
+    const [result] = await simulate(session, [{name:"foreman_" + name,input}], prompt);
     assert.equal(result.isError, error, JSON.stringify(result.content));
     return result.content[0].text;
   };
@@ -176,7 +177,14 @@ for (const pkg of [lightweight, full]) test(`${pkg.name} SDK enforces individual
   await call("create_requirement", {...request,id:"mine"}, true);
   await call("create_requirement", {items:[request]}, true);
   await call("create_requirement", {...request,source:{quote:"Print",extra:true}}, true);
-  assert.match(await call("create_requirement", request), /R001/);
+  // Neither the task description, earlier failed calls nor their error results are user messages.
+  const branch = sessionManager.appendMessage({role:"user",content:"Print",timestamp:Date.now()});
+  sessionManager.appendMessage({role:"user",content:"Print captions",timestamp:Date.now()});
+  sessionManager.branch(branch);
+  sessionManager.appendMessage({role:"user",content:"captions",timestamp:Date.now()});
+  assert.match(await call("create_requirement", request, true), /Quote not found/);
+  assert.match(await call("create_requirement", {...request,source:{quote:"Done"}}, true), /Quote not found/);
+  assert.match(await call("create_requirement", request, false, "Please Print\n  captions."), /R001/);
   await call("advance");
   const gap = {requirement_id:"R001",question:"Which captions?",ambiguity:"The selection is unspecified."};
   await call("create_open_decision", {...gap,status:"RESOLVED_BY_OWNER"}, true);
@@ -188,7 +196,11 @@ for (const pkg of [lightweight, full]) test(`${pkg.name} SDK enforces individual
   assert.ok(!pi.getActiveTools().includes("foreman_decisions"));
   assert.equal(before.active.decision(), undefined);
   const correction = {statement:"Print selected captions",source:{quote:"Only selected captions"}};
-  await call("update_requirement",{requirement_id:"R001", ...correction});
+  const update = {requirement_id:"R001", ...correction};
+  assert.match(await call("update_requirement",update,true), /Quote not found/);
+  assert.deepEqual((await controller.refresh(ctx)).task,before.task);
+  sessionManager.appendMessage({role:"user",content:"Only selected captions",timestamp:Date.now()});
+  await call("update_requirement",update);
   await assert.rejects(controller.owner(ctx,before.task,"finish"),/Task changed/);
   await call("remove_open_decision",{open_decision_id:"O001"});
   const view = await controller.refresh(ctx);

@@ -30,6 +30,7 @@ for (const pkg of [lightweight,full]) {
     assert.equal(d.run.repeating,true);
     assert.equal(d.view().step.name,"Discussion");
     assert.match(d.view().guidance,/Inspect them before revising/);
+    d.env.userMessages = () => ["Print captions", "Change the print format"];
     const proposed = {statement:"Change the print format",source:{quote:"Change the print format"}};
     assert.equal(Object.keys(d.state.progress).length,4);
     await d.tool("update_requirement",{requirement_id:"R001",...proposed});
@@ -80,6 +81,7 @@ test("a phase-owned questionnaire reopens work in a step-owned plan across packa
   assert.equal(d.state.prd, "Caption contract");
   assert.ok(d.view().statuses().includes("4/4 complete"));
   await d.owner("planning");
+  d.env.userMessages = () => ["Print captions", "Print selected captions"];
   const proposed = { statement: "Print the selected captions", source:{quote:"Print selected captions"} };
   await d.tool("update_requirement", {requirement_id:"R001", ...proposed});
   assert.deepEqual(host.book.requirements, [{id:"R001", ...proposed}]);

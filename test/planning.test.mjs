@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deficiencies } from "../src/bundled/lightweight/examination.ts";
-import { declaration, drive, justified, mechanism, request, lightweight, full, released } from "./fixtures.mjs";
+import { declaration, drive, justified, mechanism, request, lightweight, full, released, workspace } from "./fixtures.mjs";
 import { scoped } from "../src/settings.ts";
 const draft = () => drive(released(lightweight),lightweight);
 
@@ -18,6 +18,26 @@ async function recordRequirements(d) {
 }
 
 for (const pkg of [lightweight, full]) {
+  test(`${pkg.name}: verify document evidence before assigning IDs or modifying dependent records`, async t => {
+    const work = await workspace(t);
+    const d = drive(released(pkg), pkg, work.cwd);
+    const document = await work.file("workspace/brief.md", "# Brief\r\nPlease Print\n\tcaptions on paper.");
+    const create = source => d.tool("create_requirement", {statement:request.statement,source});
+    await d.owner("finish");
+    await assert.rejects(create({document:"brief.md",passage:"Print captions"}), /absolute document path/);
+    await assert.rejects(create({document:document+".missing",passage:"Print captions"}), /ENOENT/);
+    await assert.rejects(create({document,passage:"print captions"}), /Passage not found/);
+    const source = {document,passage:"Print   captions"};
+    assert.equal((await create(source)).result.message,"R001");
+    await d.advance();
+    await d.tool("create_open_decision",gap);
+    await d.advance();
+    const previous = structuredClone(d.state);
+    await work.file("workspace/brief.md", "Print titles instead.");
+    await assert.rejects(d.tool("update_requirement", {requirement_id:"R001",statement:"Print now",source}), /Passage not found/);
+    assert.deepEqual(d.state,previous);
+  });
+
   test(`${pkg.name}: strict single-record extraction, generated identities and configurable scope review`, async () => {
     const catalog = released(pkg);
     const d = drive(catalog, pkg);
@@ -51,13 +71,15 @@ for (const pkg of [lightweight, full]) {
     assert.deepEqual(deficiencies(d.state), ["O001: OPEN"]);
   });
 
-  test(`${pkg.name}: corrections require explicit question cleanup without cascading deletion or ID reuse`, async () => {
+  test(`${pkg.name}: corrections require explicit question cleanup without cascading deletion or ID reuse`, async t => {
     const d = drive(released(pkg),pkg);
     await recordRequirements(d);
     await d.tool("create_open_decision",gap);
     await d.tool("create_open_decision",{...gap,question:"Which font?",ambiguity:"No font specified."});
     await d.advance();
-    const update = {statement:"Print selected captions",source:{document:"brief §3",passage:"Print selected captions"}};
+    const work = await workspace(t);
+    const document = await work.file("brief.md", "§3 Print selected captions.");
+    const update = {statement:"Print selected captions",source:{document,passage:"Print selected captions"}};
     await d.tool("update_requirement",{requirement_id:"R001",...update});
     assert.deepEqual(d.state.book.requirements,[{id:"R001",...update}]);
     await assert.rejects(d.owner("finish"), /O001.*R001[\s\S]*O002/);
@@ -137,6 +159,7 @@ test("a proposed answer loses its link if its mechanism no longer serves the ori
   await recordRequirements(d);
   await d.tool("create_open_decision",gap);
   await d.advance();
+  d.env.userMessages = () => ["Print captions", "Print titles"];
   await d.tool("create_requirement",{statement:"Print titles",source:{quote:"Print titles"}});
   await d.owner("finish");
   await d.tool("decisions",{items:[mechanism]});
@@ -167,7 +190,7 @@ test("new mechanisms found during file examination and requirement corrections r
   await d.advance();
   await d.advance();
   assert.equal(d.view().step.name, "Consultation and revision");
-  const revised = {statement:"Change the print format",source:{document:"brief §3",passage:"Change the print format"}};
+  const revised = {statement:"Change the print format",source:{question:"Keep the current print format?",selection:"Change the print format"}};
   await d.tool("update_requirement",{requirement_id:"R001",...revised});
   await d.tool("remove_open_decision",target);
   assert.deepEqual(d.state.book.requirements,[{id:"R001",...revised}]);

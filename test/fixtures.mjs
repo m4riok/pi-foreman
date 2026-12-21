@@ -96,7 +96,7 @@ export function response(calls = []) {
     return stream;
 }
 
-export async function simulate(session, calls = []) {
+export async function simulate(session, calls = [], prompt = "Test") {
   let first = true;
   session.agent.streamFunction = () => {
     const stream = response(first ? calls : []);
@@ -104,7 +104,7 @@ export async function simulate(session, calls = []) {
     return stream;
   };
   const before = session.agent.state.messages.length;
-  await session.agent.prompt("Test");
+  await session.agent.prompt(prompt);
   return session.agent.state.messages.slice(before).filter(m => m.role === "toolResult");
 }
 
@@ -145,7 +145,7 @@ export function sample(work) {
 }
 
 export function drive(catalog, pkg, cwd = ".", workflow = compose(catalog, catalog.workflows.get(pkg.id+"@1/coding").value)) {
-  const env = { cwd, settings: {}, prompts: {} };
+  const env = { cwd, settings: {}, prompts: {}, userMessages: () => ["Print captions"] };
   const run = { id: "test", title: "Caption feature", description: "Print captions", type: workflow.type, workflow: workflow.id,
     status: "ACTIVE", retired: false, position: start(workflow), owners: [pkg.id], data: { [pkg.id]: pkg.data.initial() } };
   const submit = request => execute(catalog, workflow, run, env, request);
