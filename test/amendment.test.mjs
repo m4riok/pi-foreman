@@ -1,21 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { collect, drive, full, lightweight, plan, provision, released, request, sdk, storedDrive, workspace } from "./fixtures.mjs";
+import { addTitleChain, approve, drive, finishPlanning, full, lightweight, planStep, proposalReview, provision, released,
+  mechanism, request, sdk, storedDrive, titleRequest, titleStep, workspace } from "./fixtures.mjs";
 import { saveTask } from "../src/tasks.ts";
 import { compose } from "../src/engine/workflow.ts";
 
 async function implementing(d, pkg) {
-  await collect(d);
+  await proposalReview(d);
+  await addTitleChain(d);
+  await approve(d, "D001", "F001");
+  await d.owner("advance");
   if (pkg === full) {
     await d.tool("prd", {markdown:"Caption contract"});
     await d.advance();
   }
-  const item = plan.steps[0];
-  const items = [["requirements","R001"],["decisions","D001"],["files","F001"],["files",null]];
-  await d.tool("plan",{overview:plan.overview,steps:items.map(([kind,id],i)=>({
-    ...item, id:"S"+i, files:[], decisions:[], requirements:[], [kind]:id?[id]:[],
-  }))});
-  await d.advance();
+  await finishPlanning(d, [planStep, { ...planStep, title: "Integrate" }, { ...planStep, title: "Verify" }, titleStep]);
   await d.owner("advance-phase");
   for (const step of d.state.plan.steps) await d.tool("progress",{id:step.id,done:true});
 }
@@ -35,11 +34,42 @@ for (const pkg of [lightweight,full]) {
     assert.equal(Object.keys(d.state.progress).length,4);
     await d.tool("update_requirement",{requirement_id:"R001",...proposed});
     assert.equal(d.view().decision(), undefined);
-    assert.deepEqual(d.state.progress,{S3:true});
+    assert.deepEqual(d.state.progress,{S004:true});
     assert.equal(d.state.book.decisions[0].status,"REEXAMINATION_REQUIRED");
     assert.equal(d.state.book.files[0].status,"REEXAMINATION_REQUIRED");
-    assert.deepEqual(d.state.book.requirements,[{id:"R001", approval:"REEXAMINATION_REQUIRED", ...proposed}]);
+    assert.deepEqual(d.state.book.requirements, [{id:"R001", approval:"REEXAMINATION_REQUIRED", ...proposed},
+      {id:"R002", approval:"APPROVED", ...titleRequest}]);
     assert.ok(!("revisions" in d.state || "approvals" in d.state));
+  });
+
+  test(pkg.name + ": only a changed resolution reopens linked steps after Return to Planning", async () => {
+    const d = drive(released(pkg), pkg);
+    await proposalReview(d);
+    await addTitleChain(d);
+    d.env.userMessages = () => ["Below", "Above"];
+    const answer = value => d.tool("record_owner_answer", { open_decision_id: "O001", answer: value, source: { quote: value } });
+    await d.tool("create_open_decision", { requirement_id: "R001", question: "Where?", ambiguity: "Placement unspecified" });
+    await answer("Below");
+    await d.tool("update_architectural_decision", { ...mechanism, decision_id: "D001",
+      links: [{ open_decision_id: "O001", contribution: "Position the caption" }] });
+    await approve(d, "O001", "D001", "F001");
+    await d.owner("advance");
+    if (pkg === full) {
+      await d.tool("prd", { markdown: "Caption contract" });
+      await d.advance();
+    }
+    await finishPlanning(d, [{ ...planStep, open_decisions: ["O001"] }, titleStep]);
+    await d.owner("advance-phase");
+    for (const id of ["S001", "S002"]) await d.tool("progress", { id, done: true });
+    for (const name of ["update_requirement", "record_owner_answer", "prd", "set_plan_overview", "create_plan_step",
+      "update_plan_step", "remove_plan_step"]) await assert.rejects(d.tool(name), /unavailable at Implementation/);
+    await d.owner("planning");
+    const plan = structuredClone(d.state.plan);
+    await answer("Below");
+    assert.deepEqual(d.state.progress, { S001: true, S002: true });
+    await answer("Above");
+    assert.deepEqual(d.state.progress, { S002: true });
+    assert.deepEqual(d.state.plan, plan);
   });
 
   test(pkg.name + ": repeated plan edits retain unaffected progress, remove obsolete IDs and reopen changed work",async ()=>{
@@ -58,14 +88,15 @@ for (const pkg of [lightweight,full]) {
       await d.advance();
       assert.equal(d.state.prd,"Revised");
     }
-    const edited=structuredClone(d.state.plan);
-    edited.steps[2].verification="Verify two pages";
-    edited.steps[3].id="S4";
-    await d.tool("plan",edited);
-    assert.deepEqual(d.state.progress,{S0:true,S1:true});
-    assert.match((await d.advance()).announcement,/Implementation/);
+    await d.tool("update_plan_step", { step_id: "S001", ...planStep });
+    await d.tool("update_plan_step", { step_id: "S003", ...planStep, title: "Verify", verification: "Verify two pages" });
+    await d.tool("remove_plan_step", { step_id: "S004" });
+    assert.equal((await d.tool("create_plan_step", titleStep)).result.message, "S005");
+    assert.deepEqual(d.state.progress, { S001: true, S002: true });
+    await d.advance();
+    assert.match((await d.owner("advance")).announcement, /Implementation/);
     await d.owner("advance-phase");
-    assert.match((await d.tool("implementation_complete")).result.message,/S2, S4/);
+    assert.match((await d.tool("implementation_complete")).result.message, /S003, S005/);
   });
 }
 
@@ -76,7 +107,8 @@ test("a phase-owned questionnaire reopens work in a step-owned plan across packa
   const d = drive(catalog, full, ".", flow);
   const host = d.run.data.lightweight = lightweight.data.initial();
   await implementing(d, full);
-  assert.deepEqual(host.book.requirements, [{id:"R001", approval:"APPROVED", ...request}]);
+  const title = {id:"R002", approval:"APPROVED", ...titleRequest};
+  assert.deepEqual(host.book.requirements, [{id:"R001", approval:"APPROVED", ...request}, title]);
   assert.deepEqual(d.state.book.requirements, []);
   assert.equal(host.plan, undefined);
   assert.equal(d.state.prd, "Caption contract");
@@ -85,8 +117,8 @@ test("a phase-owned questionnaire reopens work in a step-owned plan across packa
   d.env.userMessages = () => ["Print captions", "Print selected captions"];
   const proposed = { statement: "Print the selected captions", source:{quote:"Print selected captions"} };
   await d.tool("update_requirement", {requirement_id:"R001", ...proposed});
-  assert.deepEqual(host.book.requirements, [{id:"R001", approval:"REEXAMINATION_REQUIRED", ...proposed}]);
-  assert.deepEqual(d.state.progress, {S3:true});
+  assert.deepEqual(host.book.requirements, [{id:"R001", approval:"REEXAMINATION_REQUIRED", ...proposed}, title]);
+  assert.deepEqual(d.state.progress, {S004:true});
   assert.deepEqual(host.progress, {});
 });
 

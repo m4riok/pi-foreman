@@ -1,18 +1,24 @@
-import { Type, type Static } from "typebox";
+import { Type, type Static, type TSchema } from "typebox";
 import { isDeepStrictEqual } from "node:util";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Artifact, prompt, type Context, type Registration, type Step } from "../../api.ts";
-import { detail, initialPlanning, type Planning, type QuestionnaireArtifact } from "./questionnaire.ts";
+import { byId, detail, initialPlanning, origins, record, type Planning, type Questionnaire, type QuestionnaireArtifact } from "./questionnaire.ts";
 import { deficiencies, registerPlanningStep, redirect } from "./examination.ts";
 import { markdown, planView } from "./artifact-views.ts";
-import type { Prd } from "./full.ts";
-import { planPrompt, scratch } from "./prompts.ts";
+import { prdTool, type Prd } from "./full.ts";
+import { deliverablesPrompt, planPrompt, scratch } from "./prompts.ts";
 import { empty, ids, text, tool } from "./tools.ts";
 
-const workItem = Type.Object({ id: text, title: text, instructions: Type.String(), requirements: ids, decisions: ids,
-  files: ids, verification: Type.String() }, { additionalProperties: false });
-const plan = Type.Object({ overview: text, steps: Type.Array(workItem) }, { additionalProperties: false });
-export type Plan = Static<typeof plan>;
+const workItem = record({
+  title: text, instructions: text, verification: text,
+  requirements: ids, open_decisions: ids, decisions: ids, files: Type.Array(text, { minItems: 1 }),
+});
+const stepId = Type.String({ pattern: "^S[0-9]{3,}$" });
+type WorkItem = Static<typeof workItem>;
+export interface Plan {
+  overview: string;
+  steps: (WorkItem & { id: string })[];
+}
 export interface Draft extends Planning {
   scratchpad: string;
   prd?: string;
@@ -39,14 +45,17 @@ export class Scratchpad extends Artifact<Draft> {
 
 export class ImplementationPlan extends Artifact<Planning> {
   readonly label = "Implementation Plan";
-  readonly description = "Breaks the work into steps with instructions, verification criteria and links to requirements, decisions and files.";
+  readonly description = "Breaks the work into steps with instructions, verification criteria and links to requirements, Open Decisions, architectural decisions and file operations.";
   content: Plan | undefined;
   progress!: Planning["progress"];
+  private sequence!: number;
   load(state: Planning) {
+    this.sequence = state.planSequence;
     this.content = structuredClone(state.plan);
     this.progress = { ...state.progress };
   }
   save(state: Planning) {
+    state.planSequence = this.sequence;
     state.plan = this.content;
     state.progress = this.progress;
   }
@@ -56,17 +65,40 @@ export class ImplementationPlan extends Artifact<Planning> {
     const { book } = this.artifacts.get<QuestionnaireArtifact>("questionnaire");
     return coverage({ book, plan: this.content, prd: this.artifacts.find<Prd>("prd")?.content });
   }
-  revise(input: Plan) {
-    for (const old of this.content?.steps ?? []) {
-      const updated = input.steps.find(s => s.id === old.id);
-      if (!isDeepStrictEqual(updated, old)) delete this.progress[old.id];
-    }
-    this.content = input;
+  private draft(): Plan {
+    return this.content ??= { overview: "", steps: [] };
   }
-  invalidate(requirements: string[], decisions: string[], files: Set<string>) {
+  setOverview(overview: string) {
+    this.draft().overview = overview;
+    return "Plan overview updated";
+  }
+  recordStep(input: WorkItem, id?: string) {
+    const { book } = this.artifacts.get<QuestionnaireArtifact>("questionnaire");
+    const issues = referenceIssues(book, input);
+    if (issues.length) throw new Error(issues.join("\n"));
+    if (id) {
+      const current = byId(this.content?.steps ?? [], id);
+      const revised = { id, ...input };
+      if (!isDeepStrictEqual(current, revised)) {
+        Object.assign(current, revised);
+        delete this.progress[id];
+      }
+      return id;
+    }
+    const assigned = "S" + String(++this.sequence).padStart(3, "0");
+    this.draft().steps.push({ id: assigned, ...input });
+    return assigned;
+  }
+  removeStep(id: string) {
+    const steps = this.content?.steps ?? [];
+    const step = byId(steps, id);
+    steps.splice(steps.indexOf(step), 1);
+    delete this.progress[id];
+    return id;
+  }
+  invalidate(affected: Set<string>) {
     for (const step of this.content?.steps ?? []) {
-      if (step.requirements.some(id => requirements.includes(id)) || step.decisions.some(id => decisions.includes(id)) ||
-          step.files.some(id => files.has(id))) delete this.progress[step.id];
+      if (referenceKinds.some(kind => step[kind].some(id => affected.has(id)))) delete this.progress[step.id];
     }
   }
   incomplete() {
@@ -75,14 +107,34 @@ export class ImplementationPlan extends Artifact<Planning> {
   }
 }
 
+const referenceKinds = ["requirements", "open_decisions", "decisions", "files"] as const;
+
+function referenceIssues(book: Questionnaire, step: WorkItem) {
+  const issues: string[] = [];
+  const files = book.files.filter(file => file.status === "EXAMINED" && step.files.includes(file.id));
+  const linked = new Set(files.flatMap(file => file.links.map(link => link.decision_id)));
+  const decisions = book.decisions.filter(d => d.status === "EXAMINED" && linked.has(d.id));
+  const { requirements, openDecisions } = origins(book, decisions);
+  const expected = { files, decisions, open_decisions: openDecisions, requirements };
+  for (const kind of referenceKinds) {
+    const missing = new Set(expected[kind].map(item => item.id));
+    for (const id of new Set(step[kind])) {
+      if (!missing.delete(id)) issues.push(`unknown or ineligible ${kind} reference ${id}`);
+    }
+    for (const id of missing) issues.push(`missing ${kind} reference ${id}`);
+  }
+  return issues;
+}
+
 export function coverage(state: Pick<Draft, "book" | "plan" | "prd">) {
   const issues = deficiencies(state);
   if (!state.prd?.trim()) issues.push("Missing PRD");
   if (!state.plan) return [...issues, "Missing plan"];
+  if (!state.plan.overview.trim()) issues.push("Missing plan overview");
   const required = {
-    requirements: state.book.requirements.map(r => r.id),
-    decisions: state.book.decisions.filter(r => r.status === "EXAMINED").map(r => r.id),
-    files: state.book.files.filter(r => r.status === "EXAMINED").map(r => r.id),
+    requirements: state.book.requirements, open_decisions: state.book.openDecisions,
+    decisions: state.book.decisions.filter(d => d.status === "EXAMINED"),
+    files: state.book.files.filter(file => file.status === "EXAMINED"),
   };
   const seen = new Set<string>();
   for (const step of state.plan.steps) {
@@ -90,17 +142,12 @@ export function coverage(state: Pick<Draft, "book" | "plan" | "prd">) {
     seen.add(step.id);
     if (!step.instructions.trim()) issues.push(`${step.id}: missing instructions`);
     if (!step.verification.trim()) issues.push(`${step.id}: missing verification`);
+    if (!step.files.length) issues.push(`${step.id}: missing file operation`);
+    for (const issue of referenceIssues(state.book, step)) issues.push(`${step.id}: ${issue}`);
   }
-  for (const kind of ["requirements", "decisions", "files"] as const) {
-    const eligible = new Set(required[kind]);
-    const missing = new Set(eligible);
-    for (const step of state.plan.steps) {
-      for (const id of step[kind]) {
-        if (!eligible.has(id)) issues.push(`${step.id}: unknown or ineligible ${kind} reference ${id}`);
-        missing.delete(id);
-      }
-    }
-    for (const id of missing) issues.push(`Missing ${kind} coverage: ${id}`);
+  for (const kind of referenceKinds) {
+    const covered = new Set(state.plan.steps.flatMap(step => step[kind]));
+    for (const { id } of required[kind]) if (!covered.has(id)) issues.push(`Missing ${kind} coverage: ${id}`);
   }
   return issues;
 }
@@ -132,21 +179,52 @@ export function artifactTools(): Pick<Step<Draft>, "prompts" | "tools"> {
 
 export const settled = ({ artifacts }: Context<Draft>) => artifacts.get("questionnaire").complete();
 
+function planTool<T extends TSchema>(description: string, schema: T, apply: (doc: ImplementationPlan, input: Static<T>) => string) {
+  return tool<Draft, T>(description, schema, ({ artifacts }, input) => {
+    const doc = artifacts.get<ImplementationPlan>("plan");
+    const message = apply(doc, input);
+    artifacts.save(doc);
+    return { message };
+  }, ctx => settled(ctx) && !!ctx.artifacts.find("prd")?.complete());
+}
+
+function planTools() {
+  return {
+    foreman_set_plan_overview: planTool("Set the Markdown implementation strategy overview.", record({ overview: text }),
+      (doc, input) => doc.setOverview(input.overview)),
+    foreman_create_plan_step: planTool("Add one implementation step with verification and complete Questionnaire links.", workItem,
+      (doc, input) => doc.recordStep(input)),
+    foreman_update_plan_step: planTool("Replace the complete step, keeping its ID.", record({ step_id: stepId, ...workItem.properties }),
+      (doc, { step_id, ...input }) => doc.recordStep(input, step_id)),
+    foreman_remove_plan_step: planTool("Remove one implementation step.", record({ step_id: stepId }),
+      (doc, input) => doc.removeStep(input.step_id)),
+  };
+}
+
 export function registerPlan(api: Registration) {
   registerPlanningStep(api, "plan", {
     name: "Implementation plan", routes: true, guidance: prompt(planPrompt),
-    description: "Turn the agreed scope into steps with instructions and verification criteria. The plan must cover every confirmed requirement, examined decision and examined file operation.",
+    description: "Organize the approved work into coherent steps with detailed instructions, verification and complete Questionnaire links.",
     artifacts: { plan: ImplementationPlan },
-    tools: { foreman_plan: tool("Submit the entire plan for structural checking.", plan, (ctx, input) => {
-      const doc = ctx.artifacts.get<ImplementationPlan>("plan");
-      doc.revise(input);
-      ctx.artifacts.save(doc);
-      return { message: doc.issues().join("\n") || "Coverage complete" };
-    }, ctx => settled(ctx) && !!ctx.artifacts.find("prd")?.complete()) },
+    tools: planTools(),
     advance(ctx) {
       if (!settled(ctx)) return redirect(ctx, "proposal-review");
       const issues = ctx.artifacts.get<ImplementationPlan>("plan").issues();
       return issues.length ? { message: issues.join("\n") } : { success: true };
+    },
+  });
+  registerPlanningStep(api, "deliverables-review", {
+    name: "Deliverables Review", routes: true, guidance: prompt(deliverablesPrompt),
+    description: "Discuss and amend the PRD and implementation plan with the owner before leaving Planning.",
+    status: () => "Review and discuss the PRD and plan here. Use /foreman to Advance or Amend.",
+    tools: { foreman_prd: prdTool(), ...planTools() },
+    actions: {
+      advance: { label: "Advance", announceMessage: true, run(ctx) {
+        const issues = ctx.artifacts.get<ImplementationPlan>("plan").issues();
+        if (!issues.length) return { success: true };
+        return { message: `FOREMAN — Cannot advance\n\n${issues.join("\n")}\n\nResolve the outstanding issues or select Amend.` };
+      } },
+      amend: { label: "Amend", run: ctx => redirect(ctx, "prd", true) },
     },
   });
 }

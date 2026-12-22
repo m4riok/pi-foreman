@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { baseline, observe } from "../src/bundled/lightweight/git.ts";
 import { completion, inspectTree, intervalMs } from "../src/bundled/lightweight/implementation.ts";
-import { collect, declaration, drive, released, storedDrive, plan, repository, sdk, simulate, provision, lightweight } from "./fixtures.mjs";
+import { collect, declaration, drive, released, storedDrive, finishPlanning, repository, sdk, simulate, provision, lightweight } from "./fixtures.mjs";
 import { saveTask } from "../src/tasks.ts";
 import { Type } from "typebox";
 import { blocked, implementationStep, record } from "../src/bundled/lightweight/deviations.ts";
@@ -165,8 +165,7 @@ test("completion blocks direct and nested writes across two participating Git tr
   t.after(()=>Promise.all([a.session.dispose(),b.session.dispose()]));
   const d=await storedDrive(a,lightweight);
   await collect(d,modified);
-  await d.tool("plan",plan);
-  await d.advance();
+  await finishPlanning(d);
   await d.owner("advance-phase");
   await a.controller.inProject(a.ctx,(db,project)=>saveTask(db,catalog,{...d.run,project,status:"ACTIVE",retired:false}));
   await a.controller.pick(a.ctx,d.run.id);

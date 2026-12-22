@@ -190,7 +190,20 @@ export const fileExamination = {
     behavior_to_preserve: "Images without captions retain their size.", potential_regressions: null },
   attention_required: null,
 };
-export const plan = { overview: "# Print captions", steps: [{ id:"S1", title:"Render", requirements:["R001"], decisions:["D001"], files:["F001"], instructions:"Pass captions into render", verification:"Print a caption" }] };
+export const planStep = {
+  title: "Render", instructions: "Pass captions into render", verification: "Print a caption",
+  requirements: ["R001"], open_decisions: [], decisions: ["D001"], files: ["F001"],
+};
+export async function writePlan(d, steps = [planStep]) {
+  await d.tool("set_plan_overview", { overview: "# Print captions" });
+  for (const step of steps) await d.tool("create_plan_step", step);
+  return d.advance();
+}
+export async function finishPlanning(d, steps) {
+  await writePlan(d, steps);
+  return d.owner("advance");
+}
+
 export async function approve(d, ...ids) {
   for (const id of ids) await d.tool("set_approval", {id, approval:"APPROVED"});
 }
@@ -210,6 +223,25 @@ export async function proposalReview(d, file = declaration) {
   await d.advance();
   await d.tool("justify_file_operation", { file_id: "F001", ...fileExamination });
   await d.advance();
+}
+
+export const titleRequest = { statement: "Print titles", source: { quote: "Print titles" } };
+export const titleStep = {
+  title: "Render titles", instructions: "Pass titles into render", verification: "Print a title",
+  requirements: ["R002"], open_decisions: [], decisions: ["D002"], files: ["F002"],
+};
+export async function addTitleChain(d) {
+  d.env.userMessages = () => ["Print captions", "Print titles"];
+  await d.tool("create_requirement", titleRequest);
+  await d.tool("create_architectural_decision", { ...mechanism, mechanism: "Render titles",
+    links: [{ requirement_id: "R002", contribution: "Print titles on paper." }] });
+  await d.tool("create_file_operation", { ...declaration, change: "Pass titles",
+    links: [{ decision_id: "D002", contribution: "Draw titles." }] });
+  await d.tool("justify_architectural_decision", { decision_id: "D002", ...examination,
+    necessity: { omission_consequence: "Missing titles", affected_requirements: ["R002"] } });
+  await d.tool("justify_file_operation", { file_id: "F002", ...fileExamination,
+    contributions: [{ decision_id: "D002", assessment: "Renders titles.", discrepancies: null }] });
+  await approve(d, "R002", "D002", "F002");
 }
 
 export async function collect(d, file = declaration) {

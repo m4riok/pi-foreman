@@ -6,7 +6,7 @@ import { actions } from "../src/ui/menu.ts";
 import { operations } from "../src/pi/tools.ts";
 import { maintain, saveTask } from "../src/tasks.ts";
 import { schemaDatabase } from "../src/storage/migrations.ts";
-import { collect, drive, plan, response, sdk, workspace, provision, released, lightweight, full, storedDrive } from "./fixtures.mjs";
+import { collect, drive, finishPlanning, response, sdk, workspace, provision, released, lightweight, full, storedDrive } from "./fixtures.mjs";
 
 const strategies = reviewStep().settings.reviewStrategy.choices;
 const file = {kind:"file",id:"F001",verdict:"FAIL",reason:"Ten unrelated defensive checks"};
@@ -17,8 +17,7 @@ async function ready(workflow = lightweight, instance) {
   const d = instance ? await storedDrive(instance,workflow) : drive(catalog,workflow);
   await collect(d);
   if (workflow === full) { await d.tool("prd",{markdown:"Caption contract"}); await d.advance(); }
-  await d.tool("plan",plan);
-  await d.advance();
+  await finishPlanning(d);
   await d.owner("advance-phase");
   return {d,catalog};
 }
@@ -27,7 +26,7 @@ for (const workflow of [lightweight, full]) {
   for (const autoReview of [false, true]) test(`${workflow.name}: explicit task completion around manual review (automatic: ${autoReview})`, async () => {
     const {d} = await ready(workflow);
     d.env.settings[JSON.stringify([workflow.id,"step",workflow.id+"@1/review"])+":autoReview"] = autoReview;
-    await d.tool("progress",{id:"S1",done:true});
+    await d.tool("progress",{id:"S001",done:true});
     await d.tool("implementation_complete");
     assert.equal(d.state.review,undefined);
     await d.owner("advance-phase");
@@ -37,7 +36,7 @@ for (const workflow of [lightweight, full]) {
     await d.tool("assess", requirement);
     assert.ok(d.run.position.length);
     await d.tool("assess", decision);
-    assert.equal(d.state.progress.S1,true);
+    assert.equal(d.state.progress.S001,true);
     assert.deepEqual(d.run.position,[]);
     assert.equal(d.run.status,"ACTIVE");
     assert.ok(!operations(d.view(),d.env).has("foreman_complete"));
@@ -48,9 +47,9 @@ test("accepted completion starts default guided loop; incomplete or malformed re
   const {d,catalog}=await ready();
   const reportArtifact = () => inspectTask(catalog,d.workflow,d.run,d.env).artifacts.find(a => a.label === "Review Report");
   assert.equal(reportArtifact().content, undefined);
-  assert.match((await d.tool("implementation_complete")).result.message,/S1/);
+  assert.match((await d.tool("implementation_complete")).result.message,/S001/);
   assert.equal(d.state.review,undefined);
-  await d.tool("progress",{id:"S1",done:true});
+  await d.tool("progress",{id:"S001",done:true});
   await d.tool("implementation_complete");
   await d.owner("advance-phase");
   assert.equal(d.state.review.strategy,strategies[0]);
@@ -79,7 +78,7 @@ test("combined sets remain independent, conflicts survive, targeted context foll
   const {d}=await ready(full);
   d.env.settings['["full","step","full@1/review"]:autoReview']=false;
   d.env.settings['["full","step","full@1/review"]:reviewStrategy']=strategies[3];
-  await d.tool("progress",{id:"S1",done:true});
+  await d.tool("progress",{id:"S001",done:true});
   await d.tool("implementation_complete");
   assert.equal(d.state.review,undefined);
   await d.owner("advance-phase");
@@ -113,7 +112,7 @@ test("loop termination without a result leaves a resumable review and no handbac
   const instance=await sdk(work,catalog);
   const {controller,ctx,session}=instance;
   const {d}=await ready(lightweight,instance);
-  await d.tool("progress",{id:"S1",done:true});
+  await d.tool("progress",{id:"S001",done:true});
   await d.tool("implementation_complete");
   t.after(()=>session.dispose());
   await controller.inProject(ctx,(db,project)=>saveTask(db,catalog,{...d.run,project,status:"ACTIVE",retired:false}));
@@ -139,7 +138,7 @@ for (const [i,strategy] of strategies.entries()) test(`real SDK model contexts: 
   const instance=await sdk(work,catalog);
   const {controller,ctx,session}=instance;
   const {d}=await ready(lightweight,instance);
-  await d.tool("progress",{id:"S1",done:true});
+  await d.tool("progress",{id:"S001",done:true});
   await d.tool("implementation_complete");
   t.after(()=>session.dispose());
   await controller.inProject(ctx,async(db,project)=>{
@@ -168,6 +167,6 @@ for (const [i,strategy] of strategies.entries()) test(`real SDK model contexts: 
   assert.deepEqual(after.task.position,[]);
   assert.equal(after.task.status,"ACTIVE");
   assert.match(reviewReport(after.task.data.lightweight),/Ten unrelated/);
-  assert.equal(after.task.data.lightweight.progress.S1,true);
+  assert.equal(after.task.data.lightweight.progress.S001,true);
   assert.equal(after.task.data.lightweight.review.sets.length,i===3?2:1);
 });

@@ -12,14 +12,19 @@ export const scratch = `Preserve working knowledge for later participants withou
 ## Verification findings
 ${writing}`;
 
-export const planPrompt = `Translate confirmed requirements and examined mechanisms into executable work. Return missing product decisions to planning rather than guessing.
+export const planPrompt = `Read the complete approved Questionnaire and scratchpad with foreman_artifacts. Use them and the conversation to write a coherent implementation strategy, not a file edit list. Stay within the approved scope.
+Use foreman_set_plan_overview for the Markdown overview:
 # Implementation plan
 ## Objective
 ## Proposed architecture and integration with the existing system
 ## Constraints and behavior to preserve
 ## Overall verification strategy
-Supply that Markdown overview and structured steps with stable id, title, detailed Markdown instructions, requirements, decisions and files (ID lists), and verification criteria or procedures. Cover all confirmed requirements, examined decisions and examined file operations. Do not include progress, assignments or enforced ordering.
+Choose the sequence and grouping of work. For each coherent step, give a title, detailed Markdown instructions explaining how to implement and integrate it, behavior to preserve and how to verify the result. Work may span multiple files.
+Use foreman_create_plan_step for each new step. Foreman assigns IDs. When amending, update existing steps by ID and remove obsolete ones. For each step link one or more file operations (files) and exactly all their upstream decisions, open_decisions and requirements, including question origins. Use [] for no Open Decisions. Keep links separate from prose. Cover the entire approved Questionnaire, then call foreman_advance.
 ${writing}`;
+
+export const deliverablesPrompt = `Read the implementation plan and approved Questionnaire with foreman_artifacts. Invite the owner in chat to review and discuss the implementation plan. Revise the plan in place as directed, preserving unaffected steps and IDs. The Questionnaire is locked. Do not expand scope or start implementation.
+Only the owner can end this discussion through /foreman: Advance validates the deliverables and goes to the Planning boundary; Amend revisits plan generation with the existing work.`;
 
 export const planningPrompts = {
   discussion: "Use the preceding conversation. Clarify what the owner wants, investigating as needed. Stay in discussion until the owner selects Finish discussion in /foreman. Investigation and drafting only; enabling Bash is not implementation approval.",

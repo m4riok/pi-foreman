@@ -12,80 +12,59 @@ function heading(theme: Theme, title: string) {
   return theme.bold(theme.fg("accent", title));
 }
 
-function references(theme: Theme, item: { requirements: string[]; decisions?: string[]; files?: string[] }) {
+function references(theme: Theme, item: Plan["steps"][number]) {
   const links = [];
   if (item.requirements.length) links.push(`Requirements: ${item.requirements.join(", ")}`);
-  if (item.decisions?.length) links.push(`Decisions: ${item.decisions.join(", ")}`);
-  if (item.files?.length) links.push(`Files: ${item.files.join(", ")}`);
+  if (item.open_decisions.length) links.push(`Open Decisions: ${item.open_decisions.join(", ")}`);
+  if (item.decisions.length) links.push(`Decisions: ${item.decisions.join(", ")}`);
+  if (item.files.length) links.push(`Files: ${item.files.join(", ")}`);
   return theme.fg("muted", links.join("  ·  "));
 }
 
+type Question = Questionnaire["openDecisions"][number];
+type RecordStatus = Decision["approval"] | Decision["status"] | Question["status"];
+
 export function questionnaireView(book: Questionnaire, theme: Theme) {
-  const lines: string[] = [];
-  function section(title: string) {
-    if (lines.length) lines.push("");
-    lines.push(heading(theme, title));
-  }
-  function record(id: string, title: string, approval: string, status?: string) {
-    const badge = status ? `  ${theme.fg("muted", status.replaceAll("_", " "))}` : "";
-    lines.push("", `${theme.bold(id)}  ${title}${badge}`);
-    field("Approval", approval.replaceAll("_", " "));
-  }
-  function field(label: string, value?: string) {
-    if (value) lines.push(`  ${theme.fg("muted", label + ":")} ${value}`);
-  }
-  function previous(item: Decision | Declaration) {
-    if (item.examination && item.status === "REEXAMINATION_REQUIRED") lines.push(theme.fg("muted", "  Previous examination"));
-  }
-  function attention(value: string | null) {
-    if (value) lines.push(`  ${theme.fg("warning", "Attention required:")} ${value}`);
-  }
-  function decisionExamination(item: Decision) {
-    const result = item.examination;
-    if (!result) return;
-    previous(item);
-    const { necessity, existing_capabilities: capabilities, simpler_alternative: simpler, scope_compliance: scope } = result;
-    field("If omitted", necessity.omission_consequence);
-    field("Affected requirements", necessity.affected_requirements.join(", ") || "None");
-    field("Capability investigation", capabilities.investigation);
-    field("Available capabilities", capabilities.available ?? "None found");
-    field("Limitation", capabilities.limitation ?? "None");
-    field("Alternative investigation", simpler.investigation);
-    field("Simpler alternative", simpler.alternative ?? "None found");
-    if (simpler.assessment) field("Alternative assessment", simpler.assessment);
-    field("Additional behavior", scope.additional_behavior ?? "None");
-    field("Assumptions", scope.assumptions ?? "None");
-    field("Implementation coverage", result.implementation_coverage.assessment);
-    field("Undeclared mechanisms", result.undeclared_mechanisms.assessment);
-    attention(result.attention_required);
-  }
-
-  function fileExamination(item: Declaration) {
-    const result = item.examination;
-    previous(item);
-    for (const [index, link] of item.links.entries()) {
-      field(`Contribution to ${link.decision_id}`, link.contribution);
-      if (result) {
-        const contribution = result.contributions[index];
-        field("Assessment", contribution.assessment);
-        field("Discrepancies", contribution.discrepancies ?? "None");
-      }
+  const view = new Container();
+  const line = (text: string, indent = 0) => view.addChild(new Text(text, indent, 0));
+  const muted = (value: string) => theme.fg("muted", value);
+  const complete = (text: string) => theme.fg("success", `✓ ${text}`);
+  const waiting = (text: string) => theme.fg("warning", `○ ${text}`);
+  const attention = (text: string) => theme.fg("error", `! ${text}`);
+  function status(value: RecordStatus) {
+    const label = value.replaceAll("_", " ");
+    switch (value) {
+      case "APPROVED": case "EXAMINED": case "RESOLVED_BY_OWNER": case "RESOLVED_BY_MODEL":
+        return complete(label);
+      case "PENDING": case "OPEN": case "PROPOSED":
+        return waiting(label);
+      case "ATTENTION_REQUIRED": case "REEXAMINATION_REQUIRED": case "CONSULTATION_REQUIRED":
+        return attention(label);
     }
-    if (!result) return;
-    const { proportionality, existing_functionality: existing } = result;
-    field("Placement", result.placement.assessment);
-    field("Proportionality investigation", proportionality.investigation);
-    field("Excess", proportionality.excess ?? "None");
-    field("Simpler alternative", proportionality.simpler_alternative ?? "None found");
-    field("Additional changes beyond scope", result.scope_compliance.additional_changes ?? "None");
-    field("Existing functionality investigation", existing.investigation);
-    field("Affected consumers", existing.affected_consumers ?? "None found");
-    field("Behavior to preserve", existing.behavior_to_preserve ?? "None identified");
-    field("Potential regressions", existing.potential_regressions ?? "None identified");
-    attention(result.attention_required);
   }
 
+  line(theme.bold("Status legend"));
+  line(complete("Approved, resolved or examined"));
+  line(waiting("Pending, open or proposed"));
+  line(attention("Attention or reassessment due"));
+  line(muted("Approval is separate from resolution and examination."));
+
+  function section(title: string) {
+    line("\n" + heading(theme, `━━  ${title}`));
+  }
+  function record(item: { id: string; approval: Decision["approval"] }, title: string, detail?: string) {
+    line(`\n${theme.bold(item.id)}  ${theme.bold(title)}`);
+    const approval = muted("Approval: ") + status(item.approval);
+    line(detail ? approval + muted("   ·   ") + detail : approval, 2);
+  }
+  function group(title: string) {
+    line(theme.bold(title), 2);
+  }
+  function field(label: string, value: string | null, indent = 4, absent = "None") {
+    line(muted(label + ": ") + (value ?? muted(absent)), indent);
+  }
   function evidence(source: Questionnaire["requirements"][number]["source"]) {
+    group("Owner evidence");
     if ("quote" in source) field("Owner quote", source.quote);
     else if ("selection" in source) {
       field("Question", source.question);
@@ -95,39 +74,97 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
       field("Passage", source.passage);
     }
   }
+  function examined(item: Decision | Declaration, title: string) {
+    record(item, title, muted("Examination: ") + status(item.status));
+    const concern = item.examination?.attention_required;
+    if (item.status === "REEXAMINATION_REQUIRED" && item.examination) {
+      line(muted("Previous examination · findings below may have changed"), 2);
+    }
+    if (!concern) return;
+    if (item.status === "ATTENTION_REQUIRED") line(attention("Attention required: ") + concern, 2);
+    else field(item.status === "EXAMINED" ? "Reviewed concern" : "Previous concern", concern, 2);
+  }
 
   section("Architectural user requirements");
-  for (const { id, statement, source, approval } of book.requirements) {
-    record(id, statement, approval);
-    evidence(source);
+  for (const requirement of book.requirements) {
+    record(requirement, requirement.statement);
+    evidence(requirement.source);
   }
+
   if (book.openDecisions.length) section("Open decisions and resolutions");
   for (const item of book.openDecisions) {
-    record(item.id, item.question, item.approval, item.status);
-    field("Originating requirement", item.requirement_id);
-    field("Ambiguity", item.ambiguity);
-    field("Answer", item.answer);
+    record(item, item.question, muted("Resolution: ") + status(item.status));
+    if (item.needsReview) line(attention("Reassessment required"), 2);
+    field("Originating requirement", item.requirement_id, 2);
+    field("Ambiguity", item.ambiguity, 2);
+    if (item.answer) field("Answer", item.answer, 2);
     if (item.source) evidence(item.source);
-    field("Decision", item.decision);
-    if (item.needsReview) lines.push(theme.fg("warning", "  Reassessment required"));
-    field("Reaffirmed", item.reaffirmation);
+    if (item.decision) field("Decision", item.decision, 2);
+    if (item.reaffirmation) field("Reaffirmed", item.reaffirmation, 2);
   }
+
   if (book.decisions.length) section("Architectural decisions");
-  for (const d of book.decisions) {
-    record(d.id, d.mechanism, d.approval, d.status);
-    field("Operation", d.operation);
-    field("Effects", d.effects);
-    for (const link of d.links) field(`Contribution to ${linkTarget(link)}`, link.contribution);
-    decisionExamination(d);
+  for (const item of book.decisions) {
+    examined(item, item.mechanism);
+    field("Operation", item.operation, 2);
+    field("Effects", item.effects, 2);
+    group("Contributions");
+    for (const link of item.links) field(`Contribution to ${linkTarget(link)}`, link.contribution);
+
+    const result = item.examination;
+    if (!result) continue;
+    const { necessity, existing_capabilities: capabilities, simpler_alternative: simpler, scope_compliance: scope } = result;
+    group("Necessity");
+    field("If omitted", necessity.omission_consequence);
+    field("Affected requirements", necessity.affected_requirements.join(", ") || null);
+    group("Existing capabilities");
+    field("Investigation", capabilities.investigation);
+    field("Available capabilities", capabilities.available, 4, "None found");
+    field("Limitation", capabilities.limitation);
+    group("Simpler alternative");
+    field("Investigation", simpler.investigation);
+    field("Alternative", simpler.alternative, 4, "None found");
+    if (simpler.assessment) field("Assessment", simpler.assessment);
+    group("Scope compliance");
+    field("Additional behavior", scope.additional_behavior);
+    field("Assumptions", scope.assumptions);
+    group("Implementation coverage");
+    line(result.implementation_coverage.assessment, 4);
+    group("Undeclared mechanisms");
+    line(result.undeclared_mechanisms.assessment, 4);
   }
+
   if (book.files.length) section("File operations");
   for (const file of book.files) {
     const path = file.destination ? `${file.path} → ${file.destination}` : file.path;
-    record(file.id, `${file.operation} ${path}`, file.approval, file.status);
-    field("Change", file.change);
-    fileExamination(file);
+    examined(file, `${file.operation} ${path}`);
+    field("Change", file.change, 2);
+    const result = file.examination;
+    group("Contributions");
+    for (const [index, link] of file.links.entries()) {
+      field(`Contribution to ${link.decision_id}`, link.contribution);
+      if (!result) continue;
+      const contribution = result.contributions[index];
+      field("Assessment", contribution.assessment, 6);
+      field("Discrepancies", contribution.discrepancies, 6);
+    }
+    if (!result) continue;
+    const { proportionality, existing_functionality: existing } = result;
+    group("Placement");
+    line(result.placement.assessment, 4);
+    group("Proportionality");
+    field("Investigation", proportionality.investigation);
+    field("Excess", proportionality.excess);
+    field("Simpler alternative", proportionality.simpler_alternative, 4, "None found");
+    group("Scope compliance");
+    field("Additional changes beyond scope", result.scope_compliance.additional_changes);
+    group("Existing functionality");
+    field("Investigation", existing.investigation);
+    field("Affected consumers", existing.affected_consumers, 4, "None found");
+    field("Behavior to preserve", existing.behavior_to_preserve, 4, "None identified");
+    field("Potential regressions", existing.potential_regressions, 4, "None identified");
   }
-  return new Text(lines.join("\n"), 0, 0);
+  return view;
 }
 
 export function planView(plan: Plan, theme: Theme) {

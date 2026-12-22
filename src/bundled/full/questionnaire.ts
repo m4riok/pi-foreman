@@ -10,7 +10,7 @@ import { deficiencies } from "./examination.ts";
 import { empty, readOnly, selection, text, tool } from "./tools.ts";
 import { planningPrompts } from "./prompts.ts";
 
-function record<T extends TProperties>(fields: T) {
+export function record<T extends TProperties>(fields: T) {
   return Type.Object(fields, { additionalProperties: false });
 }
 
@@ -115,12 +115,13 @@ export interface Questionnaire {
 export interface Planning {
   book: Questionnaire;
   plan?: Plan;
+  planSequence: number;
   progress: Record<string, boolean>;
   sequence: { requirement: number; openDecision: number; decision: number; file: number };
 }
 export function initialPlanning(): Planning {
   return { book: { requirements: [], openDecisions: [], decisions: [], files: [] },
-    progress: {}, sequence: { requirement: 0, openDecision: 0, decision: 0, file: 0 } };
+    planSequence: 0, progress: {}, sequence: { requirement: 0, openDecision: 0, decision: 0, file: 0 } };
 }
 export const detail = (value: unknown) => JSON.stringify(value, null, 2);
 export const at = (ctx: Context<unknown>, name: string) => ctx.step?.endsWith(`/${name}`) === true;
@@ -303,7 +304,7 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
     const item = byId(book.decisions, id);
     this.changeMechanism(id);
     for (const question of book.openDecisions) {
-      if (question.decision === id) changeResolution(book, question, { status: "OPEN" });
+      if (question.decision === id) this.changeResolution(question.id, { status: "OPEN" });
     }
     book.decisions.splice(book.decisions.indexOf(item), 1);
     for (const file of book.files) {
@@ -360,7 +361,7 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
       for (const choice of book.openDecisions) {
         if (choice.decision !== id) continue;
         if (choice.status === "RESOLVED_BY_MODEL" || !linksTo(item, choice.id)) {
-          changeResolution(book, choice, { status: "OPEN" });
+          this.changeResolution(choice.id, { status: "OPEN" });
         }
       }
     }
@@ -370,9 +371,31 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
       affected.add(file.id);
       reexamine(file);
     }
+    this.invalidateProgress(new Set([...requirements, ...decisions, ...affected]));
+  }
+  changeResolution(id: string, details: Resolution) {
+    const { book } = this;
+    const item = byId(book.openDecisions, id);
+    byId(book.requirements, item.requirement_id);
+    if (item.status === details.status && item.answer === details.answer && item.decision === details.decision &&
+        isDeepStrictEqual(item.source, details.source)) return id;
+    invalidateApproval(item);
+    for (const decision of book.decisions) {
+      if (!linksTo(decision, id)) continue;
+      reexamine(decision);
+      reexamineLinkedFiles(book, decision.id);
+    }
+    delete item.decision;
+    delete item.answer;
+    delete item.source;
+    Object.assign(item, details);
+    this.invalidateProgress(new Set([id]));
+    return id;
+  }
+  private invalidateProgress(affected: Set<string>) {
     const plan = this.artifacts.find<ImplementationPlan>("plan");
     if (plan?.content) {
-      plan.invalidate(requirements, decisions, affected);
+      plan.invalidate(affected);
       this.artifacts.save(plan);
     }
   }
@@ -438,30 +461,8 @@ function scopeTool<T extends TSchema>(description: string, schema: T, available:
 
 type Resolution = Pick<OpenDecision, "status" | "answer" | "source" | "decision">;
 
-function resolution(book: Questionnaire, id: string, value: Resolution) {
-  const item = byId(book.openDecisions, id);
-  byId(book.requirements, item.requirement_id);
-  return changeResolution(book, item, value);
-}
-
 function reexamineLinkedFiles(book: Questionnaire, id: string) {
   for (const file of book.files) if (fileLinksTo(file, id)) reexamine(file);
-}
-
-function changeResolution(book: Questionnaire, item: OpenDecision, details: Resolution) {
-  if (item.status === details.status && item.answer === details.answer && item.decision === details.decision &&
-      isDeepStrictEqual(item.source, details.source)) return item.id;
-  invalidateApproval(item);
-  for (const decision of book.decisions) {
-    if (!linksTo(decision, item.id)) continue;
-    reexamine(decision);
-    reexamineLinkedFiles(book, decision.id);
-  }
-  delete item.decision;
-  delete item.answer;
-  delete item.source;
-  Object.assign(item, details);
-  return item.id;
 }
 
 function recordExamination<T extends { attention_required: string | null }>(item: Examined<T>, input: T) {
@@ -589,23 +590,23 @@ export function planningFeatures(): Pick<Step<Planning>, "selection" | "workerTo
           return item.id;
         }),
       foreman_record_owner_answer: scopeTool("Record one explicit owner answer with an exact user quote, absolute document path and passage, or owner selection. Do not treat a model proposal as an answer.",
-        record({ ...target.properties, answer: prose(250), source }), canResolve, async ({ book }, input, ctx) => {
+        record({ ...target.properties, answer: prose(250), source }), canResolve, async (doc, input, ctx) => {
           await verifyOwnerSource(ctx, input.source);
-          return resolution(book, input.open_decision_id, { status: "RESOLVED_BY_OWNER", answer: input.answer, source: input.source });
+          return doc.changeResolution(input.open_decision_id, { status: "RESOLVED_BY_OWNER", answer: input.answer, source: input.source });
         }),
       foreman_propose_resolution: scopeTool("Designate an already linked architectural decision as a proposed answer. This does not create links.",
-        record({ ...target.properties, decision_id: decisionId }), canResolve, ({ book }, input) => {
-          const linked = byId(book.decisions, input.decision_id);
+        record({ ...target.properties, decision_id: decisionId }), canResolve, (doc, input) => {
+          const linked = byId(doc.book.decisions, input.decision_id);
           if (!linksTo(linked, input.open_decision_id)) {
             throw new Error(`${linked.id} must be active and linked to ${input.open_decision_id}`);
           }
           const status = linked.status === "EXAMINED" ? "RESOLVED_BY_MODEL" : "PROPOSED";
-          return resolution(book, input.open_decision_id, { status, decision: linked.id });
+          return doc.changeResolution(input.open_decision_id, { status, decision: linked.id });
         }),
       foreman_request_consultation: scopeTool("Flag one unresolved question for owner consultation.", target, canResolve,
-        ({ book }, input) => resolution(book, input.open_decision_id, { status: "CONSULTATION_REQUIRED" })),
+        (doc, input) => doc.changeResolution(input.open_decision_id, { status: "CONSULTATION_REQUIRED" })),
       foreman_reopen_open_decision: scopeTool("Reopen a question whose previous resolution no longer applies.", target, canResolve,
-        ({ book }, input) => resolution(book, input.open_decision_id, { status: "OPEN" })),
+        (doc, input) => doc.changeResolution(input.open_decision_id, { status: "OPEN" })),
       foreman_create_architectural_decision: scopeTool("Declare one mechanism with its operation, effects and a contribution for each link.",
         decision, canChangeDecisions, (doc, input) => doc.recordDecision(input)),
       foreman_update_architectural_decision: scopeTool("Revise one mechanism by ID. Submit the complete decision including all links and contributions.",

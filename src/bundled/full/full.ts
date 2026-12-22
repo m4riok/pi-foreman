@@ -6,7 +6,7 @@ import { registerPlanningStep, redirect } from "./examination.ts";
 import { writing } from "./prompts.ts";
 import { text, tool } from "./tools.ts";
 
-export const prdPrompt = `Write one free-form Markdown PRD from confirmed requirements and settled product decisions. Describe observable, testable behavior for a reader unfamiliar with the architecture. Preserve requirement IDs. Derive acceptance criteria without expanding scope. Technical constraints only if the owner required them. Do not invent assumptions, exclusions, restrictions, defaults, validation, security or performance targets, failure behavior or enhancements. Return missing choices to planning.
+export const prdPrompt = `Read the complete approved Questionnaire and scratchpad with foreman_artifacts. Use them and the conversation to write one free-form Markdown PRD. Describe observable, testable behavior for a reader unfamiliar with the architecture. Preserve requirement IDs. Derive acceptance criteria without expanding scope. Technical constraints only if the owner required them. Do not invent assumptions, exclusions, restrictions, defaults, validation, security or performance targets, failure behavior or enhancements. If revisiting, amend the existing PRD. Submit it with foreman_prd, then call foreman_advance.
 # Product Requirements Document: [Task title]
 ## Overview: purpose, relevant current behavior and expected outcome
 ## Scope: inclusions, explicit exclusions and existing behavior to preserve
@@ -27,17 +27,21 @@ export class Prd extends Artifact<Draft> {
   complete() { return !!this.content?.trim(); }
 }
 
+export function prdTool() {
+  return tool("Submit one Markdown PRD.", Type.Object({ markdown: text }), ({ artifacts }, input) => {
+    const doc = artifacts.get<Prd>("prd");
+    doc.content = input.markdown;
+    artifacts.save(doc);
+    return {};
+  }, settled);
+}
+
 export function registerPrd(api: Registration) {
   registerPlanningStep(api, "prd", {
     name: "Product requirements", routes: true, guidance: prompt(prdPrompt),
     artifacts: { prd: Prd },
-    description: "Turn confirmed requirements and settled decisions into a Markdown PRD with observable behavior and acceptance criteria. Submit the document before planning implementation.",
-    tools: { foreman_prd: tool("Submit one Markdown PRD.", Type.Object({ markdown: text }), ({artifacts}, input) => {
-      const doc = artifacts.get<Prd>("prd");
-      doc.content = input.markdown;
-      artifacts.save(doc);
-      return {};
-    }, settled) },
+    description: "Translate the approved Questionnaire into a Markdown PRD with observable behavior and acceptance criteria.",
+    tools: { foreman_prd: prdTool() },
     advance(ctx) {
       if (!settled(ctx)) return redirect(ctx, "proposal-review");
       return ctx.artifacts.get("prd").complete() ? { success: true } : { message: "Missing PRD" };

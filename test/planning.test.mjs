@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deficiencies } from "../src/bundled/lightweight/examination.ts";
-import { approve, declaration, drive, examination, fileExamination, mechanism, plan, request, lightweight, full, released, workspace } from "./fixtures.mjs";
+import { approve, declaration, drive, examination, fileExamination, mechanism, finishPlanning, planStep, request, lightweight, full, released, workspace } from "./fixtures.mjs";
 import { scoped } from "../src/settings.ts";
 const draft = () => drive(released(lightweight),lightweight);
 
@@ -271,10 +271,9 @@ async function implementingThroughQuestion() {
   await d.advance();
   await approve(d,"O001","D001","F001");
   await d.owner("advance");
-  await d.tool("plan",plan);
-  await d.advance();
+  await finishPlanning(d, [{ ...planStep, open_decisions: ["O001"] }]);
   await d.owner("advance-phase");
-  await d.tool("progress",{id:"S1",done:true});
+  await d.tool("progress",{id:"S001",done:true});
   return d;
 }
 

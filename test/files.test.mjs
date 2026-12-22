@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { approve, collect, declaration, drive, examination, fileExamination, full, lightweight, mechanism, plan, released, request, workspace } from "./fixtures.mjs";
+import { approve, collect, declaration, drive, examination, fileExamination, full, lightweight, mechanism, finishPlanning, released, request, workspace } from "./fixtures.mjs";
 
 const [link] = declaration.links;
 const second = { decision_id: "D002", contribution: "Use the existing font." };
@@ -109,11 +109,10 @@ for (const pkg of [lightweight, full]) {
       await d.tool("prd", { markdown: "Caption contract" });
       await d.advance();
     }
-    await d.tool("plan", plan);
-    await d.advance();
+    await finishPlanning(d);
     await d.owner("advance-phase");
     await work.file("workspace/render.ts", "implemented");
-    await d.tool("progress", { id: "S1", done: true });
+    await d.tool("progress", { id: "S001", done: true });
     await d.owner("planning");
     await d.owner("finish");
     await d.advance();
@@ -121,12 +120,12 @@ for (const pkg of [lightweight, full]) {
     await d.owner("finish");
     await d.advance();
     await d.tool("update_file_operation", update);
-    assert.deepEqual(d.state.progress, { S1: true });
+    assert.deepEqual(d.state.progress, { S001: true });
     await assert.rejects(d.tool("create_file_operation", declaration), /already exists/);
     await assert.rejects(d.tool("update_file_operation", { ...update, operation: "rename", destination: "render.ts" }), /already exists/);
     await work.file("workspace/taken.ts", "taken");
     await assert.rejects(d.tool("update_file_operation", { ...update, path: "taken.ts" }), /already exists/);
-    assert.deepEqual(d.state.progress, { S1: true });
+    assert.deepEqual(d.state.progress, { S001: true });
     await d.tool("update_file_operation", { ...update, change: "Render selected captions only." });
     assert.deepEqual(d.state.progress, {});
     assert.equal(d.state.book.files[0].id, "F001");

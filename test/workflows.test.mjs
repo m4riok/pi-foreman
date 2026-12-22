@@ -6,7 +6,7 @@ import { controls } from "../src/settings.ts";
 import { actions } from "../src/ui/menu.ts";
 import { save } from "../src/engine/configurations.ts";
 import { compose, occurrence, validate } from "../src/engine/workflow.ts";
-import { approve, collect, drive, plan, proposalReview, request, response, sdk, simulate, workspace, provision, released, lightweight, full } from "./fixtures.mjs";
+import { approve, collect, drive, finishPlanning, planStep, proposalReview, request, response, sdk, simulate, workspace, provision, released, lightweight, full } from "./fixtures.mjs";
 
 function scriptedPanel(keys = ["\x1b"]) {
   const pages = [];
@@ -72,9 +72,23 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   await owner("advance");
   if (workflow===full) { await tool("prd",{markdown:"Only approved captions"}); await advance(); }
   else assert.ok(!a.pi.getActiveTools().includes("foreman_prd"));
-  const draft={...plan,steps:[...plan.steps,{...plan.steps[0],id:"S2",title:"Verify"}]};
-  await tool("plan",draft);
-  await advance();
+  const verify = { ...planStep, title: "Verify" };
+  await tool("set_plan_overview", { overview: "# Print captions" });
+  await tool("create_plan_step", planStep);
+  await tool("create_plan_step", verify);
+  assert.match(await advance(), /Deliverables Review[\s\S]*Invite the owner/);
+  const delivery = await current();
+  assert.deepEqual([...actions(delivery).keys()], ["Advance", "Amend"]);
+  const tools = a.pi.getActiveTools();
+  for (const name of ["foreman_plan", "foreman_update_requirement", "foreman_set_approval", "foreman_advance", "write"]) {
+    assert.ok(!tools.includes(name), name);
+  }
+  for (const name of ["foreman_set_plan_overview", "foreman_create_plan_step", "foreman_update_plan_step", "foreman_remove_plan_step"]) {
+    assert.ok(tools.includes(name), name);
+  }
+  assert.equal(tools.includes("foreman_prd"), workflow === full);
+  assert.match(await a.controller.preflight(a.ctx,{name:"foreman_advance",input:{}}), /unavailable at Deliverables Review/);
+  await owner("advance");
   const awaiting=await current();
   assert.ok(actions(awaiting).has("Advance to Implementation"));
   assert.equal(pages.length,0);
@@ -84,7 +98,7 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   await b.controller.pick(b.ctx,task.id);
   await owner("advance-phase");
   assert.ok(b.pi.getActiveTools().includes("write"));
-  for (const id of ["S2","S1"]) await tool("progress",{id,done:true});
+  for (const id of ["S002","S001"]) await tool("progress",{id,done:true});
   await owner("planning");
   assert.ok(b.pi.getActiveTools().includes("codemode"));
   assert.ok(!b.pi.getActiveTools().includes("write"));
@@ -99,15 +113,15 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   assert.deepEqual([...actions(await current()).keys()],["Advance","Amend"]);
   await owner("advance");
   if (workflow===full) await advance();
-  draft.steps[1].verification="Print on A4";
-  await tool("plan",draft);
+  await tool("update_plan_step", { step_id: "S002", ...verify, verification: "Print on A4" });
   await advance();
+  await owner("advance");
   const amended=await current();
-  assert.deepEqual(amended.task.data[workflow.id].progress,{S1:true});
+  assert.deepEqual(amended.task.data[workflow.id].progress,{S001:true});
   assert.equal(amended.task.data[workflow.id].approvals,undefined);
   assert.ok(actions(amended).has("Advance to Implementation"));
   await owner("advance-phase");
-  await tool("progress",{id:"S2",done:true});
+  await tool("progress",{id:"S002",done:true});
   const results=[{kind:"file",id:"F001",verdict:"PASS",reason:"Only captions"},
     {kind:"requirement",id:"R001",verdict:"IMPLEMENTED"},{kind:"decision",id:"D001",verdict:"IMPLEMENTED"}];
   t.mock.method(b.ctx.modelRegistry,"streamSimple",(_m,{messages})=>{
@@ -168,10 +182,9 @@ test("loaded user step replaces a bundled contribution and its controls",async t
   assert.ok(!Object.keys(groups.get("lightweight").settings).some(k=>k.endsWith(":reviewStrategy")||k.endsWith(":autoReview")));
   const d=drive(catalog,lightweight,".",copy);
   await collect(d);
-  await d.tool("plan",plan);
-  await d.advance();
+  await finishPlanning(d);
   await d.owner("advance-phase");
-  await d.tool("progress",{id:"S1",done:true});
+  await d.tool("progress",{id:"S001",done:true});
   await d.tool("implementation_complete");
   await d.owner("advance-phase");
   assert.equal(d.view().step.name,"Inspect");

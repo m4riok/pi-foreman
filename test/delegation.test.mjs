@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import { createAssistantMessageEventStream, getCurrentTools } from "@earendil-works/pi-ai";
-import { collect, declaration, storedDrive, model, plan, repository, response, sdk, simulate, workspace, provision, lightweight } from "./fixtures.mjs";
+import { collect, declaration, storedDrive, model, finishPlanning, repository, response, sdk, simulate, workspace, provision, lightweight } from "./fixtures.mjs";
 import { saveTask } from "../src/tasks.ts";
 import { setTools } from "../src/engine/configurations.ts";
 import { test } from "node:test";
@@ -147,8 +147,7 @@ test("isolated pi-subagents launches", { skip: !source }, async t => {
   assert.deepEqual(launches.splice(0),[["read"],["read"]],parallel);
   const d = await storedDrive(a,lightweight);
   await collect(d,{...declaration,operation:"modify"});
-  await d.tool("plan",plan);
-  await d.advance();
+  await finishPlanning(d);
   await d.owner("advance-phase");
   await a.controller.inProject(a.ctx,(db,project)=>saveTask(db,catalog,{...d.run,project,status:"ACTIVE",retired:false}));
   await a.controller.pick(a.ctx,d.run.id);

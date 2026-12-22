@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { coverage } from "../src/bundled/full/artifacts.ts";
-import { collect, drive, full, lightweight, mechanism, plan, released } from "./fixtures.mjs";
+import { collect, drive, full, lightweight, mechanism, planStep, released, writePlan } from "./fixtures.mjs";
 import { controls, scoped } from "../src/settings.ts";
 
 async function drafting(pkg) {
@@ -13,19 +13,21 @@ async function drafting(pkg) {
 test("coverage identifies all omissions and ineligible references before owner review", async () => {
   const d = await drafting(lightweight);
   await assert.rejects(d.tool("prd", {markdown:"Not applicable"}), /unavailable/);
-  const step = {...plan.steps[0],instructions:"",verification:"",requirements:["R002"],decisions:["D002"],files:[]};
-  await d.tool("plan",{...plan,steps:[step]});
-  const errors = (await d.advance()).result.message;
-  for (const fragment of ["instructions","verification","R001","R002","D001","D002","F001"]) assert.ok(errors.includes(fragment));
-  assert.ok(coverage(d.state).includes("Missing PRD"));
+  const step = {...planStep, instructions:"", verification:"", requirements:["R002"], decisions:["D002"], files:[]};
+  await assert.rejects(d.tool("create_plan_step", step), /Invalid submission/);
+  assert.equal(d.state.plan, undefined);
+  assert.match((await d.advance()).result.message, /Missing plan/);
   const flagged = structuredClone(d.state);
+  flagged.plan = {overview: "# Draft", steps: [{ id: "S001", ...step }]};
+  const errors = coverage(flagged).join("\n");
+  for (const fragment of ["Missing PRD","instructions","verification","R001","R002","D001","D002","F001"]) assert.ok(errors.includes(fragment));
   flagged.book.decisions.push({...mechanism,id:"D002",status:"ATTENTION_REQUIRED",
     examination:{...flagged.book.decisions[0].examination,attention_required:"Unrequested change."}});
-  assert.ok(coverage(flagged).includes("S1: unknown or ineligible decisions reference D002"));
+  assert.ok(coverage(flagged).includes("S001: unknown or ineligible decisions reference D002"));
   flagged.plan.steps[0].files = ["F001"];
   flagged.book.files[0].status = "ATTENTION_REQUIRED";
   flagged.book.files[0].examination.attention_required = "Confirm placement.";
-  assert.ok(coverage(flagged).includes("S1: unknown or ineligible files reference F001"));
+  assert.ok(coverage(flagged).includes("S001: unknown or ineligible files reference F001"));
   assert.equal(d.view().ctx.step,"lightweight@1/plan");
   await assert.rejects(d.tool("create_open_decision",{requirement_id:"R001",question:"Which font?",ambiguity:"Caption font is unspecified."}),/unavailable/);
 });
@@ -44,8 +46,9 @@ test("Full PRD uses free Markdown with a resettable prompt; the phase boundary r
   assert.match((await d.advance()).result.message,/Missing PRD/);
   await d.tool("prd",{markdown:"# Requirements\n\nOwner-defined format"});
   await d.advance();
-  await d.tool("plan",plan);
-  const {active,announcement}=await d.advance();
+  await writePlan(d);
+  const plan = structuredClone(d.state.plan);
+  const {active,announcement}=await d.owner("advance");
   assert.match(announcement,/Planning.*Implementation/);
   assert.equal(active.decision(),undefined);
   assert.equal(active.step,undefined);
@@ -71,5 +74,8 @@ for (const pkg of [lightweight, full]) test(pkg.name + ": advancement locks Ques
     await d.tool("prd", {markdown:"Caption contract"});
     await d.advance();
   }
+  await locked();
+  await writePlan(d);
+  assert.equal(d.view().step.name,"Deliverables Review");
   await locked();
 });

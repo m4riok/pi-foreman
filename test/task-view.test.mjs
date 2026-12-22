@@ -7,12 +7,37 @@ import { createTask, linkTasks, listTasks, maintain, readTask, saveTask } from "
 import { taskView } from "../src/ui/task-view.ts";
 import { compose } from "../src/engine/workflow.ts";
 import { save } from "../src/engine/configurations.ts";
-import { collect, storedDrive, declaration, examination, fileExamination, mechanism, plan, request, sdk, simulate, workspace, provision, full, lightweight } from "./fixtures.mjs";
+import { approve, collect, drive, proposalReview, released, storedDrive, declaration, examination, fileExamination, mechanism, finishPlanning, request, sdk, simulate, workspace, provision, full, lightweight } from "./fixtures.mjs";
 
 initTheme("dark", false);
 
 const tab = "\t", enter = "\r", esc = "\x1b", down = "\x1b[B", page = "\x1b[6~";
 const plain = { fg: (_, text) => text, bold: text => text, style: text => text };
+
+for (const pkg of [lightweight, full]) test(pkg.name + ": Questionnaire legend, independent statuses and nested findings", async () => {
+  const d = drive(released(pkg),pkg);
+  await proposalReview(d);
+  await d.tool("justify_architectural_decision", {decision_id:"D001", ...examination, attention_required:"Check placement."});
+  const colors = {success:32, warning:33, error:31};
+  const theme = {...plain, fg: (key, text) => colors[key] ? "\x1b[" + colors[key] + "m" + text + "\x1b[39m" : text};
+  const render = () => d.view().ctx.artifacts.get("questionnaire").render(theme);
+  const view = render();
+  const wide = view.render(86).join("\n");
+  assert.match(wide, /Status legend[\s\S]*\x1b\[32m✓ Approved[\s\S]*\x1b\[33m○ Pending[\s\S]*\x1b\[31m! Attention/);
+  assert.match(wide, /R001  Print captions[\s\S]*\x1b\[32m✓ APPROVED/);
+  assert.match(wide, /D001  Render captions[\s\S]*Approval: \x1b\[33m○ PENDING.*Examination: \x1b\[31m! ATTENTION REQUIRED/);
+  const narrow = view.render(34);
+  assert.ok(narrow.every(line => visibleWidth(line) <= 34));
+  const lines = narrow.map(line => stripVTControlCharacters(line).trimEnd()).join("\n");
+  assert.match(lines, /  Necessity\n    If omitted: [^\n]+\n    \S/);
+  assert.match(lines, /  Contributions\n    Contribution to D001:[\s\S]*\n      Assessment:[\s\S]*\n      Discrepancies:/);
+  await approve(d,"D001");
+  const approved = stripVTControlCharacters(render().render(86).join("\n"));
+  assert.match(approved,/Reviewed concern: Check placement\./);
+  assert.doesNotMatch(approved,/Attention required: Check placement/);
+  await d.tool("update_architectural_decision", {decision_id:"D001",...mechanism,effects:"New placement"});
+  assert.match(render().render(86).join("\n"),/\x1b\[31m! REEXAMINATION REQUIRED[\s\S]*Previous examination[\s\S]*Previous concern:/);
+});
 
 test("contributors can override presentation without changing raw access or viewer navigation", async () => {
   const content = { captions: ["Spring"] };
@@ -121,7 +146,7 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
     assert.match(await controller.preflight(ctx, {name:"foreman_advance",input:{}}), /unavailable at Scope Review/);
     await inspect(show => {
       assert.match(show(down), /❯  Questionnaire/);
-      assert.match(show(enter), /R001  Print captions[\s\S]*Owner quote: Print captions[\s\S]*O001  Which captions[\s\S]*Originating requirement: R001/);
+      assert.match([show(enter), show(page)].join("\n"), /R001  Print captions[\s\S]*Owner quote: Print captions[\s\S]*O001  Which captions[\s\S]*Resolution: ○ OPEN[\s\S]*Originating requirement: R001/);
       show(esc); show(esc);
     });
     for (const id of ["R001","O001"]) await tool("set_approval",{id,approval:"APPROVED"});
@@ -149,8 +174,9 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
     await inspect(show => {
       show(down);
       const rendered = [show(enter), show(page), show(page)].join("\n");
-      for (const label of ["ATTENTION REQUIRED", "If omitted", "Affected requirements: R001", "Capability investigation",
-        "Alternative investigation", "Additional behavior: None", "Assumptions: None", "Implementation coverage",
+      for (const label of ["ATTENTION REQUIRED", "If omitted", "Affected requirements: R001", "Existing capabilities",
+        "Investigation: Checked the renderer signature.", "Simpler alternative", "Investigation: Checked whether layout already forwards captions.",
+        "Additional behavior: None", "Assumptions: None", "Implementation coverage",
         "Undeclared mechanisms", "Attention required: Selection is still unspecified."]) assert.ok(rendered.includes(label), label);
       show(esc); show(esc);
     });
@@ -169,11 +195,11 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
     assert.ok(!app.pi.getActiveTools().includes("foreman_justify_file_operation"));
     await inspect(show => {
       show(down);
-      const rendered = [show(enter), show(page), show(page), show(page)].join("\n");
+      const rendered = [show(enter), show(page), show(page), show(page), show(page)].join("\n");
       for (const label of ["Contribution to D001: Draw captions.", "Assessment: The renderer draws the supplied captions.",
-        "Discrepancies: None", "Placement: The renderer owns print layout.", "Proportionality investigation: Inspected the renderer.",
+        "Discrepancies: None", "Placement", "The renderer owns print layout.", "Proportionality", "Investigation: Inspected the renderer.",
         "Excess: Extra factory.", "Simpler alternative: Call render directly.", "Additional changes beyond scope: None",
-        "Existing functionality investigation: Traced print callers.", "Affected consumers: Print preview", "Behavior to preserve: Images",
+        "Existing functionality", "Investigation: Traced print callers.", "Affected consumers: Print preview", "Behavior to preserve: Images",
         "Potential regressions: None identified", "Attention required: Confirm renderer scope."]) assert.ok(rendered.includes(label), label);
       show(esc); show(esc);
     });
@@ -231,8 +257,7 @@ test("Task View reads revised in-place documents without joining the abandoned t
   await collect(d);
   await d.tool("prd", {markdown:"Original document"});
   await d.advance();
-  await d.tool("plan", plan);
-  await d.advance();
+  await finishPlanning(d);
   await d.owner("advance-phase");
   await d.owner("planning");
   await d.owner("finish");
@@ -259,7 +284,7 @@ test("Task View reads revised in-place documents without joining the abandoned t
     const questionnaire = show(enter);
     assert.doesNotMatch(questionnaire, /Working draft · Not approved/);
     assert.match(questionnaire, /Architectural user requirements[\s\S]*Owner quote: Print captions/);
-    assert.match(questionnaire, /Architectural decisions[\s\S]*D001  Render captions[\s\S]*Operation: Pass captions to render\(\)[\s\S]*Contribution to R001: Print captions on paper/);
+    assert.match([questionnaire, show(page)].join("\n"), /Architectural decisions[\s\S]*D001  Render captions[\s\S]*Operation: Pass captions to render\(\)[\s\S]*Contribution to R001: Print captions on paper/);
     const scrolled = show(page);
     assert.match(scrolled, /File operations[\s\S]*F001  create render.ts[\s\S]*Contribution to D001: Draw captions/);
     const raw = show("r");
@@ -275,7 +300,7 @@ test("Task View reads revised in-place documents without joining the abandoned t
     show(esc);
     show(down);
     const steps = show(enter);
-    assert.match(steps, /Print captions[\s\S]*S1  Render[\s\S]*Requirements: R001  ·  Decisions: D001  ·  Files: F001/);
+    assert.match(steps, /Print captions[\s\S]*S001  Render[\s\S]*Requirements: R001  ·  Decisions: D001  ·  Files: F001/);
     assert.match(steps, /Pass captions into render[\s\S]*Verify: Print a caption/);
     assert.match(show(undefined, 34), /Verify: Print a caption/);
     assert.match(show("r"), /"overview": "# Print captions"/);
@@ -455,11 +480,10 @@ test("completed tasks expose the stored review sets after leaving the review pha
   const {catalog, controller, ctx} = app;
   const d = await storedDrive(app, lightweight);
   await collect(d);
-  await d.tool("plan", plan);
-  await d.advance();
+  await finishPlanning(d);
   await d.owner("advance-phase");
   await d.tool("scratchpad", {action:"append", text:"**Review notes**"});
-  await d.tool("progress",{id:"S1",done:true});
+  await d.tool("progress",{id:"S001",done:true});
   await d.tool("implementation_complete");
   await d.owner("advance-phase");
   await d.tool("assess", {kind:"file",id:"F001",verdict:"FAIL",reason:"Outside scope"});
