@@ -484,7 +484,7 @@ test("completed tasks expose the stored review sets after leaving the review pha
   await d.owner("advance-phase");
   await d.tool("scratchpad", {action:"append", text:"**Review notes**"});
   await d.tool("progress",{id:"S001",done:true});
-  await d.tool("implementation_complete");
+  await d.owner("advance");
   await d.owner("advance-phase");
   await d.tool("assess", {kind:"file",id:"F001",verdict:"FAIL",reason:"Outside scope"});
   await d.tool("assess", {kind:"requirement",id:"R001",verdict:"IMPLEMENTED"});

@@ -98,7 +98,15 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   await b.controller.pick(b.ctx,task.id);
   await owner("advance-phase");
   assert.ok(b.pi.getActiveTools().includes("write"));
+  assert.deepEqual([...actions(await current()).keys()], ["Advance", "Return to Planning"]);
+  assert.ok(!b.pi.getActiveTools().includes("foreman_implementation_complete"));
+  assert.ok(!b.pi.getActiveTools().includes("foreman_advance"));
+  assert.match(await b.controller.preflight(b.ctx, {name:"foreman_advance",input:{}}), /unavailable at Implementation/);
+  await owner("advance");
+  const blocked = b.sessionManager.getBranch().findLast(e => e.type === "custom_message" && e.customType === "foreman.action");
+  assert.match(blocked.content, /Cannot advance[\s\S]*Incomplete steps: S001, S002/);
   for (const id of ["S002","S001"]) await tool("progress",{id,done:true});
+  assert.deepEqual([...actions(await current()).keys()], ["Advance", "Return to Planning"]);
   await owner("planning");
   assert.ok(b.pi.getActiveTools().includes("codemode"));
   assert.ok(!b.pi.getActiveTools().includes("write"));
@@ -129,7 +137,7 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
     const input=results.shift();
     return response(input?[{name:"foreman_assess",input}]:[]);
   });
-  await tool("implementation_complete");
+  await owner("advance");
   assert.ok(actions(await current()).has("Advance to Foreman Review"));
   await owner("advance-phase");
   assert.match(pages.at(-1),/Foreman Review/);
@@ -185,7 +193,7 @@ test("loaded user step replaces a bundled contribution and its controls",async t
   await finishPlanning(d);
   await d.owner("advance-phase");
   await d.tool("progress",{id:"S001",done:true});
-  await d.tool("implementation_complete");
+  await d.owner("advance");
   await d.owner("advance-phase");
   assert.equal(d.view().step.name,"Inspect");
   await d.advance();

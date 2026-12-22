@@ -96,7 +96,7 @@ for (const pkg of [lightweight,full]) {
     await d.advance();
     assert.match((await d.owner("advance")).announcement, /Implementation/);
     await d.owner("advance-phase");
-    assert.match((await d.tool("implementation_complete")).result.message, /S003, S005/);
+    assert.match((await d.owner("advance")).result.message, /S003, S005/);
   });
 }
 

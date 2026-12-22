@@ -27,7 +27,7 @@ for (const workflow of [lightweight, full]) {
     const {d} = await ready(workflow);
     d.env.settings[JSON.stringify([workflow.id,"step",workflow.id+"@1/review"])+":autoReview"] = autoReview;
     await d.tool("progress",{id:"S001",done:true});
-    await d.tool("implementation_complete");
+    await d.owner("advance");
     assert.equal(d.state.review,undefined);
     await d.owner("advance-phase");
     assert.equal(!!d.state.review,autoReview);
@@ -47,10 +47,10 @@ test("accepted completion starts default guided loop; incomplete or malformed re
   const {d,catalog}=await ready();
   const reportArtifact = () => inspectTask(catalog,d.workflow,d.run,d.env).artifacts.find(a => a.label === "Review Report");
   assert.equal(reportArtifact().content, undefined);
-  assert.match((await d.tool("implementation_complete")).result.message,/S001/);
+  assert.match((await d.owner("advance")).result.message,/S001/);
   assert.equal(d.state.review,undefined);
   await d.tool("progress",{id:"S001",done:true});
-  await d.tool("implementation_complete");
+  await d.owner("advance");
   await d.owner("advance-phase");
   assert.equal(d.state.review.strategy,strategies[0]);
   assert.equal(reportArtifact().content, undefined);
@@ -79,7 +79,7 @@ test("combined sets remain independent, conflicts survive, targeted context foll
   d.env.settings['["full","step","full@1/review"]:autoReview']=false;
   d.env.settings['["full","step","full@1/review"]:reviewStrategy']=strategies[3];
   await d.tool("progress",{id:"S001",done:true});
-  await d.tool("implementation_complete");
+  await d.owner("advance");
   assert.equal(d.state.review,undefined);
   await d.owner("advance-phase");
   assert.ok(actions({active:d.view(),task:d.run}).has("Start Foreman Review"));
@@ -113,7 +113,7 @@ test("loop termination without a result leaves a resumable review and no handbac
   const {controller,ctx,session}=instance;
   const {d}=await ready(lightweight,instance);
   await d.tool("progress",{id:"S001",done:true});
-  await d.tool("implementation_complete");
+  await d.owner("advance");
   t.after(()=>session.dispose());
   await controller.inProject(ctx,(db,project)=>saveTask(db,catalog,{...d.run,project,status:"ACTIVE",retired:false}));
   const initial=await controller.pick(ctx,d.run.id);
@@ -139,7 +139,7 @@ for (const [i,strategy] of strategies.entries()) test(`real SDK model contexts: 
   const {controller,ctx,session}=instance;
   const {d}=await ready(lightweight,instance);
   await d.tool("progress",{id:"S001",done:true});
-  await d.tool("implementation_complete");
+  await d.owner("advance");
   t.after(()=>session.dispose());
   await controller.inProject(ctx,async(db,project)=>{
     await saveTask(db,catalog,{...d.run,project,status:"ACTIVE",retired:false});

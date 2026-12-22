@@ -8,7 +8,11 @@ import type { Declaration } from "./questionnaire.ts";
 const exec = promisify(execFile);
 export interface Change { path: string; operation: string; destination?: string }
 interface Observation extends Change { index: string; mode: string }
-export interface Baseline { tree: string; dirty: { path: string; hash: string }[] }
+export interface Baseline {
+  tree: string;
+  dirty: { path: string; hash: string }[];
+  observed: Record<string, string>;
+}
 export interface Discrepancy extends Change { discrepancy: string }
 
 async function status(tree: string): Promise<Observation[]> {
@@ -51,10 +55,16 @@ export async function baseline(tree: string): Promise<Baseline> {
   for (const change of await status(tree)) {
     dirty.push({ path: change.destination ?? change.path, hash: await fingerprint(tree, change) });
   }
-  return { tree, dirty };
+  return { tree, dirty, observed: {} };
 }
 
-export async function observe(base: Baseline, files: Declaration[]): Promise<Discrepancy[]> {
+// IDs survive amendments. Bind coverage to the declaration, not its approval or examination.
+function declarationHash(file: Declaration) {
+  const links = file.links.map(link => [link.decision_id, link.contribution]);
+  return createHash("sha256").update(JSON.stringify([file.operation, file.path, file.destination, file.change, links])).digest("hex");
+}
+
+export async function observe(base: Baseline, files: Declaration[]) {
   const { tree } = base;
   const changes = await status(tree);
   const present = new Set(changes.map(c => c.destination ?? c.path));
@@ -62,17 +72,30 @@ export async function observe(base: Baseline, files: Declaration[]): Promise<Dis
   const tracked = new Map(base.dirty.map(item => [item.path, item.hash]));
   const normalize = (path: string) => relative(tree, resolve(tree, path)).split(sep).join("/");
   const allowed = files.filter(f => f.status === "EXAMINED").map(f => ({
-    path: normalize(f.path), operation: f.operation, destination: f.destination && normalize(f.destination),
+    id: f.id, path: normalize(f.path), operation: f.operation, destination: f.destination && normalize(f.destination),
+    hash: declarationHash(f),
   }));
+  const matched = new Set<string>();
   const deviations: Discrepancy[] = [];
   for (const change of changes) {
     const { path, operation, destination } = change;
     const old = tracked.get(destination ?? path);
     if (old && old === await fingerprint(tree, change)) continue;
     const matches = allowed.filter(f => f.path === path);
-    if (matches.some(f => f.operation === operation && f.destination === destination)) continue;
+    const performed = matches.filter(f => f.operation === operation && f.destination === destination);
+    if (performed.length) {
+      for (const file of performed) matched.add(file.id);
+      continue;
+    }
     const discrepancy = matches.length ? `Approved: ${matches.map(f => f.operation + (f.destination ? ` → ${f.destination}` : "")).join(", ")}` : "Undeclared path";
     deviations.push({ path, operation, destination, discrepancy });
   }
-  return deviations;
+  const observed: Baseline["observed"] = {};
+  const missing = [];
+  for (const { hash, ...file } of allowed) {
+    if (matched.has(file.id) || base.observed[file.id] === hash) observed[file.id] = hash;
+    else missing.push(file);
+  }
+  base.observed = observed;
+  return { deviations, missing };
 }

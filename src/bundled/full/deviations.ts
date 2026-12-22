@@ -4,10 +4,10 @@ import { Type } from "typebox";
 import { prompt, type Context, type Step, type ToolCall } from "../../api.ts";
 import { artifactTools, type ImplementationPlan } from "./artifacts.ts";
 import { ref } from "./ids.ts";
-import type { Discrepancy } from "./git.ts";
-import { completion, implementationFeatures, inspectTree, intervalMs, monitoring, type Implementation } from "./implementation.ts";
+import type { Change, Discrepancy } from "./git.ts";
+import { implementationFeatures, inspectTree, intervalMs, monitoring, type Implementation } from "./implementation.ts";
 import { byId, detail } from "./questionnaire.ts";
-import { empty, readOnly, text, tool, workerControls, workerLaunches } from "./tools.ts";
+import { readOnly, text, tool, workerControls, workerLaunches } from "./tools.ts";
 
 interface Occurrence extends Discrepancy {
   id: string;
@@ -42,11 +42,35 @@ function allowed(call: ToolCall, canRestrictWorkers: boolean) {
   return canRestrictWorkers && workerLaunches.includes(call.name);
 }
 
+function describe(change: Change) {
+  return `${change.operation} ${change.path}${change.destination ? ` → ${change.destination}` : ""}`;
+}
+
+function pendingMessage(ctx: Context<Monitored>, items: Occurrence[]) {
+  const lines = items.map(o => `${o.id}: ${describe(o)}: ${o.discrepancy}`);
+  return `${lines.join("\n")}\n${ctx.prompt("blocked")}`;
+}
+
 export function blocked(ctx: Context<Monitored>, call: ToolCall) {
   const items = pending(ctx);
   if (!items.length || allowed(call, isAbsolute(ctx.toolSource?.("subagent") ?? ""))) return;
-  const lines = items.map(o => `${o.id}: ${o.operation} ${o.path}${o.destination ? ` → ${o.destination}` : ""}: ${o.discrepancy}`);
-  return `${lines.join("\n")}\n${ctx.prompt("blocked")}`;
+  return pendingMessage(ctx, items);
+}
+
+function inspect(ctx: Context<Monitored>, event: "entry" | "tick" | "advance" | ToolCall) {
+  return inspectTree(ctx, event, (tree, changes) => record(ctx.state.deviations, tree, changes));
+}
+
+async function advance(ctx: Context<Monitored>) {
+  const { missing } = await inspect(ctx, "advance");
+  const incomplete = ctx.artifacts.get<ImplementationPlan>("plan").incomplete();
+  const unanswered = pending(ctx);
+  const issues: string[] = [];
+  if (incomplete.length) issues.push(`Incomplete steps: ${incomplete.join(", ")}`);
+  for (const file of missing) issues.push(`${file.id}: missing ${describe(file)}`);
+  if (unanswered.length) issues.push(pendingMessage(ctx, unanswered));
+  if (issues.length) return { message: `FOREMAN — Cannot advance\n\n${issues.join("\n")}` };
+  return { success: true };
 }
 
 export function implementationStep(): Step<Monitored> {
@@ -55,9 +79,13 @@ export function implementationStep(): Step<Monitored> {
   return {
     ...work, name: "Implementation", advancement: "automatic", routes: true, routingId: ref("implementation"),
     workerTools: ctx => pending(ctx).length ? [...readOnly, "subagent"] : undefined,
-    description: "Carry out the approved plan and report progress by step. All steps must be marked done and pending deviations answered before implementation can finish.",
+    description: "Follow the approved plan and report progress by step. The owner can return to Planning or advance after progress, file and deviation checks.",
+    actions: {
+      advance: { label: "Advance", announceMessage: true, run: advance },
+      ...work.actions,
+    },
     prompts: { ...notes.prompts, blocked: prompt(guidance) }, intervalMs, deny: blocked,
-    observe: (ctx, event) => inspectTree(ctx, event, (tree, changes) => record(ctx.state.deviations, tree, changes)),
+    observe: async (ctx, event) => (await inspect(ctx, event)).changed,
     status(ctx) {
       const live = ctx.state.deviations.filter(o => o.present && o.response !== "NOT_MINE");
       return monitoring(ctx) && live.length ? `⚠ ${live.map(o => `${o.response} ${o.path}`).join(", ")}` : "";
@@ -76,13 +104,6 @@ export function implementationStep(): Step<Monitored> {
         item.action = input.action;
         return { message: `${pending(ctx).length} pending` };
       }, ctx => pending(ctx).length > 0),
-      [completion]: tool("Request implementation completion, not task closure.", empty, ctx => {
-        const reason = blocked(ctx, {name: completion, input:{}});
-        if (reason) return { message: reason };
-        const missing = ctx.artifacts.get<ImplementationPlan>("plan").incomplete();
-        if (missing.length) return { message: `Incomplete steps: ${missing.join(", ")}` };
-        return { message: "Implementation complete", success: true };
-      }),
     },
   };
 }

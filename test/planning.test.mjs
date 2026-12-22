@@ -280,7 +280,7 @@ async function implementingThroughQuestion() {
 test("targeted review traces a file through a decision and its question to the requirement", async () => {
   const d = await implementingThroughQuestion();
   d.env.settings['["lightweight","step","lightweight@1/review"]:reviewStrategy'] = "Multiple targeted loops";
-  await d.tool("implementation_complete");
+  await d.owner("advance");
   await d.owner("advance-phase");
   const prompt = () => d.view().step.agent(d.view().ctx).prompt;
   assert.match(prompt(), /"statement": "Print captions"/);
