@@ -13,16 +13,22 @@ import { saveTask } from "../src/tasks.ts";
 import { setTools } from "../src/engine/configurations.ts";
 import { test } from "node:test";
 import { readOnly, selection } from "../src/bundled/lightweight/tools.ts";
+import { selection as fullSelection } from "../src/bundled/full/tools.ts";
 import { planningFeatures } from "../src/bundled/lightweight/questionnaire.ts";
 import { delegation } from "../src/pi/delegation.ts";
 
+const delegationTools = ["subagent", "subagent_agents", "subagent_status", "subagent_steer", "subagent_resume",
+  "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow"];
 const planning = readOnly, narrower = ["read","grep"], implementation = undefined;
 const context = planningTools => ({ step: planningTools && planningFeatures(), ctx: { settings: {planningTools} } });
 
 test("separate general tool choices keep existing coordination without granting it to the main agent", () => {
-  const initial = ["write", "subagent", "subagent_supervisor", "bash"];
-  assert.deepEqual(selection(readOnly, initial), [...readOnly, "subagent", "subagent_supervisor"]);
-  assert.deepEqual(selection(narrower, []), ["read", "grep"]);
+  const initial = ["write", ...delegationTools, "bash"];
+  for (const select of [selection, fullSelection]) {
+    assert.deepEqual(select(readOnly, initial), [...readOnly, ...delegationTools]);
+    assert.deepEqual(select(readOnly, ["subagent", "subagent_wait"]), [...readOnly, "subagent", "subagent_wait"]);
+    assert.deepEqual(select(narrower, []), ["read", "grep"]);
+  }
   const noProvider = delegation({ id: "fixture", toolSource: () => undefined });
   noProvider.update(context(planning));
   noProvider.dispose();
@@ -45,7 +51,7 @@ test("installed pi-subagents: session ceiling, nesting matrix, inherited snapsho
   const captured = current(id);
   assert.deepEqual(flags({ ...captured, allowedTools: ["read"] }), [false, false, false, false]);
   assert.deepEqual(flags(captured), [true, true, true, false]);
-  assert.deepEqual(plans(captured)[2].effectiveToolAllowlist, ["read", "subagent"]);
+  assert.deepEqual(plans(captured)[2].effectiveToolAllowlist, ["read", ...delegationTools]);
   assert.deepEqual(plans(captured)[3].effectiveToolAllowlist, ["read"]);
   active.update(context(narrower));
   assert.deepEqual(current(id).allowedTools, ["grep", "read", "subagent"]);
@@ -119,25 +125,25 @@ test("isolated pi-subagents launches", { skip: !source }, async t => {
   const a = await sdk({...work,agentDir}, catalog, { extensions:[source], selectedModel, extra });
   t.after(()=>a.session.dispose());
   assert.deepEqual(a.errors,[]);
-  a.pi.setActiveTools(["read","write","subagents_enable"]);
-  const enable = async () => {
-    const [result]=await simulate(a.session,[{name:"subagents_enable"}]);
-    assert.equal(result.isError,false,JSON.stringify(result.content));
+  const checkControls = async () => {
     await a.controller.refresh(a.ctx);
-    assert.ok(a.pi.getActiveTools().includes("subagent"),"Activation must survive the next Foreman refresh");
+    const active = a.pi.getActiveTools();
+    for (const name of delegationTools) assert.ok(active.includes(name), name);
+    const [status] = await simulate(a.session,[{name:"subagent_status"}]);
+    assert.equal(status.isError,false,JSON.stringify(status.content));
   };
   const {workflow} = await a.controller.start(a.ctx,"lightweight@1/coding","Test","Launch");
   await a.controller.storage(db => setTools(db, catalog, workflow.id, {...workflow, tools:["grep"]}));
-  await enable();
+  await checkControls();
   const launch = async input => {
     const [result]=await simulate(a.session,[{name:"subagent",input}]);
     assert.equal(result.isError,false,JSON.stringify(result.content));
     return JSON.stringify(result.content);
   };
   const message = await launch({agent:"code-explorer",task:"Read",async:false});
-  const pair = [["read","subagent"],["read"]];
+  const pair = [["read",...delegationTools],["read"]];
   assert.deepEqual(launches.splice(0),pair,message);
-  const parallel = await launch({workflow:"parallel",args:{tasks:[{agent:"specialist",task:"One"},{agent:"specialist",task:"Two"}]},async:false});
+  const parallel = await launch({tasks:[{agent:"specialist",task:"One"},{agent:"specialist",task:"Two"}],async:false});
   assert.deepEqual(launches.splice(0),[["read"],["read"]],parallel);
   const d = await storedDrive(a,lightweight);
   await collect(d,{...declaration,operation:"modify"});
@@ -146,10 +152,11 @@ test("isolated pi-subagents launches", { skip: !source }, async t => {
   await d.owner("advance-phase");
   await a.controller.inProject(a.ctx,(db,project)=>saveTask(db,catalog,{...d.run,project,status:"ACTIVE",retired:false}));
   await a.controller.pick(a.ctx,d.run.id);
-  await enable();
+  await checkControls();
   await work.file("extra","unplanned");
   const pending = await a.controller.refresh(a.ctx,"tick");
   const id = pending.task.data.lightweight.deviations.find(item=>item.path==="extra").id;
+  await checkControls();
   const nested = await launch({agent:"code-explorer",task:"Read",async:false});
   assert.deepEqual(launches.splice(0),pair,nested);
   hold = { started:Promise.withResolvers(),release:Promise.withResolvers() };
@@ -164,7 +171,7 @@ test("isolated pi-subagents launches", { skip: !source }, async t => {
   hold.release.resolve();
   hold = undefined;
   await background;
-  const [wait] = await simulate(a.session,[{name:"bg_wait",input:{all:true}}]);
+  const [wait] = await simulate(a.session,[{name:"subagent_wait",input:{all:true}}]);
   assert.equal(wait.isError,false,JSON.stringify(wait.content));
   assert.deepEqual(launches.splice(0),[["read"]],await background);
   const restored = await launch({agent:"specialist",task:"Read",async:false});
@@ -172,5 +179,6 @@ test("isolated pi-subagents launches", { skip: !source }, async t => {
   const view = await a.controller.refresh(a.ctx);
   await a.controller.owner(a.ctx,view.task,"planning");
   const amended = await launch({agent:"default-profile",task:"Read",async:false});
-  assert.deepEqual(launches.map(list=>list.sort()),[[...readOnly,"subagent"].sort(),["read"]],amended);
+  // With codemode the provider exposes the other seven controls through scripts, not direct declarations.
+  assert.deepEqual(launches.map(list=>list.sort()),[[...readOnly,"subagent","subagent_wait"].sort(),["read"]],amended);
 });

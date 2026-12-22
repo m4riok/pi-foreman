@@ -7,7 +7,7 @@ import { ref } from "./ids.ts";
 import type { Discrepancy } from "./git.ts";
 import { completion, implementationFeatures, inspectTree, intervalMs, monitoring, type Implementation } from "./implementation.ts";
 import { byId, detail } from "./questionnaire.ts";
-import { empty, readOnly, text, tool } from "./tools.ts";
+import { empty, readOnly, text, tool, workerControls, workerLaunches } from "./tools.ts";
 
 interface Occurrence extends Discrepancy {
   id: string;
@@ -33,17 +33,13 @@ export function pending(ctx: Context<Monitored>) {
 const acknowledge = "foreman_acknowledge";
 const guidance = "Investigate and consult existing workers. Answer for your whole delegation tree with foreman_acknowledge for each ID: ACKNOWLEDGED requires an explanation and intended corrective action; NOT_MINE requires the basis for concluding neither you nor your workers made the change. Implementation, delegation of implementation and implementation completion remain blocked until all responses are recorded. Acknowledgement is not approval or resolution.";
 const investigation = new Set([...readOnly, acknowledge, "foreman_artifacts", "foreman_scratchpad", "foreman_active_review",
-  "subagents_enable", "subagent_supervisor", "bg_wait"]);
+  ...workerControls]);
 
 function allowed(call: ToolCall, canRestrictWorkers: boolean) {
   if (investigation.has(call.name)) return true;
   if (call.name === "intercom") return !call.input.openProjectPaneIfMissing &&
     ["status", "list", "list-cwd", "pending", "reply", "send", "ask"].includes(String(call.input.action));
-  if (call.name === "subagent") {
-    if (["status", "list", "guide", "steer", "cancel"].includes(String(call.input.action))) return true;
-    return canRestrictWorkers && !call.input.action;
-  }
-  return false;
+  return canRestrictWorkers && workerLaunches.includes(call.name);
 }
 
 export function blocked(ctx: Context<Monitored>, call: ToolCall) {

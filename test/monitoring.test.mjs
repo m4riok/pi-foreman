@@ -32,8 +32,10 @@ for (const last of ["ACKNOWLEDGED","NOT_MINE"]) test(`last ${last} restores poli
   for (const name of ["bash","write","edit","unknown",completion,"foreman_progress"]) {
     assert.match(deny(name, {command:"ls"}),/create extra.ts: Undeclared path.*\n.*\n.*foreman_acknowledge/);
   }
-  for (const name of ["read","grep","find","ls","codemode","foreman_acknowledge","subagent_supervisor"]) assert.equal(deny(name),undefined);
-  assert.equal(deny("subagent",{action:"status"}),undefined);
+  for (const name of ["read","grep","find","ls","codemode","foreman_acknowledge","subagent_agents","subagent_status",
+    "subagent_steer","subagent_stop","subagent_wait","subagent_reply"]) assert.equal(deny(name),undefined);
+  assert.ok(deny("subagent_workflow",{name:"review"}));
+  assert.ok(deny("subagent_resume",{id:"existing"}));
   assert.equal(deny("intercom",{action:"reply"}),undefined);
   assert.ok(deny("subagent",{agent:"worker"}));
   assert.throws(()=>answer(history[0].id,"ACKNOWLEDGED"), /corrective action/);
@@ -67,6 +69,8 @@ test("pending read-only worker ceilings end on response, not clearance",{skip:!s
   record(state.deviations,"A",[extra]);
   binding.update({ ctx, step:implementationStep() });
   assert.equal(deny("subagent",{agent:"explorer"}),undefined);
+  assert.equal(deny("subagent_workflow",{name:"review"}),undefined);
+  assert.ok(deny("subagent_resume",{id:"existing"}));
   const captured=current(id);
   const plans = [{},{allowNestedSubagents:true},{tools:["read","subagent","write"]},{tools:["read"]}].map(profile=>resolve({...profile,capabilityCeiling:captured,builtinMcpTools:[]}));
   assert.deepEqual(plans.map(p=>p.fanoutAuthorized),[true,true,true,false]);
@@ -150,7 +154,7 @@ test("completion blocks direct and nested writes across two participating Git tr
   const catalog=await provision(work, lightweight);
   const write={name:"write",input:{path:"render.ts",content:"Approved caption"}};
   const nested=[];
-  const a=await sdk(work,catalog,{extra:pi=>pi.registerTool({name:"subagent_supervisor",label:"fixture",description:"fixture",parameters:Type.Object({}),
+  const a=await sdk(work,catalog,{extra:pi=>pi.registerTool({name:"subagent_status",label:"fixture",description:"fixture",parameters:Type.Object({}),
     async execute(_id,_args,_signal,_update,ctx){
       nested.push(await ctx.executeTool(write.name,write.input));
       return {content:[{type:"text",text:"checked"}],details:undefined};
@@ -169,7 +173,7 @@ test("completion blocks direct and nested writes across two participating Git tr
   const attempt=async blocked=>{
     const [direct]=await simulate(a.session,[write]);
     assert.equal(direct.isError,blocked);
-    await simulate(a.session,[{name:"subagent_supervisor"}]);
+    await simulate(a.session,[{name:"subagent_status"}]);
     assert.equal(nested.at(-1).isError,blocked);
   };
   await attempt(false);

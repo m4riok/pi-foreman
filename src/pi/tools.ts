@@ -86,7 +86,7 @@ export function expose(
   const current = pi.getActiveTools();
   const restricted = active.step?.selection?.(active.ctx, original);
   // On entry or after a restricted step restore the baseline. Otherwise undo only our
-  // previous edits so Pi can still activate tools dynamically (e.g. subagents_enable).
+  // previous edits so Pi can still activate tools dynamically.
   const general = new Set(restricted ?? (restoreSelection ? current.filter(name => !registered.has(name)) : original));
   if (!restricted && restoreSelection) applyChanges(general, restoreSelection);
   const restore = restricted ? undefined : new Map<string, boolean>();
