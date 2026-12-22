@@ -62,7 +62,7 @@ const decision = record({
 });
 const finding = (limit: number) => Type.Union([Type.Null(), plain(limit)]);
 const assessment = record({ assessment: plain(750) });
-const examination = record({
+const decisionExamination = record({
   necessity: record({ omission_consequence: plain(750), affected_requirements: Type.Array(requirementId) }),
   existing_capabilities: record({ investigation: plain(750), available: finding(750), limitation: finding(750) }),
   simpler_alternative: record({ investigation: plain(750), alternative: finding(500), assessment: finding(750) }),
@@ -77,6 +77,19 @@ const file = record({
   destination: Type.Optional(text), change: plain(1000),
   links: Type.Array(record({ decision_id: decisionId, contribution: plain(500) }), { minItems: 1 }),
 });
+const fileExamination = record({
+  contributions: Type.Array(record({
+    decision_id: decisionId, assessment: plain(750), discrepancies: finding(750),
+  }), { minItems: 1 }),
+  placement: assessment,
+  proportionality: record({ investigation: plain(750), excess: finding(750), simpler_alternative: finding(750) }),
+  scope_compliance: record({ additional_changes: finding(750) }),
+  existing_functionality: record({
+    investigation: plain(750), affected_consumers: finding(750),
+    behavior_to_preserve: finding(750), potential_regressions: finding(750),
+  }),
+  attention_required: finding(750),
+});
 type FileOperation = Static<typeof file>;
 export type Requirement = Static<typeof requirement> & { id: string };
 export type OpenDecision = Static<typeof openDecision> & {
@@ -88,18 +101,13 @@ export type OpenDecision = Static<typeof openDecision> & {
   needsReview?: boolean;
   reaffirmation?: string;
 };
-type Outstanding = "PENDING" | "REEXAMINATION_REQUIRED";
-export type Decision = Static<typeof decision> & {
+type Examined<T> = {
   id: string;
-  status: Outstanding | "EXAMINED" | "ATTENTION_REQUIRED";
-  examination?: Static<typeof examination>;
+  status: "PENDING" | "REEXAMINATION_REQUIRED" | "EXAMINED" | "ATTENTION_REQUIRED";
+  examination?: T;
 };
-export type Declaration = FileOperation & {
-  id: string;
-  status: Outstanding | "JUSTIFIED" | "REJECTED" | "CONSULTATION_REQUIRED";
-  reason?: string;
-  crossCheck?: string;
-};
+export type Decision = Static<typeof decision> & Examined<Static<typeof decisionExamination>>;
+export type Declaration = FileOperation & Examined<Static<typeof fileExamination>>;
 export interface Questionnaire {
   requirements: Requirement[];
   openDecisions: OpenDecision[];
@@ -113,16 +121,17 @@ export interface Planning {
   plan?: Plan;
   progress: Record<string, boolean>;
   sequence: { requirement: number; openDecision: number; decision: number; file: number };
-  rejected: Declaration[];
 }
 export function initialPlanning(): Planning {
   return { book: { requirements: [], openDecisions: [], decisions: [], files: [], compatibilityDue: false, assessments: [] },
-    progress: {}, sequence: { requirement: 0, openDecision: 0, decision: 0, file: 0 }, rejected: [] };
+    progress: {}, sequence: { requirement: 0, openDecision: 0, decision: 0, file: 0 } };
 }
 export const detail = (value: unknown) => JSON.stringify(value, null, 2);
 export const at = (ctx: Context<unknown>, name: string) => ctx.step?.endsWith(`/${name}`) === true;
 export const outstanding = (r: Decision | Declaration) => r.status === "PENDING" || r.status === "REEXAMINATION_REQUIRED";
-export const active = (r: Declaration) => r.status !== "REJECTED";
+export function currentFile(book: Questionnaire) {
+  return book.decisions.some(outstanding) ? undefined : book.files.find(outstanding);
+}
 export function byId<T extends { id: string }>(list: T[], id: string): T {
   const item = list.find(r => r.id === id);
   if (!item) throw new Error(`Unknown record: ${id}`);
@@ -137,8 +146,8 @@ function replace<T extends { id: string }>(list: T[], record: T) {
 export const linkTarget = (target: Static<typeof link>) =>
   "requirement_id" in target ? target.requirement_id : target.open_decision_id;
 
-export function origins(book: Questionnaire, item: Decision) {
-  const targets = new Set(item.links.map(linkTarget));
+export function origins(book: Questionnaire, decisions: Decision[]) {
+  const targets = new Set(decisions.flatMap(item => item.links.map(linkTarget)));
   const openDecisions = book.openDecisions.filter(question => targets.has(question.id));
   for (const question of openDecisions) targets.add(question.requirement_id);
   const requirements = book.requirements.filter(requirement => targets.has(requirement.id));
@@ -196,17 +205,14 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
   readonly description = "Requirements, open questions, architectural decisions and proposed file operations with their justifications.";
   book!: Questionnaire;
   sequence!: Planning["sequence"];
-  rejected!: Planning["rejected"];
 
   load(state: Planning) {
     this.book = structuredClone(state.book);
     this.sequence = { ...state.sequence };
-    this.rejected = structuredClone(state.rejected);
   }
   save(state: Planning) {
     state.book = this.book;
     state.sequence = this.sequence;
-    state.rejected = this.rejected;
   }
   get content() {
     const { requirements, openDecisions, decisions, files, assessments } = this.book;
@@ -222,7 +228,7 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
     return id;
   }
   private hasProposals() {
-    return this.book.decisions.length > 0 || this.book.files.some(active) || !!this.artifacts.find<ImplementationPlan>("plan")?.content;
+    return this.book.decisions.length > 0 || this.book.files.length > 0 || !!this.artifacts.find<ImplementationPlan>("plan")?.content;
   }
   changeRequirement(id: string, input?: Static<typeof requirement>) {
     const { book } = this;
@@ -305,7 +311,6 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
   removeFile(id: string, reassess: boolean) {
     const { book } = this;
     const item = byId(book.files, id);
-    if (!active(item)) throw new Error(`Rejected record retained: ${id}`);
     this.reexamineLinkedDecisions([item]);
     this.invalidate([], [id]);
     book.files.splice(book.files.indexOf(item), 1);
@@ -314,7 +319,7 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
   }
   private changeMechanism(id: string) {
     this.invalidate([id], []);
-    this.reexamineLinkedDecisions(this.book.files.filter(file => active(file) && fileLinksTo(file, id)));
+    this.reexamineLinkedDecisions(this.book.files.filter(file => fileLinksTo(file, id)));
   }
   // Coverage and undeclared-mechanism findings depend on the file and its other declared mechanisms.
   // Refresh those examinations without reopening unrelated plan items or other files.
@@ -339,7 +344,7 @@ export class QuestionnaireArtifact extends Artifact<Planning> {
     }
     for (const id of files) byId(book.files, id);
     for (const file of book.files) {
-      if (!active(file) || (!affected.has(file.id) && !file.links.some(link => decisions.includes(link.decision_id)))) continue;
+      if (!affected.has(file.id) && !file.links.some(link => decisions.includes(link.decision_id))) continue;
       affected.add(file.id);
       reexamine(file);
     }
@@ -367,25 +372,20 @@ export function scopeIssues(book: Questionnaire) {
   return issues;
 }
 
-function revise<T extends Decision | Declaration>(records: T[], item: Omit<T, "status" | "examination" | "reason" | "crossCheck">): boolean {
+function revise<T extends Decision | Declaration>(records: T[], item: Omit<T, "status" | "examination">): boolean {
   const old = records.find(r => r.id === item.id);
-  if (old?.status === "REJECTED") throw new Error(`Rejected record retained: ${item.id}. Use a new ID.`);
   if (old && isDeepStrictEqual(proposal(old), item)) return false;
   replace(records, { ...item, status: old && old.status !== "PENDING" ? "REEXAMINATION_REQUIRED" : "PENDING" } as T);
   return true;
 }
 
 export function proposal(item: Decision | Declaration) {
-  if ("path" in item) {
-    const { status, reason, crossCheck, ...fields } = item;
-    return fields;
-  }
   const { status, examination, ...fields } = item;
   return fields;
 }
 
 function editing(ctx: Context<Planning>) {
-  return !["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files", "decisions"].some(name => at(ctx, name));
+  return !["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files", "decisions", "declarations"].some(name => at(ctx, name));
 }
 function canEdit(ctx: Context<Planning>, name: string) {
   return editing(ctx) || at(ctx, name);
@@ -417,11 +417,17 @@ function resolution(book: Questionnaire, id: string, value: Resolution) {
   return changeResolution(book, item, value);
 }
 
+function reexamineLinkedFiles(book: Questionnaire, id: string) {
+  for (const file of book.files) if (fileLinksTo(file, id)) reexamine(file);
+}
+
 function changeResolution(book: Questionnaire, item: OpenDecision, details: Resolution) {
   // A changed owner answer changes the evidence. Designating a proposal is not new owner evidence.
   if (item.answer !== details.answer || !isDeepStrictEqual(item.source, details.source)) {
     for (const decision of book.decisions) {
-      if (linksTo(decision, item.id)) reexamine(decision);
+      if (!linksTo(decision, item.id)) continue;
+      reexamine(decision);
+      reexamineLinkedFiles(book, decision.id);
     }
   }
   delete item.decision;
@@ -431,9 +437,15 @@ function changeResolution(book: Questionnaire, item: OpenDecision, details: Reso
   return item.id;
 }
 
-export function examinationTool() {
+function recordExamination<T extends { attention_required: string | null }>(item: Examined<T>, input: T) {
+  item.examination = input;
+  item.status = input.attention_required === null ? "EXAMINED" : "ATTENTION_REQUIRED";
+  return `${item.id}: ${item.status}`;
+}
+
+export function decisionExaminationTool() {
   return scopeTool("Examine the current architectural decision. Submit all six checks and attention_required, using null for absent findings.",
-    record({ decision_id: decisionId, ...examination.properties }),
+    record({ decision_id: decisionId, ...decisionExamination.properties }),
     ctx => questionnaire(ctx).book.decisions.some(outstanding),
     ({ book }, { decision_id, ...input }) => {
       const item = book.decisions.find(outstanding);
@@ -445,18 +457,36 @@ export function examinationTool() {
       if ((simpler.alternative === null) !== (simpler.assessment === null)) {
         throw new Error("Supply both alternative and assessment or set both to null.");
       }
-      const { requirements } = origins(book, item);
+      const { requirements } = origins(book, [item]);
       for (const id of input.necessity.affected_requirements) {
         if (!requirements.some(r => r.id === id)) throw new Error(`${id} is not a requirement of ${item.id}`);
       }
-      item.examination = input;
-      item.status = input.attention_required === null ? "EXAMINED" : "ATTENTION_REQUIRED";
+      // A file examination relies on the linked architectural findings, not just the mechanism.
+      if (item.examination && !isDeepStrictEqual(item.examination, input)) reexamineLinkedFiles(book, item.id);
+      const message = recordExamination(item, input);
       if (item.status === "EXAMINED") {
         for (const question of book.openDecisions) {
           if (question.decision === item.id && question.status === "PROPOSED") question.status = "RESOLVED_BY_MODEL";
         }
       }
-      return `${item.id}: ${item.status}`;
+      return message;
+    });
+}
+
+export function fileExaminationTool() {
+  return scopeTool("Examine the current file operation. Assess every declared contribution in order, including repeated decision IDs. Include all fields and use null for absent findings.",
+    record({ file_id: fileId, ...fileExamination.properties }),
+    ctx => !!currentFile(questionnaire(ctx).book),
+    ({ book }, { file_id, ...input }) => {
+      const item = currentFile(book);
+      if (item?.id !== file_id) throw new Error("Not the current file operation");
+      const { contributions } = input;
+      if (contributions.length !== item.links.length ||
+          item.links.some((link, index) => contributions[index].decision_id !== link.decision_id)) {
+        const expected = item.links.map(link => link.decision_id).join(", ");
+        throw new Error(`${item.id}: assess each contribution in declaration order: ${expected}`);
+      }
+      return recordExamination(item, input);
     });
 }
 
@@ -547,11 +577,8 @@ export function planningFeatures(): Pick<Step<Planning>, "selection" | "workerTo
         ctx.artifacts.save(doc);
         return {};
       }, editing),
-      foreman_questionnaire: tool("Read the current questionnaire and rejected records.", empty,
-        ctx => {
-          const { book, rejected } = questionnaire(ctx);
-          return { message: detail({ questionnaire: book, rejected }) };
-        }, ctx => !!ctx.artifacts.find("questionnaire")),
+      foreman_questionnaire: tool("Read the current questionnaire.", empty,
+        ctx => ({ message: detail({ questionnaire: questionnaire(ctx).book }) }), ctx => !!ctx.artifacts.find("questionnaire")),
     },
   };
 }

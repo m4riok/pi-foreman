@@ -79,7 +79,7 @@ export function coverage(state: Pick<Draft, "book" | "plan">) {
   const required = {
     requirements: state.book.requirements.map(r => r.id),
     decisions: state.book.decisions.filter(r => r.status === "EXAMINED").map(r => r.id),
-    files: state.book.files.filter(r => r.status === "JUSTIFIED").map(r => r.id),
+    files: state.book.files.filter(r => r.status === "EXAMINED").map(r => r.id),
   };
   const seen = new Set<string>();
   for (const step of state.plan.steps) {
@@ -111,7 +111,7 @@ export function artifactTools(): Pick<Step<Draft>, "prompts" | "tools"> {
           const doc = artifacts.find<QuestionnaireArtifact>("questionnaire");
           const plan = artifacts.find<ImplementationPlan>("plan");
           return { message: detail({ scratchpad: artifacts.find("scratchpad")?.content, questionnaire: doc?.book,
-            prd: artifacts.find("prd")?.content, plan: plan?.content, progress: plan?.progress, rejected: doc?.rejected }) };
+            prd: artifacts.find("prd")?.content, plan: plan?.content, progress: plan?.progress }) };
         }),
       foreman_scratchpad: tool("Read the shared scratchpad and its writing guidelines, append text or replace one unique passage.",
         Type.Union([Type.Object({ action: Type.Literal("read") }), Type.Object({ action: Type.Literal("append"), text }),
@@ -132,7 +132,7 @@ export const settled = ({ artifacts }: Context<Draft>) => artifacts.get("questio
 export function registerPlan(api: Registration) {
   registerPlanningStep(api, "plan", {
     name: "Implementation plan", routes: true, guidance: prompt(planPrompt),
-    description: "Turn the agreed scope into steps with instructions and verification criteria. The plan must cover every confirmed requirement, examined decision and justified file operation.",
+    description: "Turn the agreed scope into steps with instructions and verification criteria. The plan must cover every confirmed requirement, examined decision and examined file operation.",
     artifacts: { plan: ImplementationPlan },
     tools: { foreman_plan: tool("Submit the entire plan for structural checking.", plan, (ctx, input) => {
       const doc = ctx.artifacts.get<ImplementationPlan>("plan");

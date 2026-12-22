@@ -1,8 +1,7 @@
 import { prompt, prompts, type Context, type Guide, type Registration, type Step } from "../../api.ts";
 import { ref } from "./ids.ts";
-import { active, detail, examinationTool, fileLinksTo, linkTarget, missingFileLinks, missingLinks, origins, outstanding,
-  planningFeatures, proposal, questionnaire, scopeIssues,
-  type Planning, type Questionnaire } from "./questionnaire.ts";
+import { currentFile, decisionExaminationTool, detail, fileExaminationTool, fileLinksTo, linkTarget, missingFileLinks,
+  missingLinks, origins, outstanding, planningFeatures, proposal, questionnaire, scopeIssues, type Planning, type Questionnaire } from "./questionnaire.ts";
 import { artifactTools, type Draft } from "./artifacts.ts";
 import { planningPrompts } from "./prompts.ts";
 
@@ -25,13 +24,13 @@ function architectureIssues(book: Questionnaire) {
 }
 
 function brokenFileLinks(book: Questionnaire) {
-  return book.files.filter(active).flatMap(file =>
+  return book.files.flatMap(file =>
     missingFileLinks(book, file).map(id => `${file.id}: missing decision ${id}. Update or remove the file operation.`));
 }
 
 function fileIssues(book: Questionnaire) {
   const issues = brokenFileLinks(book);
-  const covered = new Set(book.files.filter(active).flatMap(file => file.links.map(link => link.decision_id)));
+  const covered = new Set(book.files.flatMap(file => file.links.map(link => link.decision_id)));
   for (const decision of book.decisions) {
     if (!covered.has(decision.id)) issues.push(`${decision.id}: no linked file operation`);
   }
@@ -44,11 +43,8 @@ export function deficiencies({ book }: Pick<Planning, "book">): string[] {
   for (const choice of book.openDecisions) {
     if (choice.status !== "RESOLVED_BY_OWNER" && choice.status !== "RESOLVED_BY_MODEL") issues.push(`${choice.id}: ${choice.status}`);
   }
-  for (const item of book.decisions) {
+  for (const item of [...book.decisions, ...book.files]) {
     if (item.status !== "EXAMINED") issues.push(`${item.id}: ${item.status}`);
-  }
-  for (const item of book.files.filter(active)) {
-    if (item.status !== "JUSTIFIED") issues.push(`${item.id}: ${item.status}`);
   }
   return issues;
 }
@@ -58,9 +54,9 @@ const decisions: Guide<Planning> = {
     const { book } = questionnaire(ctx);
     const item = book.decisions.find(outstanding);
     if (!item) return;
-    const files = book.files.filter(file => active(file) && fileLinksTo(file, item.id));
+    const files = book.files.filter(file => fileLinksTo(file, item.id));
     const shared = book.decisions.filter(other => other !== item && files.some(file => fileLinksTo(file, other.id)));
-    const evidence = { item: proposal(item), ...origins(book, item), files: files.map(proposal), shared: shared.map(proposal) };
+    const evidence = { item: proposal(item), ...origins(book, [item]), files: files.map(proposal), shared: shared.map(proposal) };
     return { id: item.id, instructions: `${ctx.prompt("decisions")}\n${detail(evidence)}` };
   },
 };
@@ -68,30 +64,11 @@ const decisions: Guide<Planning> = {
 const declarations: Guide<Planning> = {
   current(ctx) {
     const { book } = questionnaire(ctx);
-    if (book.decisions.some(outstanding)) return;
-    const item = book.files.find(outstanding);
+    const item = currentFile(book);
     if (!item) return;
-    const linked = book.decisions.filter(d => fileLinksTo(item, d.id));
-    const format = "status: JUSTIFIED | CONSULTATION_REQUIRED | REJECTED; reason: string; crossCheck: string";
-    return { id: item.id, instructions: `${ctx.prompt("declarations")}\n${format}\n${detail({ item, linked })}` };
-  },
-  submit(ctx, current, {status, reason, crossCheck}) {
-    const doc = questionnaire(ctx);
-    const { book } = doc;
-    if (status !== "JUSTIFIED" && status !== "CONSULTATION_REQUIRED" && status !== "REJECTED") {
-      throw new Error("Expected JUSTIFIED, CONSULTATION_REQUIRED or REJECTED");
-    }
-    if (typeof reason !== "string" || !reason.trim() || typeof crossCheck !== "string" || !crossCheck.trim()) {
-      throw new Error("Provide the reason and the two-way crossCheck for this item");
-    }
-    const item = book.files.find(r => r.id === current.id)!;
-    item.status = status;
-    item.reason = reason;
-    item.crossCheck = crossCheck;
-    if (status === "REJECTED") {
-      doc.rejected.push(structuredClone(item));
-    }
-    ctx.artifacts.save(doc);
+    const linked = book.decisions.filter(decision => fileLinksTo(item, decision.id));
+    const evidence = { item: proposal(item), decisions: linked, ...origins(book, linked) };
+    return { id: item.id, instructions: `${ctx.prompt("declarations")}\n${detail(evidence)}` };
   },
 };
 
@@ -163,11 +140,12 @@ export function registerExaminations(api: Registration) {
   add("decisions", {
     description: "Examine each mechanism against owner evidence, existing capabilities, alternatives, scope and file operations. Flag concerns for owner review.",
     name: "Architectural justification", prompts: prompts({ decisions: planningPrompts.decisions }), guide: decisions, advance: success,
-    tools: { foreman_justify_architectural_decision: examinationTool() },
+    tools: { foreman_justify_architectural_decision: decisionExaminationTool() },
   });
   add("declarations", {
-    description: "Check each proposed file operation against its linked decisions. Record a verdict and justification, returning to architecture if another decision needs review.",
+    description: "Assess every declared contribution, then examine placement, proportionality, scope and impact on existing functionality. Flag concerns for owner review.",
     name: "File justification", routes: true, prompts: prompts({ declarations: planningPrompts.declarations }), guide: declarations,
+    tools: { foreman_justify_file_operation: fileExaminationTool() },
     advance: ctx => questionnaire(ctx).book.decisions.some(outstanding) ? redirect(ctx, "decisions") : success(),
   });
   const issues = (ctx: Context<Planning>) => deficiencies(questionnaire(ctx)).join("\n");

@@ -61,7 +61,7 @@ export async function observe(base: Baseline, files: Declaration[]): Promise<Dis
   base.dirty = base.dirty.filter(item => present.has(item.path));
   const tracked = new Map(base.dirty.map(item => [item.path, item.hash]));
   const normalize = (path: string) => relative(tree, resolve(tree, path)).split(sep).join("/");
-  const allowed = files.filter(f => f.status === "JUSTIFIED").map(f => ({
+  const allowed = files.filter(f => f.status === "EXAMINED").map(f => ({
     path: normalize(f.path), operation: f.operation, destination: f.destination && normalize(f.destination),
   }));
   const deviations: Discrepancy[] = [];

@@ -22,6 +22,10 @@ test("coverage identifies all omissions and ineligible references before owner r
   flagged.book.decisions.push({...mechanism,id:"D002",status:"ATTENTION_REQUIRED",
     examination:{...flagged.book.decisions[0].examination,attention_required:"Unrequested change."}});
   assert.ok(coverage(flagged).includes("S1: unknown or ineligible decisions reference D002"));
+  flagged.plan.steps[0].files = ["F001"];
+  flagged.book.files[0].status = "ATTENTION_REQUIRED";
+  flagged.book.files[0].examination.attention_required = "Confirm placement.";
+  assert.ok(coverage(flagged).includes("S1: unknown or ineligible files reference F001"));
   assert.equal(d.view().ctx.step,"lightweight@1/plan");
   await d.tool("create_open_decision",{requirement_id:"R001",question:"Which font?",ambiguity:"Caption font is unspecified."});
   await assert.rejects(d.tool("plan",plan),/unavailable/);

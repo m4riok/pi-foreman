@@ -60,7 +60,7 @@ const report = (ctx: Context<Reviewed>) => ctx.artifacts.get<ReviewReport>("revi
 export function records(revision: Scope) {
   const { book } = revision;
   return {
-    file: book.files.filter(f => f.status === "JUSTIFIED"),
+    file: book.files.filter(f => f.status === "EXAMINED"),
     requirement: book.requirements,
     decision: book.decisions.filter(d => d.status === "EXAMINED"),
   };

@@ -7,7 +7,7 @@ import { createTask, linkTasks, listTasks, maintain, readTask, saveTask } from "
 import { taskView } from "../src/ui/task-view.ts";
 import { compose } from "../src/engine/workflow.ts";
 import { save } from "../src/engine/configurations.ts";
-import { collect, storedDrive, declaration, examination, mechanism, plan, request, sdk, simulate, workspace, provision, full, lightweight } from "./fixtures.mjs";
+import { collect, storedDrive, declaration, examination, fileExamination, mechanism, plan, request, sdk, simulate, workspace, provision, full, lightweight } from "./fixtures.mjs";
 
 initTheme("dark", false);
 
@@ -85,7 +85,7 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
     const { controller, catalog, ctx, session } = app;
     const flow = compose(catalog, {
       id: "kitsos", name: "kitsos", type: `${host.id}@1/coding`,
-      steps: [["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files", "decisions"].map(id => `${steps.id}@1/${id}`), [], []],
+      steps: [["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files", "decisions", "declarations"].map(id => `${steps.id}@1/${id}`), [], []],
     });
     await controller.storage(db => save(db, catalog, flow, true));
     const { task } = await controller.start(ctx, flow.id, "Captions", "Review the wording");
@@ -153,12 +153,35 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
         "Undeclared mechanisms", "Attention required: Selection is still unspecified."]) assert.ok(rendered.includes(label), label);
       show(esc); show(esc);
     });
+    const fileGuide = await tool("advance");
+    assert.match(fileGuide, /Selection is still unspecified\./);
+    assert.ok(app.pi.getActiveTools().includes("foreman_justify_file_operation"));
+    for (const name of ["answer", "create_architectural_decision", "update_file_operation", "request_consultation"]) {
+      assert.match(await controller.preflight(ctx, {name:"foreman_" + name,input:{}}), /unavailable at File justification/);
+    }
+    const fileFlag = { ...fileExamination, attention_required:"Confirm renderer scope.",
+      proportionality:{investigation:"Inspected the renderer.",excess:"Extra factory.",simpler_alternative:"Call render directly."} };
+    const [invalid] = await simulate(session, [{ name:"foreman_justify_file_operation",
+      input:{file_id:"F001", ...fileFlag, contributions:[{decision_id:"D001",assessment:"OK"}]} }]);
+    assert.equal(invalid.isError, true);
+    assert.match(await tool("justify_file_operation", {file_id:"F001", ...fileFlag}), /F001: ATTENTION_REQUIRED/);
+    assert.ok(!app.pi.getActiveTools().includes("foreman_justify_file_operation"));
+    await inspect(show => {
+      show(down);
+      const rendered = [show(enter), show(page), show(page), show(page)].join("\n");
+      for (const label of ["Contribution to D001: Draw captions.", "Assessment: The renderer draws the supplied captions.",
+        "Discrepancies: None", "Placement: The renderer owns print layout.", "Proportionality investigation: Inspected the renderer.",
+        "Excess: Extra factory.", "Simpler alternative: Call render directly.", "Additional changes beyond scope: None",
+        "Existing functionality investigation: Traced print callers.", "Affected consumers: Print preview", "Behavior to preserve: Images",
+        "Potential regressions: None identified", "Attention required: Confirm renderer scope."]) assert.ok(rendered.includes(label), label);
+      show(esc); show(esc);
+    });
     await tool("advance");
     const stored = await controller.inProject(ctx, (db, project) => readTask(db, catalog, project, task.id));
     assert.deepEqual(stored.data[host.id].book.decisions[0].examination, flagged);
     assert.deepEqual(stored.data[host.id].book.decisions[0].links, links);
     assert.deepEqual(stored.data[steps.id].book.decisions, []);
-    assert.deepEqual(stored.data[host.id].book.files, [{id:"F001", ...declaration, status:"PENDING"}]);
+    assert.deepEqual(stored.data[host.id].book.files, [{id:"F001", ...declaration, status:"ATTENTION_REQUIRED", examination:fileFlag}]);
     assert.deepEqual(stored.data[steps.id].book.files, []);
     assert.deepEqual(stored.position, []);
     assert.equal(stored.data[host.id].scratchpad, "# Revised draft");

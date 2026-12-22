@@ -53,7 +53,7 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   assert.ok(!a.pi.getActiveTools().includes("foreman_complete"));
   await assert.rejects(a.controller.maintainTask(a.ctx, task.id, "COMPLETE"), /running workflow/);
   await simulate(a.session, [], "Please print the following: Print captions");
-  await collect({advance,tool,owner,answer:(item,answer)=>tool("answer",{item,answer})});
+  await collect({advance,tool,owner});
   if (workflow===full) { await tool("prd",{markdown:"Only approved captions"}); await advance(); }
   else assert.ok(!a.pi.getActiveTools().includes("foreman_prd"));
   const draft={...plan,steps:[...plan.steps,{...plan.steps[0],id:"S2",title:"Verify"}]};

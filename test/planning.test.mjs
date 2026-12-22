@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deficiencies } from "../src/bundled/lightweight/examination.ts";
-import { declaration, drive, examination, justified, mechanism, plan, request, lightweight, full, released, workspace } from "./fixtures.mjs";
+import { declaration, drive, examination, fileExamination, mechanism, plan, request, lightweight, full, released, workspace } from "./fixtures.mjs";
 import { scoped } from "../src/settings.ts";
 const draft = () => drive(released(lightweight),lightweight);
 
@@ -196,33 +196,36 @@ test("ordered collection, model vs owner resolution, independent examinations an
   await d.advance();
   d.env.prompts['["lightweight","step","lightweight@1/decisions"]:decisions'] = "Custom check";
   assert.match((await d.advance()).result.message, /Custom check/);
-  await assert.rejects(d.answer("D001", justified), /current/);
+  await assert.rejects(d.answer("D001", examination), /current/);
   await d.tool("justify_architectural_decision", {decision_id:"D001", ...examination});
   assert.equal(d.state.book.openDecisions[0].status, "RESOLVED_BY_MODEL");
   assert.equal(d.state.book.files[0].status, "PENDING");
   await d.tool("justify_architectural_decision", {decision_id:"D002", ...examination, attention_required:"No font change was requested."});
   await d.advance();
   assert.doesNotMatch((await d.advance()).result.message, /Custom check/);
-  await assert.rejects(d.answer("F001", {status:"JUSTIFIED",reason:"ok"}), /crossCheck/);
-  await d.answer("F001", justified);
-  await d.answer("F002",{...justified,status:"REJECTED",reason:"No font change needed."});
-  assert.deepEqual(deficiencies(d.state), ["D002: ATTENTION_REQUIRED"]);
+  await assert.rejects(d.answer("F001", {status:"JUSTIFIED",reason:"ok"}), /current/);
+  await d.tool("justify_file_operation", {file_id:"F001", ...fileExamination});
+  const font = {file_id:"F002", ...fileExamination,
+    contributions:[{decision_id:"D002",assessment:"The font is selected during layout.",discrepancies:null}]};
+  await d.tool("justify_file_operation", {...font,attention_required:"No font change needed."});
+  assert.deepEqual(deficiencies(d.state), ["D002: ATTENTION_REQUIRED", "F002: ATTENTION_REQUIRED"]);
   await d.advance();
   await d.advance();
   assert.deepEqual(d.view().ctx.step,"lightweight@1/consult");
   await d.tool("update_architectural_decision", {...mechanism,decision_id:"D002",operation:"Use existing font"});
   assert.equal(d.state.book.decisions[1].status, "REEXAMINATION_REQUIRED");
   assert.equal(d.state.book.decisions[0].status, "EXAMINED");
-  assert.equal(d.state.book.files[0].status, "JUSTIFIED");
+  assert.deepEqual(d.state.book.files.map(file=>file.status), ["EXAMINED","REEXAMINATION_REQUIRED"]);
   await assert.rejects(d.owner("finish"), /Compatibility assessment required/);
   await d.tool("compatibility", { findings:"No further impact",decisions:[],files:[],reopen:[] });
   await assert.rejects(d.advance(), /requires a contributed action/);
   await d.owner("finish");
   await d.tool("justify_architectural_decision", {decision_id:"D002", ...examination});
-  assert.deepEqual(d.state.rejected.map(r=>r.reason),["No font change needed."]);
   assert.equal(d.state.book.decisions[1].status, "EXAMINED");
   await d.advance();
-  await assert.rejects(d.tool("update_file_operation", {...declaration,file_id:"F002"}), /retained/);
+  await assert.rejects(d.tool("justify_file_operation", {file_id:"F001", ...fileExamination}), /current/);
+  await d.tool("justify_file_operation", font);
+  assert.equal(d.state.book.files[1].status, "EXAMINED");
   assert.deepEqual(deficiencies(d.state),[]);
 });
 
@@ -239,7 +242,7 @@ async function implementingThroughQuestion() {
   await d.advance();
   await d.tool("justify_architectural_decision", {decision_id:"D001", ...examination});
   await d.advance();
-  await d.answer("F001",justified);
+  await d.tool("justify_file_operation", {file_id:"F001", ...fileExamination});
   await d.advance();
   await d.advance();
   await d.tool("plan",plan);
@@ -292,7 +295,7 @@ test("a proposed answer loses its link if its mechanism no longer serves the ori
   assert.deepEqual(d.state.book.openDecisions,[{id:"O001",...gap,status:"OPEN"}]);
 });
 
-test("new mechanisms found during file examination and requirement corrections re-enter the loop", async () => {
+test("new mechanisms flagged during file examination wait for consultation and re-enter the loop", async () => {
   const d = await draft();
   await recordRequirements(d);
   await d.tool("create_open_decision",gap);
@@ -308,14 +311,19 @@ test("new mechanisms found during file examination and requirement corrections r
   await d.advance();
   await d.tool("justify_architectural_decision", {decision_id:"D001", ...examination});
   await d.advance();
-  await d.tool("create_architectural_decision", {...mechanism,links:[titleLink]});
-  await assert.rejects(d.answer("F001", justified), /current/);
+  const addition = {...mechanism,links:[titleLink]};
+  await assert.rejects(d.tool("create_architectural_decision", addition), /unavailable/);
+  await d.tool("justify_file_operation", {file_id:"F001", ...fileExamination, attention_required:"Missing title mechanism."});
   await d.advance();
+  await d.advance();
+  assert.equal(d.view().step.name, "Consultation and revision");
+  await d.tool("create_architectural_decision", addition);
+  await assert.rejects(d.tool("propose_resolution",{...target,decision_id:"D002"}),/must be active and linked to O001/);
+  await d.tool("compatibility",{findings:"Separate title decision.",decisions:[],files:[],reopen:[]});
+  await d.owner("finish");
   await d.tool("justify_architectural_decision", {decision_id:"D002", ...examination,
     necessity:{omission_consequence:"Titles missing.",affected_requirements:["R002"]}});
   await d.advance();
-  await d.answer("F001", justified);
-  await assert.rejects(d.tool("propose_resolution",{...target,decision_id:"D002"}),/must be active and linked to O001/);
   await d.advance();
   await d.advance();
   assert.equal(d.view().step.name, "Consultation and revision");

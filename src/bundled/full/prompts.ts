@@ -18,7 +18,7 @@ export const planPrompt = `Translate confirmed requirements and examined mechani
 ## Proposed architecture and integration with the existing system
 ## Constraints and behavior to preserve
 ## Overall verification strategy
-Supply that Markdown overview and structured steps with stable id, title, detailed Markdown instructions, requirements, decisions and files (ID lists), and verification criteria or procedures. Cover all confirmed requirements, examined decisions and justified file operations. Do not reference rejected records or include progress, assignments or enforced ordering.
+Supply that Markdown overview and structured steps with stable id, title, detailed Markdown instructions, requirements, decisions and files (ID lists), and verification criteria or procedures. Cover all confirmed requirements, examined decisions and examined file operations. Do not include progress, assignments or enforced ordering.
 ${writing}`;
 
 export const planningPrompts = {
@@ -46,7 +46,13 @@ Scope compliance: identify additional behavior and assumptions beyond the owner'
 Implementation coverage: assess whether the linked file operations implement the entire mechanism. Identify missing work by file and decision ID.
 Undeclared mechanisms: separately assess what else those files introduce. Account for the other declared decisions sharing them before flagging anything as undeclared.
 Summarize all concerns for later owner discussion in attention_required, or use null if there are none. Do not reject, repair or pause for individual consultation. Examination is not approval.`,
-  declarations: "Examine this file operation for necessity, links to requirements and decisions, consistency, effects outside scope and undeclared mechanisms. Declare discovered mechanisms individually for examination. Submit one status, reason and crossCheck.",
+  declarations: `Examine the current file operation against the supplied architectural decisions, their examinations and concerns, Open Decisions and owner evidence. Use foreman_justify_file_operation once for this file_id. Include every field. Use plain text (750 characters maximum per field) and null for absent findings.
+Contributions: assess each link in declaration order, including repeated decision IDs. Use its decision_id. Check whether the described change really fulfills that specific claim; identify missing work or unsupported relationships in discrepancies. Do not merely repeat the claim.
+Placement: explain how the location and organizational boundary fit the responsibility, cohesion and repository conventions. Do not require a separate file to be indispensable.
+Proportionality: investigate whether the implementation adds more machinery, abstraction or behavior than warranted by these contributions. Explain what you investigated, any excess and any simpler alternative that preserves code quality. Fewer files, lines or components do not by themselves mean simpler code.
+Scope compliance: independently identify changes beyond the linked architecture, including unrelated refactoring.
+Existing functionality: investigate actual consumers, contracts and dependencies. Explain what you checked, who is affected, behavior to preserve and credible potential regressions. Do not speculate about hypothetical callers.
+Both investigations are mandatory even when nothing is found. Summarize concerns for later owner discussion in attention_required, or use null if there are none. Do not reject, revise or interrupt for individual consultation. Examination is not approval.`,
   consult: "Discuss unresolved choices, unjustified mechanisms, scope expansions and alternatives with the owner. Ask about the underlying mechanism, not only subordinate choices. Record revisions and submit any required compatibility assessment with foreman_compatibility. Stay in consultation until the owner selects Finish consultation in /foreman.",
   compatibility: "Examine indirect dependencies, invalidated unlinked assumptions, unnecessary mechanisms, new mechanisms and affected file operations. Record newly discovered proposals, identify affected records and reopen invalidated choices. Explain your findings.",
   settle: "Check the outstanding items. Request advancement to consultation or deliverable preparation. Settlement does not authorize implementation.",

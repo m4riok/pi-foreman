@@ -12,7 +12,7 @@ import { delegation } from "../src/pi/delegation.ts";
 import { createRequire } from "node:module";
 
 const modified = { ...declaration, operation:"modify" };
-const approved = { ...modified, id:"F001", status:"JUSTIFIED" };
+const approved = { ...modified, id:"F001", status:"EXAMINED" };
 const extra = {path:"extra.ts",operation:"create",discrepancy:"Undeclared path"};
 function pendingFixture() {
   const step = implementationStep();
@@ -94,6 +94,7 @@ test("selective hashes distinguish partial staging, untracked edits, return to b
   await git("add", "render.ts");
   assert.deepEqual((await observe(base,[])).map(d => d.path).sort(),["new file","render.ts"]);
   await file("new file", "existing");
+  assert.deepEqual((await observe(base,[{...approved,status:"ATTENTION_REQUIRED"}])).map(item=>item.path),["render.ts"]);
   assert.deepEqual(await observe(base,[approved]),[]);
   await git("commit","-qm","staged work");
   await rm(join(cwd,"new file"));

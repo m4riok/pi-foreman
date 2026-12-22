@@ -181,7 +181,15 @@ export const examination = {
   undeclared_mechanisms: { assessment: "The file adds no other mechanisms." },
   attention_required: null,
 };
-export const justified = { status:"JUSTIFIED", reason:"Needed for captions", crossCheck:"D001 implemented in F001" };
+export const fileExamination = {
+  contributions: [{ decision_id: "D001", assessment: "The renderer draws the supplied captions.", discrepancies: null }],
+  placement: { assessment: "The renderer owns print layout." },
+  proportionality: { investigation: "Checked the existing layout path.", excess: null, simpler_alternative: null },
+  scope_compliance: { additional_changes: null },
+  existing_functionality: { investigation: "Traced print callers.", affected_consumers: "Print preview",
+    behavior_to_preserve: "Images without captions retain their size.", potential_regressions: null },
+  attention_required: null,
+};
 export const plan = { overview: "# Print captions", steps: [{ id:"S1", title:"Render", requirements:["R001"], decisions:["D001"], files:["F001"], instructions:"Pass captions into render", verification:"Print a caption" }] };
 export async function collect(d, file = declaration) {
   await d.owner("finish");
@@ -195,7 +203,7 @@ export async function collect(d, file = declaration) {
   await d.advance();
   await d.tool("justify_architectural_decision", { decision_id: "D001", ...examination });
   await d.advance();
-  await d.answer("F001", justified);
+  await d.tool("justify_file_operation", { file_id: "F001", ...fileExamination });
   await d.advance();
   await d.advance();
 }

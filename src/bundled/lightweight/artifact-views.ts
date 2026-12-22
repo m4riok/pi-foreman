@@ -1,7 +1,7 @@
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Markdown, Text } from "@earendil-works/pi-tui";
 import type { Plan } from "./artifacts.ts";
-import { linkTarget, type Decision, type Questionnaire } from "./questionnaire.ts";
+import { linkTarget, type Decision, type Declaration, type Questionnaire } from "./questionnaire.ts";
 import type { Review } from "./reviewer.ts";
 
 export function markdown(source: string) {
@@ -33,10 +33,16 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
   function field(label: string, value?: string) {
     if (value) lines.push(`  ${theme.fg("muted", label + ":")} ${value}`);
   }
-  function examination(item: Decision) {
+  function previous(item: Decision | Declaration) {
+    if (item.examination && item.status === "REEXAMINATION_REQUIRED") lines.push(theme.fg("muted", "  Previous examination"));
+  }
+  function attention(value: string | null) {
+    if (value) lines.push(`  ${theme.fg("warning", "Attention required:")} ${value}`);
+  }
+  function decisionExamination(item: Decision) {
     const result = item.examination;
     if (!result) return;
-    if (item.status === "REEXAMINATION_REQUIRED") lines.push(theme.fg("muted", "  Previous examination"));
+    previous(item);
     const { necessity, existing_capabilities: capabilities, simpler_alternative: simpler, scope_compliance: scope } = result;
     field("If omitted", necessity.omission_consequence);
     field("Affected requirements", necessity.affected_requirements.join(", ") || "None");
@@ -50,7 +56,32 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
     field("Assumptions", scope.assumptions ?? "None");
     field("Implementation coverage", result.implementation_coverage.assessment);
     field("Undeclared mechanisms", result.undeclared_mechanisms.assessment);
-    if (result.attention_required) lines.push(`  ${theme.fg("warning", "Attention required:")} ${result.attention_required}`);
+    attention(result.attention_required);
+  }
+
+  function fileExamination(item: Declaration) {
+    const result = item.examination;
+    previous(item);
+    for (const [index, link] of item.links.entries()) {
+      field(`Contribution to ${link.decision_id}`, link.contribution);
+      if (result) {
+        const contribution = result.contributions[index];
+        field("Assessment", contribution.assessment);
+        field("Discrepancies", contribution.discrepancies ?? "None");
+      }
+    }
+    if (!result) return;
+    const { proportionality, existing_functionality: existing } = result;
+    field("Placement", result.placement.assessment);
+    field("Proportionality investigation", proportionality.investigation);
+    field("Excess", proportionality.excess ?? "None");
+    field("Simpler alternative", proportionality.simpler_alternative ?? "None found");
+    field("Additional changes beyond scope", result.scope_compliance.additional_changes ?? "None");
+    field("Existing functionality investigation", existing.investigation);
+    field("Affected consumers", existing.affected_consumers ?? "None found");
+    field("Behavior to preserve", existing.behavior_to_preserve ?? "None identified");
+    field("Potential regressions", existing.potential_regressions ?? "None identified");
+    attention(result.attention_required);
   }
 
   function evidence(source: Questionnaire["requirements"][number]["source"]) {
@@ -86,16 +117,14 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
     field("Operation", d.operation);
     field("Effects", d.effects);
     for (const link of d.links) field(`Contribution to ${linkTarget(link)}`, link.contribution);
-    examination(d);
+    decisionExamination(d);
   }
   if (book.files.length) section("File operations");
   for (const file of book.files) {
     const path = file.destination ? `${file.path} → ${file.destination}` : file.path;
     record(file.id, `${file.operation} ${path}`, file.status);
     field("Change", file.change);
-    for (const link of file.links) field(`Contribution to ${link.decision_id}`, link.contribution);
-    field("Reason", file.reason);
-    field("Cross-check", file.crossCheck);
+    fileExamination(file);
   }
   if (book.compatibilityDue || book.assessments.length) {
     section(book.compatibilityDue ? "Compatibility · Assessment due" : "Compatibility");
