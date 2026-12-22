@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deficiencies } from "../src/bundled/lightweight/examination.ts";
-import { declaration, drive, justified, mechanism, plan, request, lightweight, full, released, workspace } from "./fixtures.mjs";
+import { declaration, drive, examination, justified, mechanism, plan, request, lightweight, full, released, workspace } from "./fixtures.mjs";
 import { scoped } from "../src/settings.ts";
 const draft = () => drive(released(lightweight),lightweight);
 
@@ -196,30 +196,33 @@ test("ordered collection, model vs owner resolution, independent examinations an
   await d.advance();
   d.env.prompts['["lightweight","step","lightweight@1/decisions"]:decisions'] = "Custom check";
   assert.match((await d.advance()).result.message, /Custom check/);
-  await assert.rejects(d.answer("D002", justified), /current/);
-  await assert.rejects(d.answer("D001", { status:"JUSTIFIED",reason:"ok" }), /crossCheck/);
-  await d.answer("D001", justified);
+  await assert.rejects(d.answer("D001", justified), /current/);
+  await d.tool("justify_architectural_decision", {decision_id:"D001", ...examination});
   assert.equal(d.state.book.openDecisions[0].status, "RESOLVED_BY_MODEL");
   assert.equal(d.state.book.files[0].status, "PENDING");
-  await d.answer("D002", {...justified,status:"CONSULTATION_REQUIRED"});
+  await d.tool("justify_architectural_decision", {decision_id:"D002", ...examination, attention_required:"No font change was requested."});
   await d.advance();
   assert.doesNotMatch((await d.advance()).result.message, /Custom check/);
+  await assert.rejects(d.answer("F001", {status:"JUSTIFIED",reason:"ok"}), /crossCheck/);
   await d.answer("F001", justified);
   await d.answer("F002",{...justified,status:"REJECTED",reason:"No font change needed."});
+  assert.deepEqual(deficiencies(d.state), ["D002: ATTENTION_REQUIRED"]);
   await d.advance();
   await d.advance();
   assert.deepEqual(d.view().ctx.step,"lightweight@1/consult");
   await d.tool("update_architectural_decision", {...mechanism,decision_id:"D002",operation:"Use existing font"});
   assert.equal(d.state.book.decisions[1].status, "REEXAMINATION_REQUIRED");
-  assert.equal(d.state.book.decisions[0].status, "JUSTIFIED");
+  assert.equal(d.state.book.decisions[0].status, "EXAMINED");
   assert.equal(d.state.book.files[0].status, "JUSTIFIED");
   await assert.rejects(d.owner("finish"), /Compatibility assessment required/);
   await d.tool("compatibility", { findings:"No further impact",decisions:[],files:[],reopen:[] });
   await assert.rejects(d.advance(), /requires a contributed action/);
   await d.owner("finish");
-  await d.answer("D002", {...justified,status:"REJECTED",reason:"Unnecessary"});
-  assert.deepEqual(d.state.rejected.map(r=>r.reason),["No font change needed.","Unnecessary"]);
-  await assert.rejects(d.tool("update_architectural_decision", {...mechanism,decision_id:"D002"}), /retained/);
+  await d.tool("justify_architectural_decision", {decision_id:"D002", ...examination});
+  assert.deepEqual(d.state.rejected.map(r=>r.reason),["No font change needed."]);
+  assert.equal(d.state.book.decisions[1].status, "EXAMINED");
+  await d.advance();
+  await assert.rejects(d.tool("update_file_operation", {...declaration,file_id:"F002"}), /retained/);
   assert.deepEqual(deficiencies(d.state),[]);
 });
 
@@ -234,7 +237,7 @@ async function implementingThroughQuestion() {
   await d.advance();
   await d.tool("create_file_operation",declaration);
   await d.advance();
-  await d.answer("D001",justified);
+  await d.tool("justify_architectural_decision", {decision_id:"D001", ...examination});
   await d.advance();
   await d.answer("F001",justified);
   await d.advance();
@@ -303,12 +306,13 @@ test("new mechanisms found during file examination and requirement corrections r
   await d.advance();
   await d.tool("create_file_operation",declaration);
   await d.advance();
-  await d.answer("D001", justified);
+  await d.tool("justify_architectural_decision", {decision_id:"D001", ...examination});
   await d.advance();
   await d.tool("create_architectural_decision", {...mechanism,links:[titleLink]});
   await assert.rejects(d.answer("F001", justified), /current/);
   await d.advance();
-  await d.answer("D002", justified);
+  await d.tool("justify_architectural_decision", {decision_id:"D002", ...examination,
+    necessity:{omission_consequence:"Titles missing.",affected_requirements:["R002"]}});
   await d.advance();
   await d.answer("F001", justified);
   await assert.rejects(d.tool("propose_resolution",{...target,decision_id:"D002"}),/must be active and linked to O001/);
@@ -320,7 +324,7 @@ test("new mechanisms found during file examination and requirement corrections r
   await d.tool("remove_open_decision",target);
   assert.deepEqual(d.state.book.requirements,[{id:"R001",...revised},{id:"R002",...titles}]);
   assert.equal(d.state.book.files[0].status,"REEXAMINATION_REQUIRED");
-  assert.equal(d.state.book.decisions[1].status,"JUSTIFIED");
+  assert.equal(d.state.book.decisions[1].status,"EXAMINED");
   await d.tool("compatibility",{findings:"D002 assumed original text",decisions:["D002"],files:[],reopen:[]});
   assert.equal(d.state.book.decisions[1].status,"REEXAMINATION_REQUIRED");
   assert.ok(deficiencies(d.state).length);

@@ -62,7 +62,7 @@ export function records(revision: Scope) {
   return {
     file: book.files.filter(f => f.status === "JUSTIFIED"),
     requirement: book.requirements,
-    decision: book.decisions.filter(d => d.status === "JUSTIFIED"),
+    decision: book.decisions.filter(d => d.status === "EXAMINED"),
   };
 }
 function keys(revision: Scope): Key[] {

@@ -109,7 +109,7 @@ export function available<T extends Operation<unknown>>(ctx: Context<unknown>, o
 async function respond({ ctx, step, actions }: Activity, request: Exclude<Request, { kind: "initialized" }>): Promise<Result> {
   const item = step?.guide?.current(ctx);
   if (request.kind === "answer") {
-    if (!step?.guide || !item || item.id !== request.item) throw new Error("Not the current guided item");
+    if (!step?.guide?.submit || !item || item.id !== request.item) throw new Error("Not the current guided item");
     step.guide.submit(ctx, item, request.input);
     return {};
   }

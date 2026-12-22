@@ -13,12 +13,15 @@ async function drafting(pkg) {
 test("coverage identifies all omissions and ineligible references before owner review", async () => {
   const d = await drafting(lightweight);
   await assert.rejects(d.tool("prd", {markdown:"Not applicable"}), /unavailable/);
-  d.state.book.decisions.push({...mechanism,id:"D002",status:"REJECTED"});
   const step = {...plan.steps[0],instructions:"",verification:"",requirements:["R002"],decisions:["D002"],files:[]};
   await d.tool("plan",{...plan,steps:[step]});
   const errors = (await d.advance()).result.message;
   for (const fragment of ["instructions","verification","R001","R002","D001","D002","F001"]) assert.ok(errors.includes(fragment));
   assert.ok(coverage(d.state).includes("Missing PRD"));
+  const flagged = structuredClone(d.state);
+  flagged.book.decisions.push({...mechanism,id:"D002",status:"ATTENTION_REQUIRED",
+    examination:{...flagged.book.decisions[0].examination,attention_required:"Unrequested change."}});
+  assert.ok(coverage(flagged).includes("S1: unknown or ineligible decisions reference D002"));
   assert.equal(d.view().ctx.step,"lightweight@1/plan");
   await d.tool("create_open_decision",{requirement_id:"R001",question:"Which font?",ambiguity:"Caption font is unspecified."});
   await assert.rejects(d.tool("plan",plan),/unavailable/);

@@ -7,7 +7,7 @@ import { createTask, linkTasks, listTasks, maintain, readTask, saveTask } from "
 import { taskView } from "../src/ui/task-view.ts";
 import { compose } from "../src/engine/workflow.ts";
 import { save } from "../src/engine/configurations.ts";
-import { collect, storedDrive, declaration, mechanism, plan, request, sdk, simulate, workspace, provision, full, lightweight } from "./fixtures.mjs";
+import { collect, storedDrive, declaration, examination, mechanism, plan, request, sdk, simulate, workspace, provision, full, lightweight } from "./fixtures.mjs";
 
 initTheme("dark", false);
 
@@ -85,7 +85,7 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
     const { controller, catalog, ctx, session } = app;
     const flow = compose(catalog, {
       id: "kitsos", name: "kitsos", type: `${host.id}@1/coding`,
-      steps: [["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files"].map(id => `${steps.id}@1/${id}`), [], []],
+      steps: [["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files", "decisions"].map(id => `${steps.id}@1/${id}`), [], []],
     });
     await controller.storage(db => save(db, catalog, flow, true));
     const { task } = await controller.start(ctx, flow.id, "Captions", "Review the wording");
@@ -134,8 +134,28 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
     await tool("advance");
     assert.match(await tool("advance"), /D001: no linked file operation/);
     assert.match(await tool("create_file_operation", declaration), /F001/);
+    const evidence = await tool("advance");
+    assert.match(evidence, /Print the selected captions\.[\s\S]*"quote": "Print captions"[\s\S]*Which captions\?[\s\S]*render\.ts/);
+    assert.ok(app.pi.getActiveTools().includes("foreman_justify_architectural_decision"));
+    for (const name of ["answer", "update_architectural_decision", "remove_file_operation", "request_consultation"]) {
+      assert.match(await controller.preflight(ctx, {name:"foreman_" + name,input:{}}), /unavailable at Architectural justification/);
+    }
+    const flagged = { ...examination, attention_required:"Selection is still unspecified." };
+    const [missing] = await simulate(session, [{ name:"foreman_justify_architectural_decision", input:{decision_id:"D001", ...examination, scope_compliance:{assumptions:null}} }]);
+    assert.equal(missing.isError, true);
+    assert.match(await tool("justify_architectural_decision", {decision_id:"D001", ...flagged}), /D001: ATTENTION_REQUIRED/);
+    assert.ok(!app.pi.getActiveTools().includes("foreman_justify_architectural_decision"));
+    await inspect(show => {
+      show(down);
+      const rendered = [show(enter), show(page), show(page)].join("\n");
+      for (const label of ["ATTENTION REQUIRED", "If omitted", "Affected requirements: R001", "Capability investigation",
+        "Alternative investigation", "Additional behavior: None", "Assumptions: None", "Implementation coverage",
+        "Undeclared mechanisms", "Attention required: Selection is still unspecified."]) assert.ok(rendered.includes(label), label);
+      show(esc); show(esc);
+    });
     await tool("advance");
     const stored = await controller.inProject(ctx, (db, project) => readTask(db, catalog, project, task.id));
+    assert.deepEqual(stored.data[host.id].book.decisions[0].examination, flagged);
     assert.deepEqual(stored.data[host.id].book.decisions[0].links, links);
     assert.deepEqual(stored.data[steps.id].book.decisions, []);
     assert.deepEqual(stored.data[host.id].book.files, [{id:"F001", ...declaration, status:"PENDING"}]);

@@ -12,13 +12,13 @@ export const scratch = `Preserve working knowledge for later participants withou
 ## Verification findings
 ${writing}`;
 
-export const planPrompt = `Translate confirmed requirements and justified mechanisms into executable work, drawing on the PRD when present. Return missing product decisions to planning rather than guessing.
+export const planPrompt = `Translate confirmed requirements and examined mechanisms into executable work, drawing on the PRD when present. Return missing product decisions to planning rather than guessing.
 # Implementation plan
 ## Objective
 ## Proposed architecture and integration with the existing system
 ## Constraints and behavior to preserve
 ## Overall verification strategy
-Supply that Markdown overview and structured steps with stable id, title, detailed Markdown instructions, requirements, decisions and files (ID lists), and verification criteria or procedures. Cover all confirmed requirements, justified decisions and justified file operations. Do not reference rejected records or include progress, assignments or enforced ordering.
+Supply that Markdown overview and structured steps with stable id, title, detailed Markdown instructions, requirements, decisions and files (ID lists), and verification criteria or procedures. Cover all confirmed requirements, examined decisions and justified file operations. Do not reference rejected records or include progress, assignments or enforced ordering.
 ${writing}`;
 
 export const planningPrompts = {
@@ -37,7 +37,15 @@ Cover every requirement and every Open Decision, including answered questions. A
   files: `Read foreman_questionnaire first. Use foreman_create_file_operation once per file operation. Supply a single repository-relative file path, no directories or wildcards. Use create for an absent file and modify or delete for an existing file. For rename, supply the existing path and a new destination; omit destination otherwise.
 Describe the exact change in plain text (1000 characters maximum). Submit all links together. Each names one active decision_id and explains its specific contribution (500 characters maximum). Link only to architectural decisions, never directly to requirements or Open Decisions. Leave justification for File Justification.
 Cover every active architectural decision. When reusing existing code, declare the actual integration site, not a fictional edit to the reused code. Correct an existing operation with foreman_update_file_operation using its file_id and the complete revised record. Remove obsolete declarations with foreman_remove_file_operation, not by deleting files. On repeat, preserve operations already carried out if they still apply.`,
-  decisions: "Examine this mechanism against explicit requirements and owner, global and project guidance. Check platform and repository capabilities before proposing custom code. Give evidence of the unmet need, smaller alternatives, scope impact, consultation needs and a cross-check of the file operations. A problem introduced by the proposal does not justify it. Submit one status, reason and crossCheck.",
+  decisions: `Critically examine the current mechanism against the supplied owner evidence, Open Decisions and resolutions, and applicable owner, global and project guidance. Do not defend the proposal by default. Submit one complete foreman_justify_architectural_decision for the current decision_id. Use plain text and include every field.
+Necessity: describe exactly what would go unfulfilled without this mechanism and why. List the affected requirement IDs, including origins of linked Open Decisions. If none would be affected, use an empty list and flag the lack of necessity. Good practice or a problem introduced by the proposal is not an owner requirement.
+Existing capabilities: investigate the relevant platform, framework and repository. Describe what you checked, what is available and any specific limitation. If nothing applies, set available and limitation to null. If the capability suffices, use null for limitation.
+Simpler alternative: investigate whether less machinery could meet the requirement. Describe what you checked. Give the alternative and assess its trade-offs, or set both to null if none was found.
+Both investigations are mandatory even for trivial mechanisms. Reuse earlier research only when you explain how it applies. Never invent findings.
+Scope compliance: identify additional behavior and assumptions beyond the owner's instructions. Use null separately for each absent finding.
+Implementation coverage: assess whether the linked file operations implement the entire mechanism. Identify missing work by file and decision ID.
+Undeclared mechanisms: separately assess what else those files introduce. Account for the other declared decisions sharing them before flagging anything as undeclared.
+Summarize all concerns for later owner discussion in attention_required, or use null if there are none. Do not reject, repair or pause for individual consultation. Examination is not approval.`,
   declarations: "Examine this file operation for necessity, links to requirements and decisions, consistency, effects outside scope and undeclared mechanisms. Declare discovered mechanisms individually for examination. Submit one status, reason and crossCheck.",
   consult: "Discuss unresolved choices, unjustified mechanisms, scope expansions and alternatives with the owner. Ask about the underlying mechanism, not only subordinate choices. Record revisions and submit any required compatibility assessment with foreman_compatibility. Stay in consultation until the owner selects Finish consultation in /foreman.",
   compatibility: "Examine indirect dependencies, invalidated unlinked assumptions, unnecessary mechanisms, new mechanisms and affected file operations. Record newly discovered proposals, identify affected records and reopen invalidated choices. Explain your findings.",

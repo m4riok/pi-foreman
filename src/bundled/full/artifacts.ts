@@ -81,7 +81,7 @@ export function coverage(state: Pick<Draft, "book" | "plan" | "prd">) {
   if (!state.plan) return [...issues, "Missing plan"];
   const required = {
     requirements: state.book.requirements.map(r => r.id),
-    decisions: state.book.decisions.filter(r => r.status === "JUSTIFIED").map(r => r.id),
+    decisions: state.book.decisions.filter(r => r.status === "EXAMINED").map(r => r.id),
     files: state.book.files.filter(r => r.status === "JUSTIFIED").map(r => r.id),
   };
   const seen = new Set<string>();
@@ -135,7 +135,7 @@ export const settled = ({ artifacts }: Context<Draft>) => artifacts.get("questio
 export function registerPlan(api: Registration) {
   registerPlanningStep(api, "plan", {
     name: "Implementation plan", routes: true, guidance: prompt(planPrompt),
-    description: "Turn the agreed scope into steps with instructions and verification criteria. The plan must cover every confirmed requirement, justified decision and file operation.",
+    description: "Turn the agreed scope into steps with instructions and verification criteria. The plan must cover every confirmed requirement, examined decision and justified file operation.",
     artifacts: { plan: ImplementationPlan },
     tools: { foreman_plan: tool("Submit the entire plan for structural checking.", plan, (ctx, input) => {
       const doc = ctx.artifacts.get<ImplementationPlan>("plan");

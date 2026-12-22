@@ -149,7 +149,8 @@ export interface Phase<S> extends Producer<S> {
 export interface GuidedItem { id: string; instructions: string }
 export interface Guide<S> {
   current(ctx: Context<S>): GuidedItem | undefined;
-  submit(ctx: Context<S>, item: GuidedItem, answer: Record<string, unknown>): void;
+  /** Omit when a step-specific tool collects the guided item instead of foreman_answer. */
+  submit?(ctx: Context<S>, item: GuidedItem, answer: Record<string, unknown>): void;
 }
 export interface Step<S> extends Producer<S> {
   description: string;

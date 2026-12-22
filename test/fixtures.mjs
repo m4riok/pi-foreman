@@ -172,6 +172,15 @@ export const mechanism = {
 export const declaration = {
   path:"render.ts", operation:"create", change:"Pass caption", links:[{decision_id:"D001",contribution:"Draw captions."}],
 };
+export const examination = {
+  necessity: { omission_consequence: "Print output would omit captions.", affected_requirements: ["R001"] },
+  existing_capabilities: { investigation: "Checked the renderer signature.", available: "It accepts captions.", limitation: null },
+  simpler_alternative: { investigation: "Checked whether layout already forwards captions.", alternative: null, assessment: null },
+  scope_compliance: { additional_behavior: null, assumptions: null },
+  implementation_coverage: { assessment: "The renderer receives the captions from the print layout." },
+  undeclared_mechanisms: { assessment: "The file adds no other mechanisms." },
+  attention_required: null,
+};
 export const justified = { status:"JUSTIFIED", reason:"Needed for captions", crossCheck:"D001 implemented in F001" };
 export const plan = { overview: "# Print captions", steps: [{ id:"S1", title:"Render", requirements:["R001"], decisions:["D001"], files:["F001"], instructions:"Pass captions into render", verification:"Print a caption" }] };
 export async function collect(d, file = declaration) {
@@ -184,7 +193,7 @@ export async function collect(d, file = declaration) {
   await d.advance();
   await d.tool("create_file_operation",file);
   await d.advance();
-  await d.answer("D001", justified);
+  await d.tool("justify_architectural_decision", { decision_id: "D001", ...examination });
   await d.advance();
   await d.answer("F001", justified);
   await d.advance();

@@ -19,7 +19,7 @@ export function operations(active: Activity, env: Environment, agent = false): M
   const { step, ctx } = active;
   if (!step || active.waiting) return specs;
   if (step.advance) add("foreman_advance", empty);
-  if (step.guide?.current(ctx)) add("foreman_answer", answer);
+  if (step.guide?.submit && step.guide.current(ctx)) add("foreman_answer", answer);
   for (const [name, tool] of Object.entries(step.tools ?? {})) {
     if ((agent || !tool.agentOnly) && available(ctx, tool)) {
       specs.set(name, { parameters: tool.parameters, description: ctx.prompt("tool:" + name) });

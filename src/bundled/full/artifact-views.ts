@@ -1,7 +1,7 @@
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Markdown, Text } from "@earendil-works/pi-tui";
 import type { Plan } from "./artifacts.ts";
-import { linkTarget, type Examined, type Questionnaire } from "./questionnaire.ts";
+import { linkTarget, type Decision, type Questionnaire } from "./questionnaire.ts";
 import type { Review } from "./reviewer.ts";
 
 export function markdown(source: string) {
@@ -33,9 +33,24 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
   function field(label: string, value?: string) {
     if (value) lines.push(`  ${theme.fg("muted", label + ":")} ${value}`);
   }
-  function examination(item: Examined) {
-    field("Reason", item.reason);
-    field("Cross-check", item.crossCheck);
+  function examination(item: Decision) {
+    const result = item.examination;
+    if (!result) return;
+    if (item.status === "REEXAMINATION_REQUIRED") lines.push(theme.fg("muted", "  Previous examination"));
+    const { necessity, existing_capabilities: capabilities, simpler_alternative: simpler, scope_compliance: scope } = result;
+    field("If omitted", necessity.omission_consequence);
+    field("Affected requirements", necessity.affected_requirements.join(", ") || "None");
+    field("Capability investigation", capabilities.investigation);
+    field("Available capabilities", capabilities.available ?? "None found");
+    field("Limitation", capabilities.limitation ?? "None");
+    field("Alternative investigation", simpler.investigation);
+    field("Simpler alternative", simpler.alternative ?? "None found");
+    if (simpler.assessment) field("Alternative assessment", simpler.assessment);
+    field("Additional behavior", scope.additional_behavior ?? "None");
+    field("Assumptions", scope.assumptions ?? "None");
+    field("Implementation coverage", result.implementation_coverage.assessment);
+    field("Undeclared mechanisms", result.undeclared_mechanisms.assessment);
+    if (result.attention_required) lines.push(`  ${theme.fg("warning", "Attention required:")} ${result.attention_required}`);
   }
 
   function evidence(source: Questionnaire["requirements"][number]["source"]) {
@@ -79,7 +94,8 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
     record(file.id, `${file.operation} ${path}`, file.status);
     field("Change", file.change);
     for (const link of file.links) field(`Contribution to ${link.decision_id}`, link.contribution);
-    examination(file);
+    field("Reason", file.reason);
+    field("Cross-check", file.crossCheck);
   }
   if (book.compatibilityDue || book.assessments.length) {
     section(book.compatibilityDue ? "Compatibility · Assessment due" : "Compatibility");

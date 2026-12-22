@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { collect, declaration, drive, full, justified, lightweight, mechanism, plan, released, request, workspace } from "./fixtures.mjs";
+import { collect, declaration, drive, examination, full, lightweight, mechanism, plan, released, request, workspace } from "./fixtures.mjs";
 
 const [link] = declaration.links;
 const second = { decision_id: "D002", contribution: "Use the existing font." };
@@ -52,12 +52,18 @@ for (const pkg of [lightweight, full]) {
     assert.equal((await create({ ...declaration, links })).result.message, "F002");
     assert.equal((await d.advance()).active.step.name, "Architectural justification");
     assert.match((await d.advance()).result.message, /F002/);
-    await d.answer("D001", justified);
-    await d.answer("D002", { ...justified, status: "REJECTED" });
+    await d.tool("justify_architectural_decision", { decision_id: "D001", ...examination });
+    await d.tool("justify_architectural_decision", { decision_id: "D002", ...examination, attention_required: "Check font." });
     await d.advance();
-    await assert.rejects(create({ ...declaration, links: [second] }), /rejected.*D002/);
-    await d.tool("update_file_operation", { ...update, file_id: "F002" });
     assert.match((await d.advance()).result.message, /Render captions/);
+    await d.tool("update_file_operation", { ...update, file_id: "F002" });
+    assert.deepEqual(d.state.book.decisions.map(d => d.status), ["REEXAMINATION_REQUIRED", "REEXAMINATION_REQUIRED"]);
+    assert.equal((await d.advance()).active.step.name, "Architectural justification");
+    await d.tool("justify_architectural_decision", { decision_id: "D001", ...examination });
+    await d.tool("justify_architectural_decision", { decision_id: "D002", ...examination, attention_required: "Missing file." });
+    await d.advance();
+    await d.tool("remove_architectural_decision", { decision_id: "D002" });
+    await assert.rejects(create({ ...declaration, links: [second] }), /Missing.*D002/);
   });
 
   test(`${pkg.name}: check both path endpoints against the worktree without modifying files`, async t => {
@@ -120,7 +126,7 @@ for (const pkg of [lightweight, full]) {
     assert.deepEqual(d.state.progress, {});
     assert.equal(d.state.book.files[0].id, "F001");
     assert.equal(d.state.book.files[0].status, "REEXAMINATION_REQUIRED");
-    assert.equal(d.state.book.decisions[0].status, "JUSTIFIED");
+    assert.equal(d.state.book.decisions[0].status, "REEXAMINATION_REQUIRED");
     assert.equal((await d.advance()).active.step.name, "Architectural justification");
   });
 }
