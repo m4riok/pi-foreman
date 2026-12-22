@@ -40,7 +40,7 @@ const lightweight: Package = {
     registerReview(api);
     api.workflow({ id: type, type, name: "Lightweight", steps: [
       ["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files", "decisions", "declarations",
-        "settle", "consult", "plan"].map(ref),
+        "proposal-review", "plan"].map(ref),
       [implementation], [review],
     ] });
   },

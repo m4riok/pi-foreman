@@ -191,11 +191,16 @@ export const fileExamination = {
   attention_required: null,
 };
 export const plan = { overview: "# Print captions", steps: [{ id:"S1", title:"Render", requirements:["R001"], decisions:["D001"], files:["F001"], instructions:"Pass captions into render", verification:"Print a caption" }] };
-export async function collect(d, file = declaration) {
+export async function approve(d, ...ids) {
+  for (const id of ids) await d.tool("set_approval", {id, approval:"APPROVED"});
+}
+
+export async function proposalReview(d, file = declaration) {
   await d.owner("finish");
   await d.tool("create_requirement", request);
   await d.advance();
   await d.advance();
+  await approve(d, "R001");
   await d.owner("finish");
   await d.tool("create_architectural_decision", mechanism);
   await d.advance();
@@ -205,7 +210,12 @@ export async function collect(d, file = declaration) {
   await d.advance();
   await d.tool("justify_file_operation", { file_id: "F001", ...fileExamination });
   await d.advance();
-  await d.advance();
+}
+
+export async function collect(d, file = declaration) {
+  await proposalReview(d, file);
+  await approve(d, "D001", "F001");
+  await d.owner("advance");
 }
 
 export function exhibition(api) {

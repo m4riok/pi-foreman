@@ -141,7 +141,7 @@ export function registerPlan(api: Registration) {
       return { message: doc.issues().join("\n") || "Coverage complete" };
     }, settled) },
     advance(ctx) {
-      if (!settled(ctx)) return redirect(ctx, "consult");
+      if (!settled(ctx)) return redirect(ctx, "proposal-review");
       const issues = ctx.artifacts.get<ImplementationPlan>("plan").issues();
       return issues.length ? { message: issues.join("\n") } : { success: true };
     },

@@ -4,6 +4,21 @@ import { listTasks, maintain, readTask } from "../src/tasks.ts";
 import { configurations, remove, save, copy } from "../src/engine/configurations.ts";
 import { sample, sdk, simulate, workspace } from "./fixtures.mjs";
 
+test("ordinary owner action messages stay out of chat whether the step advances or not", async t => {
+  const work = await workspace(t);
+  const catalog = await sample(work);
+  catalog.steps.get("draft").value.actions = {
+    preview: { label: "Preview", run: () => ({ message: "Still drafting" }) },
+    finish: { label: "Finish", run: () => ({ message: "Preview ready", success: true }) },
+  };
+  const { controller, ctx, session, sessionManager } = await sdk(work, catalog);
+  t.after(() => session.dispose());
+  const { task } = await controller.start(ctx, "book", "Poster", "Caption artwork");
+  assert.match(await controller.owner(ctx, task, "preview"), /^Still drafting/);
+  assert.match(await controller.owner(ctx, task, "finish"), /^Preview ready/);
+  assert.ok(!sessionManager.getBranch().some(e => e.type === "custom_message" && /Still drafting|Preview ready/.test(e.content)));
+});
+
 for (const disableFirst of [true, false]) {
   test(`reopen restricted transcript with participation ${disableFirst ? "disabled" : "preserved"}`, async t => {
     const work = await workspace(t);

@@ -322,11 +322,15 @@ export class Participation {
       const next = task.status === "COMPLETE" ? undefined : { ...view, active };
       // Compare owner responses against the committed representation, including omitted optional fields.
       if (next && pending(next)?.choices && ctx.hasUI) next.task = await readTask(db, this.catalog, project, id);
-      return { view: next, message: result.message, announcement };
+      const announceMessage = request.kind === "owner" && view.active.actions?.[request.name]?.announceMessage;
+      return { view: next, message: result.message, announcement, announceMessage };
     });
     if (id !== this.id) return "Task selection changed";
     this.status.clearNotice();
     await this.present(ctx, response.view);
+    if ("announceMessage" in response && response.announceMessage && response.message) {
+      this.pi.sendMessage({ customType: "foreman.action", content: response.message, display: true });
+    }
     if ("announcement" in response && response.announcement) {
       this.pi.sendMessage({ customType: "foreman.phase", content: response.announcement, display: true });
     }

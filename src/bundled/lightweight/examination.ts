@@ -1,6 +1,6 @@
 import { prompt, prompts, type Context, type Guide, type Registration, type Step } from "../../api.ts";
 import { ref } from "./ids.ts";
-import { currentFile, decisionExaminationTool, detail, fileExaminationTool, fileLinksTo, linkTarget, missingFileLinks,
+import { approvalTool, currentFile, decisionExaminationTool, detail, fileExaminationTool, fileLinksTo, linkTarget, missingFileLinks,
   missingLinks, origins, outstanding, planningFeatures, proposal, questionnaire, scopeIssues, type Planning, type Questionnaire } from "./questionnaire.ts";
 import { artifactTools, type Draft } from "./artifacts.ts";
 import { planningPrompts } from "./prompts.ts";
@@ -37,14 +37,22 @@ function fileIssues(book: Questionnaire) {
   return issues;
 }
 
+function reviewIssues(book: Questionnaire) {
+  const issues = scopeIssues(book);
+  for (const item of [...book.requirements, ...book.openDecisions]) {
+    if (item.approval !== "APPROVED") issues.push(`${item.id}: approval ${item.approval}`);
+  }
+  return issues;
+}
+
 export function deficiencies({ book }: Pick<Planning, "book">): string[] {
-  const issues = [...scopeIssues(book), ...brokenLinks(book), ...brokenFileLinks(book)];
-  if (book.compatibilityDue) issues.push("Compatibility assessment required");
+  const issues = [...reviewIssues(book), ...architectureIssues(book), ...fileIssues(book)];
   for (const choice of book.openDecisions) {
     if (choice.status !== "RESOLVED_BY_OWNER" && choice.status !== "RESOLVED_BY_MODEL") issues.push(`${choice.id}: ${choice.status}`);
   }
   for (const item of [...book.decisions, ...book.files]) {
     if (item.status !== "EXAMINED") issues.push(`${item.id}: ${item.status}`);
+    if (item.approval !== "APPROVED") issues.push(`${item.id}: approval ${item.approval}`);
   }
   return issues;
 }
@@ -113,9 +121,10 @@ export function registerExaminations(api: Registration) {
   add("scope-review", {
     name: "Scope Review", guidance: prompt(planningPrompts.scopeReview),
     description: "Review requirements and open decisions with the owner. Only the owner can finish this discussion.",
+    tools: { foreman_set_approval: approvalTool() },
     actions: {
       finish: { label: "Finish scope review", run(ctx) {
-        const issues = scopeIssues(questionnaire(ctx).book);
+        const issues = reviewIssues(questionnaire(ctx).book);
         if (issues.length) throw new Error(issues.join("\n"));
         return success();
       } },
@@ -148,20 +157,21 @@ export function registerExaminations(api: Registration) {
     tools: { foreman_justify_file_operation: fileExaminationTool() },
     advance: ctx => questionnaire(ctx).book.decisions.some(outstanding) ? redirect(ctx, "decisions") : success(),
   });
-  const issues = (ctx: Context<Planning>) => deficiencies(questionnaire(ctx)).join("\n");
-  add("settle", {
-    description: "Check the questionnaire for unresolved choices, missing links and outstanding reviews. Proceed to drafting only when the checks pass; otherwise return to consultation.",
-    name: "Settlement", routes: true, guidance: prompt(planningPrompts.settle),
-    advance: ctx => issues(ctx) ? { message: issues(ctx), success: true } : redirect(ctx, "plan"),
-  });
-  add("consult", {
-    description: "Resolve questions with the owner, revise affected records and assess compatibility. Only the owner can finish consultation and return to examination.",
-    name: "Consultation and revision", routes: true, guidance: prompt(planningPrompts.consult),
+  add("proposal-review", {
+    name: "Proposal Review", routes: true, guidance: prompt(planningPrompts.proposalReview),
+    description: "Report the proposal and outstanding concerns. Review and approve individual records with the owner before drafting.",
+    tools: {
+      foreman_set_approval: approvalTool(),
+      foreman_justify_architectural_decision: decisionExaminationTool(),
+      foreman_justify_file_operation: fileExaminationTool(),
+    },
     actions: {
-      finish: { label: "Finish consultation", run(ctx) {
-        if (questionnaire(ctx).book.compatibilityDue) throw new Error("Compatibility assessment required before finishing consultation.");
-        return redirect(ctx, "decisions");
+      advance: { label: "Advance", announceMessage: true, run(ctx) {
+        const issues = deficiencies(questionnaire(ctx));
+        if (!issues.length) return success();
+        return { message: `FOREMAN — Cannot advance\n\n${issues.join("\n")}\n\nResolve the outstanding issues or select Amend.` };
       } },
+      amend: { label: "Amend", run: ctx => redirect(ctx, "requirements", true) },
     },
   });
 }

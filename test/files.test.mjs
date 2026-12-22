@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { collect, declaration, drive, examination, fileExamination, full, lightweight, mechanism, plan, released, request, workspace } from "./fixtures.mjs";
+import { approve, collect, declaration, drive, examination, fileExamination, full, lightweight, mechanism, plan, released, request, workspace } from "./fixtures.mjs";
 
 const [link] = declaration.links;
 const second = { decision_id: "D002", contribution: "Use the existing font." };
@@ -14,6 +14,7 @@ async function files(work, pkg) {
   await d.tool("create_requirement", request);
   await d.advance();
   await d.advance();
+  await approve(d, "R001");
   await d.owner("finish");
   await d.tool("create_architectural_decision", mechanism);
   await d.tool("create_architectural_decision", { ...mechanism, mechanism: "Reuse caption font" });
@@ -46,7 +47,7 @@ for (const pkg of [lightweight, full]) {
     assert.deepEqual(d.state, previous);
     const links = [link, second, link];
     await d.tool("update_file_operation", { ...update, links });
-    assert.deepEqual(d.state.book.files, [{ ...declaration, id: "F001", status: "PENDING", links }]);
+    assert.deepEqual(d.state.book.files, [{ ...declaration, id: "F001", status: "PENDING", approval: "PENDING", links }]);
     await d.tool("remove_file_operation", { file_id: "F001" });
     assert.match((await d.advance()).result.message, /D001[\s\S]*D002/);
     assert.equal((await create({ ...declaration, links })).result.message, "F002");
@@ -58,18 +59,14 @@ for (const pkg of [lightweight, full]) {
     assert.match((await d.advance()).result.message, /Render captions/);
     const contributions = links.map(({ decision_id }) => ({ ...fileExamination.contributions[0], decision_id }));
     await d.tool("justify_file_operation", { file_id: "F002", ...fileExamination, contributions });
-    await d.advance();
-    assert.equal((await d.advance()).active.step.name, "Consultation and revision");
+    assert.equal((await d.advance()).active.step.name, "Proposal Review");
     await d.tool("update_file_operation", { ...update, file_id: "F002" });
     assert.deepEqual(d.state.book.decisions.map(d => d.status), ["REEXAMINATION_REQUIRED", "REEXAMINATION_REQUIRED"]);
-    await d.tool("compatibility", { findings:"Changed links", decisions:[], files:[], reopen:[] });
-    assert.equal((await d.owner("finish")).active.step.name, "Architectural justification");
+    await assert.rejects(approve(d, "F002"), /complete examination/);
     await d.tool("justify_architectural_decision", { decision_id: "D001", ...examination });
     await d.tool("justify_architectural_decision", { decision_id: "D002", ...examination, attention_required: "Missing file." });
-    await d.advance();
     await d.tool("justify_file_operation", { file_id: "F002", ...fileExamination });
-    await d.advance();
-    await d.advance();
+    assert.match((await d.owner("advance")).result.message, /D002: no linked file operation/);
     await d.tool("remove_architectural_decision", { decision_id: "D002" });
     await assert.rejects(create({ ...declaration, links: [second] }), /Missing.*D002/);
   });

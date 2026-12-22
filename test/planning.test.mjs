@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deficiencies } from "../src/bundled/lightweight/examination.ts";
-import { declaration, drive, examination, fileExamination, mechanism, plan, request, lightweight, full, released, workspace } from "./fixtures.mjs";
+import { approve, declaration, drive, examination, fileExamination, mechanism, plan, request, lightweight, full, released, workspace } from "./fixtures.mjs";
 import { scoped } from "../src/settings.ts";
 const draft = () => drive(released(lightweight),lightweight);
 
@@ -9,6 +9,12 @@ const gap = {requirement_id:"R001", question:"Where should captions appear?", am
 const target = {open_decision_id:"O001"};
 const placement = {...target,contribution:"Draw captions below each image."};
 const withPlacement = {...mechanism,links:[placement]};
+
+async function finishScope(d) {
+  const { requirements, openDecisions } = d.state.book;
+  await approve(d, ...[...requirements, ...openDecisions].map(item => item.id));
+  await d.owner("finish");
+}
 
 async function recordRequirements(d) {
   await assert.rejects(d.advance(), /requires a contributed action/);
@@ -25,7 +31,7 @@ for (const pkg of [lightweight, full]) {
     await recordRequirements(d);
     await d.tool("create_open_decision",gap);
     await d.advance();
-    await d.owner("finish");
+    await finishScope(d);
     const create = input => d.tool("create_architectural_decision",input);
     const update = input => d.tool("update_architectural_decision",input);
     const [direct] = mechanism.links;
@@ -50,7 +56,7 @@ for (const pkg of [lightweight, full]) {
     await assert.rejects(update({decision_id:"D001",effects:"Revised"}),/Invalid submission/);
     await assert.rejects(update({decision_id:"D099",...mechanism}),/Unknown record: D099/);
     assert.deepEqual(d.state,previous);
-    assert.deepEqual(d.state.book.decisions[0],{...proposal,id:"D001",status:"PENDING"});
+    assert.deepEqual(d.state.book.decisions[0],{...proposal,id:"D001",approval:"PENDING",status:"PENDING"});
     const rendered = d.view().ctx.artifacts.get("questionnaire").render({bold:s=>s,fg:(_,s)=>s}).render(100);
     assert.equal(rendered.filter(line=>line.includes("Contribution to O001: Draw captions below each image.")).length,2);
     await d.tool("remove_architectural_decision",{decision_id:"D001"});
@@ -67,7 +73,7 @@ for (const pkg of [lightweight, full]) {
     d.env.userMessages = () => ["Print titles", "Existing font"];
     await d.tool("create_requirement",{statement:"Print titles",source:{quote:"Print titles"}});
     await d.tool("record_owner_answer",{open_decision_id:"O002",answer:"Existing font",source:{quote:"Existing font"}});
-    await d.owner("finish");
+    await finishScope(d);
     const uncovered = async ids => {
       const result = await d.advance();
       assert.equal(d.view().step.name,"Architecture");
@@ -124,7 +130,7 @@ for (const pkg of [lightweight, full]) {
     assert.equal((await d.tool("create_requirement", {statement,source})).result.message, "R001");
     for (const value of ["1. Print", "1: Print", "1.Print", "(2) Print", "# Print", "**Print**", "Print\nMore"]) {
       await d.tool("update_requirement", {requirement_id:"R001",statement:value,source});
-      assert.deepEqual(d.state.book.requirements, [{id:"R001",statement:value,source}]);
+      assert.deepEqual(d.state.book.requirements, [{id:"R001",approval:"PENDING",statement:value,source}]);
     }
   });
 
@@ -156,12 +162,13 @@ for (const pkg of [lightweight, full]) {
     await assert.rejects(d.advance(), /requires a contributed action/);
     await assert.rejects(d.tool("create_architectural_decision", mechanism), /unavailable/);
     assert.equal(d.view().decision(), undefined);
-    await d.owner("finish");
+    await assert.rejects(d.owner("finish"), /R001: approval PENDING[\s\S]*O001: approval PENDING/);
+    await finishScope(d);
     assert.equal(d.view().step.name,"Architecture");
-    assert.deepEqual(deficiencies(d.state), ["O001: OPEN"]);
+    assert.deepEqual(deficiencies(d.state), ["O001: no linked architectural decision", "R001: no linked architectural decision", "O001: OPEN"]);
   });
 
-  test(`${pkg.name}: corrections require explicit question cleanup without cascading deletion or ID reuse`, async t => {
+  test(`${pkg.name}: corrections require reassessment and removal deletes originating questions without ID reuse`, async t => {
     const d = drive(released(pkg),pkg);
     await recordRequirements(d);
     await d.tool("create_open_decision",gap);
@@ -171,7 +178,7 @@ for (const pkg of [lightweight, full]) {
     const document = await work.file("brief.md", "§3 Print selected captions.");
     const update = {statement:"Print selected captions",source:{document,passage:"Print selected captions"}};
     await d.tool("update_requirement",{requirement_id:"R001",...update});
-    assert.deepEqual(d.state.book.requirements,[{id:"R001",...update}]);
+    assert.deepEqual(d.state.book.requirements,[{id:"R001",approval:"PENDING",...update}]);
     await assert.rejects(d.owner("finish"), /O001.*R001[\s\S]*O002/);
     await assert.rejects(d.tool("update_open_decision",{...target,...gap}), /Unchanged/);
     const reason = "The change affects selection, not placement.";
@@ -179,20 +186,18 @@ for (const pkg of [lightweight, full]) {
     assert.equal(d.state.book.openDecisions[0].reaffirmation,reason);
     await assert.rejects(d.owner("finish"), /O002/);
     await d.tool("update_open_decision",{...gap,open_decision_id:"O002",question:"Which font for selected captions?",ambiguity:"No font specified."});
-    assert.deepEqual(deficiencies(d.state), ["O001: OPEN","O002: OPEN"]);
+    assert.ok(deficiencies(d.state).includes("O002: OPEN"));
     await d.tool("remove_requirement",{requirement_id:"R001"});
-    assert.equal(d.state.book.openDecisions.length,2);
+    assert.deepEqual(d.state.book.openDecisions,[]);
     assert.equal((await d.tool("create_requirement",request)).result.message,"R002");
-    await assert.rejects(d.tool("reaffirm_open_decision",{...target,reason}),/Unknown record: R001/);
-    await assert.rejects(d.owner("finish"), /O001: missing requirement R001/);
-    for (const id of ["O001","O002"]) await d.tool("remove_open_decision",{open_decision_id:id});
+    await assert.rejects(d.tool("reaffirm_open_decision",{...target,reason}),/Unknown record: O001/);
     assert.equal((await d.tool("create_open_decision",{...gap,requirement_id:"R002"})).result.message,"O003");
-    await d.owner("finish");
+    await finishScope(d);
     assert.equal(d.view().step.name,"Architecture");
   });
 }
 
-test("ordered collection, model vs owner resolution, independent examinations and consultation", async () => {
+test("ordered collection, model vs owner resolution, independent examinations and Proposal Review", async () => {
   const d = await draft();
   await recordRequirements(d);
   await assert.rejects(d.tool("create_file_operation",declaration), /unavailable/);
@@ -207,7 +212,7 @@ test("ordered collection, model vs owner resolution, independent examinations an
   const source = {question:"Which font?",selection:"Use existing"};
   await d.tool("record_owner_answer",{...second,answer:"Use existing",source});
   assert.deepEqual(d.state.book.openDecisions[1].source,source);
-  await d.owner("finish");
+  await finishScope(d);
   await d.tool("create_architectural_decision", {...mechanism,links:[placement,{...second,contribution:"Inherit the current font."}]});
   await d.tool("create_architectural_decision", mechanism);
   await d.tool("propose_resolution",{...target,decision_id:"D001"});
@@ -231,24 +236,21 @@ test("ordered collection, model vs owner resolution, independent examinations an
   const font = {file_id:"F002", ...fileExamination,
     contributions:[{decision_id:"D002",assessment:"The font is selected during layout.",discrepancies:null}]};
   await d.tool("justify_file_operation", {...font,attention_required:"No font change needed."});
-  assert.deepEqual(deficiencies(d.state), ["D002: ATTENTION_REQUIRED", "F002: ATTENTION_REQUIRED"]);
+  assert.deepEqual(deficiencies(d.state).filter(issue=>issue.endsWith(": ATTENTION_REQUIRED")), ["D002: ATTENTION_REQUIRED", "F002: ATTENTION_REQUIRED"]);
   await d.advance();
-  await d.advance();
-  assert.deepEqual(d.view().ctx.step,"lightweight@1/consult");
+  assert.deepEqual(d.view().ctx.step,"lightweight@1/proposal-review");
   await d.tool("update_architectural_decision", {...mechanism,decision_id:"D002",operation:"Use existing font"});
   assert.equal(d.state.book.decisions[1].status, "REEXAMINATION_REQUIRED");
   assert.equal(d.state.book.decisions[0].status, "EXAMINED");
   assert.deepEqual(d.state.book.files.map(file=>file.status), ["EXAMINED","REEXAMINATION_REQUIRED"]);
-  await assert.rejects(d.owner("finish"), /Compatibility assessment required/);
-  await d.tool("compatibility", { findings:"No further impact",decisions:[],files:[],reopen:[] });
   await assert.rejects(d.advance(), /requires a contributed action/);
-  await d.owner("finish");
+  assert.match((await d.owner("advance")).result.message, /D002: REEXAMINATION_REQUIRED/);
   await d.tool("justify_architectural_decision", {decision_id:"D002", ...examination});
   assert.equal(d.state.book.decisions[1].status, "EXAMINED");
-  await d.advance();
-  await assert.rejects(d.tool("justify_file_operation", {file_id:"F001", ...fileExamination}), /current/);
+  await d.tool("justify_file_operation", {file_id:"F001", ...fileExamination});
   await d.tool("justify_file_operation", font);
   assert.equal(d.state.book.files[1].status, "EXAMINED");
+  await approve(d,"O001","D001","D002","F001","F002");
   assert.deepEqual(deficiencies(d.state),[]);
 });
 
@@ -257,7 +259,7 @@ async function implementingThroughQuestion() {
   await recordRequirements(d);
   await d.tool("create_open_decision",gap);
   await d.advance();
-  await d.owner("finish");
+  await finishScope(d);
   await d.tool("create_architectural_decision",withPlacement);
   await d.tool("propose_resolution",{...target,decision_id:"D001"});
   await d.advance();
@@ -267,7 +269,8 @@ async function implementingThroughQuestion() {
   await d.advance();
   await d.tool("justify_file_operation", {file_id:"F001", ...fileExamination});
   await d.advance();
-  await d.advance();
+  await approve(d,"O001","D001","F001");
+  await d.owner("advance");
   await d.tool("plan",plan);
   await d.advance();
   await d.owner("advance-phase");
@@ -287,19 +290,19 @@ test("targeted review traces a file through a decision and its question to the r
   assert.match(prompt(), /"mechanism": "Render captions"/);
 });
 
-test("withdrawing a question on repeat Planning leaves its mechanism for explicit correction", async () => {
+test("withdrawing a question on repeat Planning prunes its exclusive mechanism and file", async () => {
   const d = await implementingThroughQuestion();
   await d.owner("planning");
   await d.tool("remove_open_decision",target);
   assert.deepEqual(d.state.progress,{});
-  assert.equal(d.state.book.decisions[0].status,"REEXAMINATION_REQUIRED");
-  assert.equal(d.state.book.files[0].status,"REEXAMINATION_REQUIRED");
+  assert.deepEqual(d.state.book.decisions,[]);
+  assert.deepEqual(d.state.book.files,[]);
   await d.owner("finish");
   await d.advance();
   await d.advance();
   await d.owner("finish");
-  assert.match((await d.advance()).result.message,/D001: missing link target O001[\s\S]*R001/);
-  await d.tool("update_architectural_decision",{decision_id:"D001",...mechanism});
+  assert.match((await d.advance()).result.message,/R001: no linked architectural decision/);
+  assert.equal((await d.tool("create_architectural_decision",mechanism)).result.message,"D002");
   assert.equal((await d.advance()).active.step.name,"Files");
 });
 
@@ -310,15 +313,15 @@ test("a proposed answer loses its link if its mechanism no longer serves the ori
   await d.advance();
   d.env.userMessages = () => ["Print captions", "Print titles"];
   await d.tool("create_requirement",{statement:"Print titles",source:{quote:"Print titles"}});
-  await d.owner("finish");
+  await finishScope(d);
   await d.tool("create_architectural_decision",withPlacement);
   await d.tool("propose_resolution",{...target,decision_id:"D001"});
   await d.tool("update_architectural_decision",{...mechanism,decision_id:"D001",
     links:[{requirement_id:"R002",contribution:"Render titles."}]});
-  assert.deepEqual(d.state.book.openDecisions,[{id:"O001",...gap,status:"OPEN"}]);
+  assert.deepEqual(d.state.book.openDecisions,[{id:"O001",...gap,approval:"REEXAMINATION_REQUIRED",status:"OPEN"}]);
 });
 
-test("new mechanisms flagged during file examination wait for consultation and re-enter the loop", async () => {
+test("new mechanisms flagged during file examination can be declared and examined in Proposal Review", async () => {
   const d = await draft();
   await recordRequirements(d);
   await d.tool("create_open_decision",gap);
@@ -326,7 +329,7 @@ test("new mechanisms flagged during file examination wait for consultation and r
   d.env.userMessages = () => ["Print captions", "Print titles"];
   const titles = {statement:"Print titles",source:{quote:"Print titles"}};
   await d.tool("create_requirement",titles);
-  await d.owner("finish");
+  await finishScope(d);
   const titleLink = {requirement_id:"R002",contribution:"Print titles."};
   await d.tool("create_architectural_decision", {...mechanism,links:[placement,titleLink]});
   await d.advance();
@@ -338,25 +341,21 @@ test("new mechanisms flagged during file examination wait for consultation and r
   await assert.rejects(d.tool("create_architectural_decision", addition), /unavailable/);
   await d.tool("justify_file_operation", {file_id:"F001", ...fileExamination, attention_required:"Missing title mechanism."});
   await d.advance();
-  await d.advance();
-  assert.equal(d.view().step.name, "Consultation and revision");
+  assert.equal(d.view().step.name, "Proposal Review");
   await d.tool("create_architectural_decision", addition);
   await assert.rejects(d.tool("propose_resolution",{...target,decision_id:"D002"}),/must be active and linked to O001/);
-  await d.tool("compatibility",{findings:"Separate title decision.",decisions:[],files:[],reopen:[]});
-  await d.owner("finish");
+  await assert.rejects(approve(d,"D002"), /complete examination/);
   await d.tool("justify_architectural_decision", {decision_id:"D002", ...examination,
     necessity:{omission_consequence:"Titles missing.",affected_requirements:["R002"]}});
-  await d.advance();
-  await d.advance();
-  await d.advance();
-  assert.equal(d.view().step.name, "Consultation and revision");
+  assert.match((await d.owner("advance")).result.message,/D002: no linked file operation/);
+  assert.equal(d.view().step.name, "Proposal Review");
   const revised = {statement:"Change the print format",source:{question:"Keep the current print format?",selection:"Change the print format"}};
   await d.tool("update_requirement",{requirement_id:"R001",...revised});
   await d.tool("remove_open_decision",target);
-  assert.deepEqual(d.state.book.requirements,[{id:"R001",...revised},{id:"R002",...titles}]);
+  assert.deepEqual(d.state.book.requirements,[{id:"R001",approval:"REEXAMINATION_REQUIRED",...revised},{id:"R002",approval:"APPROVED",...titles}]);
   assert.equal(d.state.book.files[0].status,"REEXAMINATION_REQUIRED");
   assert.equal(d.state.book.decisions[1].status,"EXAMINED");
-  await d.tool("compatibility",{findings:"D002 assumed original text",decisions:["D002"],files:[],reopen:[]});
-  assert.equal(d.state.book.decisions[1].status,"REEXAMINATION_REQUIRED");
+  await d.tool("set_approval",{id:"D002",approval:"REEXAMINATION_REQUIRED"});
+  assert.equal(d.state.book.decisions[1].approval,"REEXAMINATION_REQUIRED");
   assert.ok(deficiencies(d.state).length);
 });

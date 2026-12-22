@@ -27,10 +27,7 @@ test("coverage identifies all omissions and ineligible references before owner r
   flagged.book.files[0].examination.attention_required = "Confirm placement.";
   assert.ok(coverage(flagged).includes("S1: unknown or ineligible files reference F001"));
   assert.equal(d.view().ctx.step,"lightweight@1/plan");
-  await d.tool("create_open_decision",{requirement_id:"R001",question:"Which font?",ambiguity:"Caption font is unspecified."});
-  await assert.rejects(d.tool("plan",plan),/unavailable/);
-  await d.advance();
-  assert.equal(d.view().ctx.step,"lightweight@1/consult");
+  await assert.rejects(d.tool("create_open_decision",{requirement_id:"R001",question:"Which font?",ambiguity:"Caption font is unspecified."}),/unavailable/);
 });
 
 test("Full PRD uses free Markdown with a resettable prompt; the phase boundary replaces separate implementation approval",async()=>{
@@ -58,13 +55,21 @@ test("Full PRD uses free Markdown with a resettable prompt; the phase boundary r
   assert.deepEqual(d.state.plan,plan);
 });
 
-test("in-place planning changes reopen only affected records for compatibility examination",async()=>{
-  const d=await drafting(lightweight);
-  await d.tool("update_architectural_decision",{...mechanism,decision_id:"D001",operation:"Use new output"});
-  assert.equal(d.state.book.compatibilityDue,true);
-  assert.equal(d.state.book.files[0].status,"REEXAMINATION_REQUIRED");
-  await d.advance();
-  assert.equal(d.view().step.name,"Consultation and revision");
-  assert.match(d.view().ctx.prompt("tool:foreman_compatibility"), /indirect dependencies/);
-  await assert.rejects(d.owner("finish"), /Compatibility assessment required/);
+for (const pkg of [lightweight, full]) test(pkg.name + ": advancement locks Questionnaire tools while drafting", async () => {
+  const d = await drafting(pkg);
+  const locked = async () => {
+    const before = structuredClone(d.state.book);
+    for (const name of ["update_requirement", "create_open_decision", "record_owner_answer", "remove_architectural_decision",
+      "update_file_operation", "set_approval", "justify_file_operation", "justify_architectural_decision"]) {
+      await assert.rejects(d.tool(name), /unavailable/);
+    }
+    assert.deepEqual(d.state.book,before);
+    assert.ok(Object.hasOwn((await d.tool("questionnaire")).result,"message"));
+  };
+  if (pkg === full) {
+    await locked();
+    await d.tool("prd", {markdown:"Caption contract"});
+    await d.advance();
+  }
+  await locked();
 });

@@ -38,7 +38,7 @@ for (const pkg of [lightweight,full]) {
     assert.deepEqual(d.state.progress,{S3:true});
     assert.equal(d.state.book.decisions[0].status,"REEXAMINATION_REQUIRED");
     assert.equal(d.state.book.files[0].status,"REEXAMINATION_REQUIRED");
-    assert.deepEqual(d.state.book.requirements,[{id:"R001", ...proposed}]);
+    assert.deepEqual(d.state.book.requirements,[{id:"R001", approval:"REEXAMINATION_REQUIRED", ...proposed}]);
     assert.ok(!("revisions" in d.state || "approvals" in d.state));
   });
 
@@ -51,7 +51,8 @@ for (const pkg of [lightweight,full]) {
     await d.advance();
     await assert.rejects(d.advance(), /requires a contributed action/);
     await d.owner("finish");
-    for(let i=0;i<5;i++) await d.advance();
+    for(let i=0;i<4;i++) await d.advance();
+    await d.owner("advance");
     if(pkg===full) {
       await d.tool("prd",{markdown:"Revised"});
       await d.advance();
@@ -75,7 +76,7 @@ test("a phase-owned questionnaire reopens work in a step-owned plan across packa
   const d = drive(catalog, full, ".", flow);
   const host = d.run.data.lightweight = lightweight.data.initial();
   await implementing(d, full);
-  assert.deepEqual(host.book.requirements, [{id:"R001", ...request}]);
+  assert.deepEqual(host.book.requirements, [{id:"R001", approval:"APPROVED", ...request}]);
   assert.deepEqual(d.state.book.requirements, []);
   assert.equal(host.plan, undefined);
   assert.equal(d.state.prd, "Caption contract");
@@ -84,7 +85,7 @@ test("a phase-owned questionnaire reopens work in a step-owned plan across packa
   d.env.userMessages = () => ["Print captions", "Print selected captions"];
   const proposed = { statement: "Print the selected captions", source:{quote:"Print selected captions"} };
   await d.tool("update_requirement", {requirement_id:"R001", ...proposed});
-  assert.deepEqual(host.book.requirements, [{id:"R001", ...proposed}]);
+  assert.deepEqual(host.book.requirements, [{id:"R001", approval:"REEXAMINATION_REQUIRED", ...proposed}]);
   assert.deepEqual(d.state.progress, {S3:true});
   assert.deepEqual(host.progress, {});
 });

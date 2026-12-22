@@ -85,7 +85,12 @@ export interface ModelTool<S> extends Operation<S> {
   description: ModelPrompt;
   parameters: TSchema;
 }
-export interface OwnerAction<S> extends Operation<S> { label: string; panelOnly?: boolean }
+export interface OwnerAction<S> extends Operation<S> {
+  label: string;
+  panelOnly?: boolean;
+  /** Also display this action's result message in chat. */
+  announceMessage?: boolean;
+}
 export interface Page {
   label: string;
   description: string;

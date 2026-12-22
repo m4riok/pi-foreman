@@ -39,7 +39,7 @@ export function registerPrd(api: Registration) {
       return {};
     }, settled) },
     advance(ctx) {
-      if (!settled(ctx)) return redirect(ctx, "consult");
+      if (!settled(ctx)) return redirect(ctx, "proposal-review");
       return ctx.artifacts.get("prd").complete() ? { success: true } : { message: "Missing PRD" };
     },
   });

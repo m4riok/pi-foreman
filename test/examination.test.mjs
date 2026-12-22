@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compose } from "../src/engine/workflow.ts";
 import { scoped } from "../src/settings.ts";
-import { declaration, drive, examination, fileExamination, full, lightweight, mechanism, released, request } from "./fixtures.mjs";
+import { approve, declaration, drive, examination, fileExamination, full, lightweight, mechanism, released, request } from "./fixtures.mjs";
 
 const question = { requirement_id: "R001", question: "Where to print?", ambiguity: "Placement is unspecified." };
 const owner = { open_decision_id: "O001", answer: "Below", source: { question: "Where?", selection: "Below" } };
@@ -19,10 +19,9 @@ const first = { file_id: "F001", ...fileExamination, contributions: [
 const second = { file_id: "F002", ...fileExamination,
   contributions: [{ decision_id: "D003", assessment: "The title is passed to the renderer.", discrepancies: null }] };
 
-async function consult(d, ...submissions) {
+async function review(d, ...submissions) {
   for (const input of submissions) await d.tool("justify_file_operation", input);
-  assert.equal((await d.advance()).active.step.name, "Settlement");
-  assert.equal((await d.advance()).active.step.name, "Consultation and revision");
+  assert.equal((await d.advance()).active.step.name, "Proposal Review");
 }
 const submit = (d, id, fields = {}) => d.tool("justify_architectural_decision", { decision_id: id, ...examination, ...fields });
 
@@ -36,6 +35,7 @@ async function start(pkg, propose = false) {
   await d.tool("create_open_decision", question);
   if (!propose) await d.tool("record_owner_answer", owner);
   await d.advance();
+  await approve(d, "R001", "R002", "O001");
   await d.owner("finish");
   await d.tool("create_architectural_decision", placement);
   if (propose) await d.tool("propose_resolution", { open_decision_id: "O001", decision_id: "D001" });
@@ -164,7 +164,7 @@ for (const pkg of [lightweight, full]) {
     assert.match((await d.advance()).result.message, /titles\.ts/);
     assert.equal((await examine(second)).result.message, "F002: EXAMINED");
     await assert.rejects(examine(second), /unavailable/);
-    await consult(d);
+    await review(d);
     assert.equal(d.state.book.files[0].examination.attention_required, flagged.attention_required);
   });
 
@@ -186,8 +186,8 @@ for (const pkg of [lightweight, full]) {
     const { message } = (await d.advance()).result;
     const evidence = JSON.parse(message.slice(message.indexOf("\n{")));
     assert.deepEqual(evidence.item, { id: "D001", ...placement });
-    assert.deepEqual(evidence.requirements, [{ id: "R001", ...request }]);
-    assert.deepEqual(evidence.openDecisions, [{ id: "O001", ...question, status: "RESOLVED_BY_OWNER", answer: owner.answer, source: owner.source }]);
+    assert.deepEqual(evidence.requirements, [{ id: "R001", approval: "APPROVED", ...request }]);
+    assert.deepEqual(evidence.openDecisions, [{ id: "O001", ...question, approval: "APPROVED", status: "RESOLVED_BY_OWNER", answer: owner.answer, source: owner.source }]);
     assert.deepEqual(evidence.files, [{ id: "F001", ...shared }]);
     assert.deepEqual(evidence.shared, [{ id: "D002", ...mechanism }]);
     const flagged = {
@@ -215,7 +215,7 @@ for (const pkg of [lightweight, full]) {
     assert.deepEqual(context.decisions[0].examination, flagged);
     assert.deepEqual(context.requirements, evidence.requirements);
     assert.deepEqual(context.openDecisions, evidence.openDecisions);
-    await consult(d, first, second);
+    await review(d, first, second);
     const statuses = () => d.state.book.decisions.map(item => item.status);
     await d.tool("update_architectural_decision", { decision_id: "D002", ...mechanism });
     await d.tool("record_owner_answer", owner);
@@ -223,13 +223,11 @@ for (const pkg of [lightweight, full]) {
     await d.tool("update_architectural_decision", { decision_id: "D002", ...mechanism, operation: "Use default placement." });
     assert.deepEqual(statuses(), ["REEXAMINATION_REQUIRED", "REEXAMINATION_REQUIRED", "EXAMINED"]);
     assert.deepEqual(d.state.book.files.map(file => file.status), ["REEXAMINATION_REQUIRED", "EXAMINED"]);
-    await d.tool("compatibility", { findings: "Layout only.", decisions: [], files: [], reopen: [] });
-    assert.equal((await d.owner("finish")).active.step.name, "Architectural justification");
-    await submit(d, "D001");
     await submit(d, "D002");
+    await submit(d, "D001");
     assert.equal(d.state.book.decisions[0].examination.attention_required, null);
-    await d.advance();
-    await consult(d, { ...first, attention_required: "Confirm placement." });
+    await d.tool("justify_file_operation", { ...first, attention_required: "Confirm placement." });
+    await approve(d, "D001", "D002", "D003", "F001", "F002");
     const changed = { ...owner, answer: "Above", source: { quote: "Above" } };
     const previous = structuredClone(d.state);
     await assert.rejects(d.tool("record_owner_answer", changed), /Quote not found/);
@@ -238,7 +236,9 @@ for (const pkg of [lightweight, full]) {
     await d.tool("record_owner_answer", changed);
     assert.deepEqual(statuses(), ["REEXAMINATION_REQUIRED", "EXAMINED", "EXAMINED"]);
     assert.deepEqual(d.state.book.files.map(file => file.status), ["REEXAMINATION_REQUIRED", "EXAMINED"]);
-    await d.owner("finish");
-    assert.match((await d.advance()).result.message, /"answer": "Above"/);
+    assert.deepEqual(d.state.book.decisions.map(item => item.approval), ["REEXAMINATION_REQUIRED", "APPROVED", "APPROVED"]);
+    assert.deepEqual(d.state.book.files.map(item => item.approval), ["REEXAMINATION_REQUIRED", "APPROVED"]);
+    assert.equal(d.state.book.openDecisions[0].approval, "REEXAMINATION_REQUIRED");
+    assert.match((await d.tool("questionnaire")).result.message, /"answer": "Above"/);
   });
 }

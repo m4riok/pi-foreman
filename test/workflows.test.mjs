@@ -6,7 +6,7 @@ import { controls } from "../src/settings.ts";
 import { actions } from "../src/ui/menu.ts";
 import { save } from "../src/engine/configurations.ts";
 import { compose, occurrence, validate } from "../src/engine/workflow.ts";
-import { collect, drive, plan, request, response, sdk, simulate, workspace, provision, released, lightweight, full } from "./fixtures.mjs";
+import { approve, collect, drive, plan, proposalReview, request, response, sdk, simulate, workspace, provision, released, lightweight, full } from "./fixtures.mjs";
 
 function scriptedPanel(keys = ["\x1b"]) {
   const pages = [];
@@ -53,7 +53,23 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   assert.ok(!a.pi.getActiveTools().includes("foreman_complete"));
   await assert.rejects(a.controller.maintainTask(a.ctx, task.id, "COMPLETE"), /running workflow/);
   await simulate(a.session, [], "Please print the following: Print captions");
-  await collect({advance,tool,owner});
+  await proposalReview({advance,tool,owner});
+  const review = await current();
+  assert.deepEqual([...actions(review).keys()], ["Advance","Amend"]);
+  assert.match(await a.controller.preflight(a.ctx,{name:"foreman_advance",input:{}}), /unavailable at Proposal Review/);
+  assert.ok(!a.pi.getActiveTools().includes("foreman_advance"));
+  assert.ok(!a.pi.getActiveTools().includes("write"));
+  for (const name of ["questionnaire","scratchpad","set_approval","update_requirement","create_open_decision","record_owner_answer",
+    "remove_architectural_decision","update_file_operation","justify_architectural_decision","justify_file_operation"]) {
+    assert.ok(a.pi.getActiveTools().includes("foreman_" + name), name);
+  }
+  await owner(actions(review).get("Advance"));
+  assert.deepEqual((await current()).task,review.task);
+  const notice = a.sessionManager.getBranch().findLast(e => e.type === "custom_message" && e.customType === "foreman.action");
+  assert.equal(notice.display,true);
+  assert.match(notice.content, /Cannot advance[\s\S]*D001: approval PENDING[\s\S]*F001: approval PENDING/);
+  await approve({tool}, "D001", "F001");
+  await owner("advance");
   if (workflow===full) { await tool("prd",{markdown:"Only approved captions"}); await advance(); }
   else assert.ok(!a.pi.getActiveTools().includes("foreman_prd"));
   const draft={...plan,steps:[...plan.steps,{...plan.steps[0],id:"S2",title:"Verify"}]};
@@ -79,7 +95,9 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   assert.ok(actions(await current()).has("Finish scope review"));
   assert.ok(!b.pi.getActiveTools().includes("foreman_advance"));
   await owner("finish");
-  for (let i=0;i<5;i++) await advance();
+  for (let i=0;i<4;i++) await advance();
+  assert.deepEqual([...actions(await current()).keys()],["Advance","Amend"]);
+  await owner("advance");
   if (workflow===full) await advance();
   draft.steps[1].verification="Print on A4";
   await tool("plan",draft);
@@ -209,8 +227,9 @@ for (const pkg of [lightweight, full]) test(`${pkg.name} SDK enforces individual
   await call("update_requirement",update);
   await assert.rejects(controller.owner(ctx,before.task,"finish"),/Task changed/);
   await call("remove_open_decision",{open_decision_id:"O001"});
+  await call("set_approval",{id:"R001",approval:"APPROVED"});
   const view = await controller.refresh(ctx);
-  assert.deepEqual(view.task.data[pkg.id].book.requirements,[{id:"R001",...correction}]);
+  assert.deepEqual(view.task.data[pkg.id].book.requirements,[{id:"R001",approval:"APPROVED",...correction}]);
   assert.deepEqual(view.task.data[pkg.id].book.openDecisions,[]);
   assert.deepEqual(pages,[]);
   await controller.owner(ctx,view.task,actions(view).get("Finish scope review"));

@@ -42,7 +42,7 @@ const full: Package = {
     registerReview(api);
     api.workflow({ id: type, type, name: "Full", steps: [
       ["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files", "decisions", "declarations",
-        "settle", "consult", "prd", "plan"].map(ref),
+        "proposal-review", "prd", "plan"].map(ref),
       [implementation], [review],
     ] });
   },

@@ -26,9 +26,10 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
     if (lines.length) lines.push("");
     lines.push(heading(theme, title));
   }
-  function record(id: string, title: string, status?: string) {
+  function record(id: string, title: string, approval: string, status?: string) {
     const badge = status ? `  ${theme.fg("muted", status.replaceAll("_", " "))}` : "";
     lines.push("", `${theme.bold(id)}  ${title}${badge}`);
+    field("Approval", approval.replaceAll("_", " "));
   }
   function field(label: string, value?: string) {
     if (value) lines.push(`  ${theme.fg("muted", label + ":")} ${value}`);
@@ -96,13 +97,13 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
   }
 
   section("Architectural user requirements");
-  for (const { id, statement, source } of book.requirements) {
-    record(id, statement);
+  for (const { id, statement, source, approval } of book.requirements) {
+    record(id, statement, approval);
     evidence(source);
   }
   if (book.openDecisions.length) section("Open decisions and resolutions");
   for (const item of book.openDecisions) {
-    record(item.id, item.question, item.status);
+    record(item.id, item.question, item.approval, item.status);
     field("Originating requirement", item.requirement_id);
     field("Ambiguity", item.ambiguity);
     field("Answer", item.answer);
@@ -113,7 +114,7 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
   }
   if (book.decisions.length) section("Architectural decisions");
   for (const d of book.decisions) {
-    record(d.id, d.mechanism, d.status);
+    record(d.id, d.mechanism, d.approval, d.status);
     field("Operation", d.operation);
     field("Effects", d.effects);
     for (const link of d.links) field(`Contribution to ${linkTarget(link)}`, link.contribution);
@@ -122,13 +123,9 @@ export function questionnaireView(book: Questionnaire, theme: Theme) {
   if (book.files.length) section("File operations");
   for (const file of book.files) {
     const path = file.destination ? `${file.path} → ${file.destination}` : file.path;
-    record(file.id, `${file.operation} ${path}`, file.status);
+    record(file.id, `${file.operation} ${path}`, file.approval, file.status);
     field("Change", file.change);
     fileExamination(file);
-  }
-  if (book.compatibilityDue || book.assessments.length) {
-    section(book.compatibilityDue ? "Compatibility · Assessment due" : "Compatibility");
-    for (const assessment of book.assessments) lines.push("", assessment);
   }
   return new Text(lines.join("\n"), 0, 0);
 }

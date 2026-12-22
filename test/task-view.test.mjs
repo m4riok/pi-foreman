@@ -124,6 +124,7 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
       assert.match(show(enter), /R001  Print captions[\s\S]*Owner quote: Print captions[\s\S]*O001  Which captions[\s\S]*Originating requirement: R001/);
       show(esc); show(esc);
     });
+    for (const id of ["R001","O001"]) await tool("set_approval",{id,approval:"APPROVED"});
     await browse({ ...app, command: "foreman" }, show => {
       assert.match(show("\x1b[A"), /❯  Finish scope review/);
       show(enter);
@@ -181,11 +182,11 @@ for (const [host, steps] of [[lightweight, full], [full, lightweight]]) {
     assert.deepEqual(stored.data[host.id].book.decisions[0].examination, flagged);
     assert.deepEqual(stored.data[host.id].book.decisions[0].links, links);
     assert.deepEqual(stored.data[steps.id].book.decisions, []);
-    assert.deepEqual(stored.data[host.id].book.files, [{id:"F001", ...declaration, status:"ATTENTION_REQUIRED", examination:fileFlag}]);
+    assert.deepEqual(stored.data[host.id].book.files, [{id:"F001", ...declaration, approval:"PENDING", status:"ATTENTION_REQUIRED", examination:fileFlag}]);
     assert.deepEqual(stored.data[steps.id].book.files, []);
     assert.deepEqual(stored.position, []);
     assert.equal(stored.data[host.id].scratchpad, "# Revised draft");
-    assert.deepEqual(stored.data[host.id].book.requirements, [{id:"R001", ...request}]);
+    assert.deepEqual(stored.data[host.id].book.requirements, [{id:"R001", approval:"APPROVED", ...request}]);
     assert.equal(stored.data[host.id].book.openDecisions[0].requirement_id, "R001");
     assert.deepEqual(stored.data[steps.id].book.openDecisions, []);
     assert.equal(stored.data[steps.id].scratchpad, "");
@@ -238,7 +239,8 @@ test("Task View reads revised in-place documents without joining the abandoned t
   await d.advance();
   await d.advance();
   await d.owner("finish");
-  for (let i=0; i<5; i++) await d.advance();
+  for (let i=0; i<4; i++) await d.advance();
+  await d.owner("advance");
   await d.tool("prd", {markdown:"# Revised document\n\n**Keep Markdown**"});
   await controller.inProject(ctx, (db, project) => saveTask(db, catalog, { ...d.run, project, status:"ABANDONED", retired:false }));
   const read = () => controller.inProject(ctx, (db, project) => readTask(db, controller.catalog, project, d.run.id));
