@@ -32,10 +32,10 @@ for (const pkg of [lightweight, full]) {
     await assert.rejects(d.tool("decisions",{items:[mechanism]}), /unavailable/);
     for (const invalid of [
       {items:[mechanism]}, {...mechanism,id:"D005"}, {...mechanism,status:"JUSTIFIED"},
-      {...mechanism,necessity:"Because"}, {...mechanism,mechanism:"1. Render"},
+      {...mechanism,necessity:"Because"}, {...mechanism,mechanism:" \n "},
       {...mechanism,mechanism:"a".repeat(301)}, {...mechanism,operation:"a".repeat(751)},
       {...mechanism,effects:"a".repeat(501)}, {...mechanism,links:[]},
-      ...[{},target,{...placement,contribution:" "},{...placement,contribution:"a".repeat(401)},
+      ...[{},target,{...placement,open_decision_id:"O001: Placement"},{...placement,contribution:" "},{...placement,contribution:"a".repeat(401)},
         {...direct,...target},{...direct,extra:"unexpected"},{requirement_ids:["R001"],contribution:"Grouped"}]
         .map(link => ({...mechanism,links:[direct,link]})),
     ]) await assert.rejects(create(invalid),/Invalid submission/);
@@ -43,13 +43,14 @@ for (const pkg of [lightweight, full]) {
     await assert.rejects(create(missing),/O999.*R999/);
     assert.deepEqual(d.state.book.decisions,[]);
     const links = [direct,placement,placement,{...direct,contribution:placement.contribution}];
-    assert.equal((await create({...mechanism,links})).result.message,"D001");
+    const proposal = {...mechanism,mechanism:"1. Render",links};
+    assert.equal((await create(proposal)).result.message,"D001");
     const previous = structuredClone(d.state);
     await assert.rejects(update({decision_id:"D001",...missing}),/O999.*R999/);
     await assert.rejects(update({decision_id:"D001",effects:"Revised"}),/Invalid submission/);
     await assert.rejects(update({decision_id:"D099",...mechanism}),/Unknown record: D099/);
     assert.deepEqual(d.state,previous);
-    assert.deepEqual(d.state.book.decisions[0],{...mechanism,id:"D001",status:"PENDING",links});
+    assert.deepEqual(d.state.book.decisions[0],{...proposal,id:"D001",status:"PENDING"});
     const rendered = d.view().ctx.artifacts.get("questionnaire").render({bold:s=>s,fg:(_,s)=>s}).render(100);
     assert.equal(rendered.filter(line=>line.includes("Contribution to O001: Draw captions below each image.")).length,2);
     await d.tool("remove_architectural_decision",{decision_id:"D001"});
@@ -63,7 +64,7 @@ for (const pkg of [lightweight, full]) {
     await d.tool("create_open_decision",gap);
     await d.tool("create_open_decision",{...gap,question:"Which font?",ambiguity:"Font unspecified."});
     await d.advance();
-    d.env.userMessages = () => ["Print titles"];
+    d.env.userMessages = () => ["Print titles", "Existing font"];
     await d.tool("create_requirement",{statement:"Print titles",source:{quote:"Print titles"}});
     await d.tool("record_owner_answer",{open_decision_id:"O002",answer:"Existing font",source:{quote:"Existing font"}});
     await d.owner("finish");
@@ -99,10 +100,32 @@ for (const pkg of [lightweight, full]) {
     await d.advance();
     await d.tool("create_open_decision",gap);
     await d.advance();
+    const answer = source => d.tool("record_owner_answer", { ...target, answer: "On paper", source });
+    await assert.rejects(answer({document:"brief.md",passage:"on paper"}), /absolute document path/);
+    await assert.rejects(answer({document:document+".missing",passage:"on paper"}), /ENOENT/);
+    await assert.rejects(answer({document,passage:"On paper"}), /Passage not found/);
+    assert.equal(d.state.book.openDecisions[0].status, "OPEN");
+    const citation = {document,passage:"captions   on paper."};
+    assert.equal((await answer(citation)).result.message, "O001");
+    assert.deepEqual(d.state.book.openDecisions[0].source, citation);
     const previous = structuredClone(d.state);
     await work.file("workspace/brief.md", "Print titles instead.");
+    await assert.rejects(answer(citation), /Passage not found/);
     await assert.rejects(d.tool("update_requirement", {requirement_id:"R001",statement:"Print now",source}), /Passage not found/);
     assert.deepEqual(d.state,previous);
+  });
+
+  test(`${pkg.name}: free-form requirement text does not assign identities or bypass quote checks`, async () => {
+    const d = drive(released(pkg), pkg);
+    await d.owner("finish");
+    const source = {quote:"Print\ncaptions"};
+    const statement = "R999 Print";
+    await assert.rejects(d.tool("create_requirement", {statement, source:{quote:"Print\ntitles"}}), /Quote not found/);
+    assert.equal((await d.tool("create_requirement", {statement,source})).result.message, "R001");
+    for (const value of ["1. Print", "1: Print", "1.Print", "(2) Print", "# Print", "**Print**", "Print\nMore"]) {
+      await d.tool("update_requirement", {requirement_id:"R001",statement:value,source});
+      assert.deepEqual(d.state.book.requirements, [{id:"R001",statement:value,source}]);
+    }
   });
 
   test(`${pkg.name}: strict single-record extraction, generated identities and configurable scope review`, async () => {
@@ -112,7 +135,7 @@ for (const pkg of [lightweight, full]) {
     for (const input of [
       {items:[request]}, {...request,id:"R123"}, {...request,priority:"high"}, {...request,source:{}},
       {...request,source:{document:"brief"}}, {...request,source:{quote:"Print",document:"brief"}},
-      ...["", " ", "1. Print", "1: Print", "1.Print", "(2) Print", "R001 Print", "# Print", "**Print**", "Print\nMore", "a".repeat(251)]
+      ...["", " ", "\n\t", "a".repeat(251)]
         .map(statement => ({...request,statement})),
     ]) await assert.rejects(d.tool("create_requirement", input), /Invalid submission/);
     await assert.rejects(d.tool("requirements",{items:[request]}), /unavailable/);
@@ -121,9 +144,9 @@ for (const pkg of [lightweight, full]) {
     await d.advance();
     for (const input of [
       {question:gap.question, ambiguity:gap.ambiguity}, {...gap,id:"O001"}, {...gap,ambiguity:" "},
-      {...gap,question:"1) Why?"}, {...gap,status:"OPEN"}, {...gap,requirement_id:"R999"}
+      {...gap,requirement_id:"R001 Print"}, {...gap,status:"OPEN"}, {...gap,requirement_id:"R999"}
     ]) await assert.rejects(d.tool("create_open_decision",input), /Invalid submission|Unknown record: R999/);
-    assert.equal((await d.tool("create_open_decision",gap)).result.message, "O001");
+    assert.equal((await d.tool("create_open_decision",{...gap,question:"1) Why?"})).result.message, "O001");
     const key = scoped(catalog.steps.get(pkg.id+"@1/scope-review").scope, "guidance");
     d.env.prompts[key] = "Review the owner's instructions";
     await d.advance();

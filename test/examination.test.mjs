@@ -56,7 +56,8 @@ for (const pkg of [lightweight, full]) {
     const input = { decision_id: "D001", ...examination };
     const invalid = [
       { ...input, status: "EXAMINED" }, { ...input, reason: "ok" }, { ...input, attention_required: " " },
-      { ...input, attention_required: "x".repeat(751) }, { ...input, implementation_coverage: { assessment: "**OK**" } },
+      { ...input, attention_required: "x".repeat(751) }, { ...input, decision_id: "D001: Render" },
+      { ...input, necessity: { ...input.necessity, affected_requirements: ["R001 Print"] } },
       { ...input, undeclared_mechanisms: { assessment: "OK", notes: "None" } },
       { ...input, scope_compliance: { additional_behavior: "x".repeat(501), assumptions: null } },
     ];
@@ -86,6 +87,9 @@ for (const pkg of [lightweight, full]) {
     await assert.rejects(d.tool("remove_architectural_decision", { decision_id: "D001" }), /unavailable/);
     assert.deepEqual(d.state, initial);
     assert.equal(d.view().step.name, "Architectural justification");
+    const necessity = { ...input.necessity, omission_consequence: "R001 would remain unfulfilled without the renderer." };
+    await submit(d, "D001", { necessity, implementation_coverage: { assessment: "**OK**" } });
+    assert.deepEqual(d.state.book.decisions[0].examination.necessity, necessity);
   });
 
   test(`${pkg.name}: an early File Justification routes to pending architecture and uses its own configurable prompt`, async () => {
@@ -125,7 +129,7 @@ for (const pkg of [lightweight, full]) {
     }
     const invalid = [
       { ...first, status: "EXAMINED" }, { ...first, links: shared.links }, { ...first, contributions: [] },
-      { ...first, contributions: [a, b, { ...c, extra: true }] }, { ...first, placement: { assessment: "**OK**" } },
+      { ...first, contributions: [a, b, { ...c, extra: true }] }, { ...first, file_id: "F001 render.ts" },
       { ...first, contributions: [a, b, { ...c, assessment: "" }] }, { ...first, attention_required: " " },
     ];
     for (const key of Object.keys(first)) {
@@ -150,7 +154,8 @@ for (const pkg of [lightweight, full]) {
     await assert.rejects(examine(second), /current/);
     await assert.rejects(d.tool("update_file_operation", { ...declaration, file_id: "F001" }), /unavailable/);
     assert.deepEqual(d.state, initial);
-    const flagged = { ...first, contributions: [a, b, { ...c, discrepancies: "Placement unspecified." }],
+    const flagged = { ...first, placement: { assessment: "**OK**" },
+      contributions: [a, b, { ...c, discrepancies: "O001 needs attention:\n- Placement unspecified." }],
       attention_required: "Confirm the proposed placement." };
     assert.equal((await examine(flagged)).result.message, "F001: ATTENTION_REQUIRED");
     assert.deepEqual(d.state.book.files[0].examination.contributions, flagged.contributions);
@@ -225,7 +230,12 @@ for (const pkg of [lightweight, full]) {
     assert.equal(d.state.book.decisions[0].examination.attention_required, null);
     await d.advance();
     await consult(d, { ...first, attention_required: "Confirm placement." });
-    await d.tool("record_owner_answer", { ...owner, answer: "Above", source: { quote: "Above" } });
+    const changed = { ...owner, answer: "Above", source: { quote: "Above" } };
+    const previous = structuredClone(d.state);
+    await assert.rejects(d.tool("record_owner_answer", changed), /Quote not found/);
+    assert.deepEqual(d.state, previous);
+    d.env.userMessages = () => ["Print captions and print titles", "Above"];
+    await d.tool("record_owner_answer", changed);
     assert.deepEqual(statuses(), ["REEXAMINATION_REQUIRED", "EXAMINED", "EXAMINED"]);
     assert.deepEqual(d.state.book.files.map(file => file.status), ["REEXAMINATION_REQUIRED", "EXAMINED"]);
     await d.owner("finish");

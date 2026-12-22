@@ -14,21 +14,19 @@ function record<T extends TProperties>(fields: T) {
   return Type.Object(fields, { additionalProperties: false });
 }
 
-// Keep source wording intact. Only model-authored prose must be free of list markers and markup.
-const excerpt = Type.String({ maxLength: 500, pattern: String.raw`^\S(?:[^\r\n]*\S)?$` });
-const plain = (maxLength: number) => Type.String({
-  maxLength, pattern: /^(?![#>*•]|[-+]\s|\(?\d+(?:[):]|\.(?!\d)|\s+[-–])|[RO]\d+\b)(?!.*(?:\*\*|__|`|\[[^\]]+\]\())\S(?:[^\r\n]*\S)?$/.source,
-});
+const prose = (maxLength: number) => Type.String({ pattern: "\\S", maxLength });
+const excerpt = prose(500);
+const documentPath = Type.String({ maxLength: 500, pattern: String.raw`^\S(?:[^\r\n]*\S)?$` });
 const source = Type.Union([
   record({ quote: excerpt }),
-  record({ document: excerpt, passage: excerpt }),
+  record({ document: documentPath, passage: excerpt }),
   record({ question: excerpt, selection: excerpt }),
 ]);
-const requirement = record({ statement: plain(250), source });
+const requirement = record({ statement: prose(250), source });
 
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 
-async function verifyRequirementSource(ctx: Context<Planning>, evidence: Requirement["source"]) {
+async function verifyOwnerSource(ctx: Context<Planning>, evidence: Static<typeof source>) {
   if ("quote" in evidence) {
     const quote = normalize(evidence.quote);
     for (const message of ctx.userMessages()) {
@@ -48,24 +46,24 @@ async function verifyRequirementSource(ctx: Context<Planning>, evidence: Require
 
 const requirementId = Type.String({ pattern: "^R[0-9]{3,}$" });
 const openDecisionId = Type.String({ pattern: "^O[0-9]{3,}$" });
-const openDecision = record({ requirement_id: requirementId, question: plain(200), ambiguity: plain(300) });
+const openDecision = record({ requirement_id: requirementId, question: prose(200), ambiguity: prose(300) });
 const target = record({ open_decision_id: openDecisionId });
 const decisionId = Type.String({ pattern: "^D[0-9]{3,}$" });
-const contribution = plain(400);
+const contribution = prose(400);
 const link = Type.Union([
   record({ requirement_id: requirementId, contribution }),
   record({ open_decision_id: openDecisionId, contribution }),
 ]);
 const decision = record({
-  mechanism: plain(300), operation: plain(750), effects: plain(500),
+  mechanism: prose(300), operation: prose(750), effects: prose(500),
   links: Type.Array(link, { minItems: 1 }),
 });
-const finding = (limit: number) => Type.Union([Type.Null(), plain(limit)]);
-const assessment = record({ assessment: plain(750) });
+const finding = (limit: number) => Type.Union([Type.Null(), prose(limit)]);
+const assessment = record({ assessment: prose(750) });
 const decisionExamination = record({
-  necessity: record({ omission_consequence: plain(750), affected_requirements: Type.Array(requirementId) }),
-  existing_capabilities: record({ investigation: plain(750), available: finding(750), limitation: finding(750) }),
-  simpler_alternative: record({ investigation: plain(750), alternative: finding(500), assessment: finding(750) }),
+  necessity: record({ omission_consequence: prose(750), affected_requirements: Type.Array(requirementId) }),
+  existing_capabilities: record({ investigation: prose(750), available: finding(750), limitation: finding(750) }),
+  simpler_alternative: record({ investigation: prose(750), alternative: finding(500), assessment: finding(750) }),
   scope_compliance: record({ additional_behavior: finding(500), assumptions: finding(500) }),
   implementation_coverage: assessment,
   undeclared_mechanisms: assessment,
@@ -74,18 +72,18 @@ const decisionExamination = record({
 const fileId = Type.String({ pattern: "^F[0-9]{3,}$" });
 const file = record({
   path: text, operation: Type.Union([Type.Literal("create"), Type.Literal("modify"), Type.Literal("delete"), Type.Literal("rename")]),
-  destination: Type.Optional(text), change: plain(1000),
-  links: Type.Array(record({ decision_id: decisionId, contribution: plain(500) }), { minItems: 1 }),
+  destination: Type.Optional(text), change: prose(1000),
+  links: Type.Array(record({ decision_id: decisionId, contribution: prose(500) }), { minItems: 1 }),
 });
 const fileExamination = record({
   contributions: Type.Array(record({
-    decision_id: decisionId, assessment: plain(750), discrepancies: finding(750),
+    decision_id: decisionId, assessment: prose(750), discrepancies: finding(750),
   }), { minItems: 1 }),
   placement: assessment,
-  proportionality: record({ investigation: plain(750), excess: finding(750), simpler_alternative: finding(750) }),
+  proportionality: record({ investigation: prose(750), excess: finding(750), simpler_alternative: finding(750) }),
   scope_compliance: record({ additional_changes: finding(750) }),
   existing_functionality: record({
-    investigation: plain(750), affected_consumers: finding(750),
+    investigation: prose(750), affected_consumers: finding(750),
     behavior_to_preserve: finding(750), potential_regressions: finding(750),
   }),
   attention_required: finding(750),
@@ -498,13 +496,13 @@ export function planningFeatures(): Pick<Step<Planning>, "selection" | "workerTo
     tools: {
       foreman_create_requirement: scopeTool("Record one explicit commitment with an exact user quote, absolute document path and passage, or owner selection.",
         requirement, canChangeRequirements, async (doc, input, ctx) => {
-          await verifyRequirementSource(ctx, input.source);
+          await verifyOwnerSource(ctx, input.source);
           return doc.createRequirement(input);
         }),
       foreman_update_requirement: scopeTool("Correct one existing requirement from owner evidence. Retain its ID. Reassess dependent records.",
         record({ requirement_id: requirementId, ...requirement.properties }), canChangeRequirements,
         async (doc, { requirement_id, statement, source }, ctx) => {
-          await verifyRequirementSource(ctx, source);
+          await verifyOwnerSource(ctx, source);
           doc.changeRequirement(requirement_id, { statement, source });
           return requirement_id;
         }),
@@ -527,7 +525,7 @@ export function planningFeatures(): Pick<Step<Planning>, "selection" | "workerTo
           return item.id;
         }),
       foreman_reaffirm_open_decision: scopeTool("Explain why this question and its current resolution still apply after changing the requirement.",
-        record({ ...target.properties, reason: plain(300) }), canChangeQuestions, ({ book }, { open_decision_id, reason }) => {
+        record({ ...target.properties, reason: prose(300) }), canChangeQuestions, ({ book }, { open_decision_id, reason }) => {
           const item = byId(book.openDecisions, open_decision_id);
           byId(book.requirements, item.requirement_id);
           if (!item.needsReview) throw new Error(`${item.id}: no reassessment due`);
@@ -535,8 +533,9 @@ export function planningFeatures(): Pick<Step<Planning>, "selection" | "workerTo
           delete item.needsReview;
           return item.id;
         }),
-      foreman_record_owner_answer: scopeTool("Record one explicit owner answer and its source. Do not treat a model proposal as an answer.",
-        record({ ...target.properties, answer: plain(250), source }), canResolve, ({ book }, input) => {
+      foreman_record_owner_answer: scopeTool("Record one explicit owner answer with an exact user quote, absolute document path and passage, or owner selection. Do not treat a model proposal as an answer.",
+        record({ ...target.properties, answer: prose(250), source }), canResolve, async ({ book }, input, ctx) => {
+          await verifyOwnerSource(ctx, input.source);
           return resolution(book, input.open_decision_id, { status: "RESOLVED_BY_OWNER", answer: input.answer, source: input.source });
         }),
       foreman_propose_resolution: scopeTool("Designate an already linked architectural decision as a proposed answer. This does not create links.",

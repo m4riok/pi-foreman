@@ -199,7 +199,13 @@ for (const pkg of [lightweight, full]) test(`${pkg.name} SDK enforces individual
   const update = {requirement_id:"R001", ...correction};
   assert.match(await call("update_requirement",update,true), /Quote not found/);
   assert.deepEqual((await controller.refresh(ctx)).task,before.task);
-  sessionManager.appendMessage({role:"user",content:"Only selected captions",timestamp:Date.now()});
+  const answer = {open_decision_id:"O001",answer:"Only selected captions",source:{quote:"Only selected captions"}};
+  assert.match(await call("record_owner_answer",answer,true), /Quote not found/);
+  assert.deepEqual((await controller.refresh(ctx)).task,before.task);
+  assert.match(await call("record_owner_answer",answer,false,"Only selected\n  captions"), /O001/);
+  const recorded = (await controller.refresh(ctx)).task.data[pkg.id].book.openDecisions[0];
+  assert.equal(recorded.status,"RESOLVED_BY_OWNER");
+  assert.deepEqual(recorded.source,answer.source);
   await call("update_requirement",update);
   await assert.rejects(controller.owner(ctx,before.task,"finish"),/Task changed/);
   await call("remove_open_decision",{open_decision_id:"O001"});

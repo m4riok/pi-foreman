@@ -32,12 +32,12 @@ for (const pkg of [lightweight, full]) {
       { items: [declaration] }, { ...declaration, id: "F123" }, { ...declaration, status: "JUSTIFIED" },
       { ...declaration, purpose: "Extra" }, { ...declaration, requirements: ["R001"] }, { ...declaration, operation: "copy" },
       { ...declaration, change: "" }, { ...declaration, change: "a".repeat(1001) }, { ...declaration, links: [] },
-      ...[{ decision_id: "D001" }, { ...link, contribution: "a".repeat(501) }, { ...link, requirement_id: "R001" },
+      ...[{ decision_id: "D001" }, { ...link, decision_id: "D001 Render" }, { ...link, contribution: "a".repeat(501) }, { ...link, requirement_id: "R001" },
         { open_decision_id: "O001", contribution: "Text" }].map(item => ({ ...declaration, links: [link, item] })),
     ]) await assert.rejects(create(invalid), /Invalid submission/);
     const missing = { ...link, decision_id: "D099" };
     await assert.rejects(create({ ...declaration, links: [link, missing] }), /D099/);
-    assert.equal((await create(declaration)).result.message, "F001");
+    assert.equal((await create({ ...declaration, change: "D002 is **not** linked.\n- Draw captions for D001." })).result.message, "F001");
     assert.equal((await d.advance()).result.message, "D002: no linked file operation");
     const previous = structuredClone(d.state);
     await assert.rejects(d.tool("update_file_operation", { ...update, links: [second, missing] }), /D099/);
