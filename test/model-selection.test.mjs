@@ -102,15 +102,16 @@ test("step, phase and workflow pairs apply to existing participants without clon
   };
   await b.session.agent.prompt("Advance");
   assert.deepEqual(selected(b),phasePair);
-  assert.doesNotMatch(rendered(),/Model:/);
+  assert.match(rendered(),/Model: fixture\/preferred · low/);
   assert.deepEqual(seen,[override,phasePair]);
   await edit(undefined, phase);
   await b.controller.refresh(b.ctx);
   assert.deepEqual(selected(b),workflow);
-  assert.doesNotMatch(rendered(),/Model:/);
+  assert.match(rendered(),/Model: fixture\/standard · medium/);
   await edit(undefined);
   await b.controller.refresh(b.ctx);
   assert.deepEqual(selected(b),base);
+  assert.doesNotMatch(rendered(),/Model:/);
   const configs=await b.controller.storage(db=>configurations(db,catalog));
   assert.equal(configs.size,1);
   assert.deepEqual(configs.get("book").workflow.phases[0].steps[0].model,override);

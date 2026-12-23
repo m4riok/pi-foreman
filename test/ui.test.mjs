@@ -374,11 +374,12 @@ test("live status shows progress, notices and expandable details without taking 
   draft.status = () => warning;
   catalog.phases.get("curation").value.status = () => "2/5 complete";
   draft.advance = () => { throw new Error("Missing caption\nCheck the label"); };
-  let widget, footer, placement;
+  let widget, placement;
+  const footer = [];
   const notifications = [];
   const colors = new Set();
   const uiContext = {
-    setStatus(_key, value) { footer = value; },
+    setStatus(...args) { footer.push(args); },
     setWidget(_key, build, options) {
       placement = options?.placement;
       widget = build?.({ requestRender() {} }, { bold: s => s, fg(color, text) { colors.add(color); return text; } });
@@ -396,7 +397,7 @@ test("live status shows progress, notices and expandable details without taking 
   assert.deepEqual(widget.render(80), []);
   const { task } = await controller.start(ctx, "book", "Poster 印刷", "Print captions\nUse the full title");
   assert.equal(widget, mounted);
-  assert.equal(footer, "Foreman · curation");
+  assert.deepEqual(footer, []);
   const render = () => widget.render(80).join("\n");
   assert.match(render(), /👷 ━━━━  Task: Poster 印刷\n.*Book .* Curation .* Draft\n.*2\/5 complete\n.*F9 details\n.*⚠ PENDING render.ts/);
   assert.doesNotMatch(render(), /Print captions/);
@@ -424,14 +425,14 @@ test("live status shows progress, notices and expandable details without taking 
   await controller.disable();
   assert.equal(widget, mounted);
   assert.deepEqual(widget.render(80), []);
-  assert.equal(footer, undefined);
+  assert.deepEqual(footer, []);
   delete draft.decision;
   await controller.pick(ctx, task.id);
   assert.equal(widget, mounted);
   assert.match(render(), /Task: Poster 印刷/);
   await session.extensionRunner.emit({ type: "session_shutdown", reason: "reload" });
   assert.equal(widget, undefined);
-  assert.equal(footer, undefined);
+  assert.deepEqual(footer, []);
 });
 
 test("scoped controls and prompt edits and resets are independent", async t => {

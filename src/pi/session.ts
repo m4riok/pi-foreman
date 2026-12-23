@@ -250,8 +250,8 @@ export class Participation {
     const phase = view.active.phase?.name ?? (view.task.question || view.task.initialAgents ? "Initialization" : "Workflow finished");
     this.restoreSelection = expose(this.pi, view.active, view.env, this.selection!.original, this.registered,
       (call, ctx) => this.invoke(ctx, call), this.restoreSelection);
-    await this.useModel(ctx, view.active.model);
-    const override = view.active.entry?.model;
+    const override = view.active.model;
+    await this.useModel(ctx, override);
     this.status.show(view, phase, override && { ...override, thinking: this.pi.getThinkingLevel() });
   }
 

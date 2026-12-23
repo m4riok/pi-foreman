@@ -46,7 +46,6 @@ export class StatusPanel {
 
   show(view: Snapshot, phase: string, override?: ModelChoice) {
     this.current = projection(view, phase, override);
-    this.ui?.setStatus(key, `Foreman · ${view.active.ctx.phase ?? phase}`);
     this.tui?.requestRender();
   }
 
@@ -73,7 +72,6 @@ export class StatusPanel {
     this.current = undefined;
     this.latest = undefined;
     this.expanded = false;
-    this.ui?.setStatus(key, undefined);
     this.tui?.requestRender();
   }
 
