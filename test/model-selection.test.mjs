@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { configurations, setModel } from "../src/engine/configurations.ts";
-import { model, response, sample, sdk, workspace } from "./fixtures.mjs";
+import { model, response, sample, sdk, simulate, workspace } from "./fixtures.mjs";
 
 const pair = (id, thinking) => ({provider:"fixture",id,thinking});
 const base=pair("base","low"), workflow=pair("standard","medium"), override=pair("preferred","high");
@@ -11,15 +11,68 @@ function extra(pi) {
 }
 const selected = app => pair(app.ctx.model.id,app.pi.getThinkingLevel());
 
-test("step, phase and workflow pairs apply to existing participants without cloning and restore Pi's own pair",async t=>{
-  const work=await workspace(t);
-  const catalog=await sample(work);
-  const a=await sdk(work,catalog,{extra,selectedModel:models[0]});
+function statusPanel() {
   let panel;
   const uiContext = { setStatus() {}, notify() {}, setWidget(_key,build) {
     panel = build?.({ requestRender() {} }, { bold:s=>s, fg:(_,s)=>s });
   } };
-  const rendered = () => panel.render(80).join("\n");
+  return { uiContext, rendered: () => panel.render(80).join("\n") };
+}
+
+test("Pi model selection during a phase override updates the session default across refresh and resume", async t => {
+  const work = await workspace(t);
+  const catalog = await sample(work);
+  const { uiContext, rendered } = statusPanel();
+  const a = await sdk(work, catalog, { extra, selectedModel: models[0], uiContext, persisted: true });
+  const { workflow: flow } = await a.controller.start(a.ctx, "book", "Example", "Test");
+  await a.controller.storage(db => setModel(db, catalog, "book", override, flow.phases[0]));
+  await a.controller.refresh(a.ctx);
+  await simulate(a.session);
+  assert.deepEqual(selected(a), override);
+  assert.doesNotMatch(rendered(), /Session default/);
+
+  await a.session.setModel(models[1]);
+  const preference = selected(a);
+  assert.ok(rendered().includes(`ℹ Override active. Session default saved: fixture/standard · ${preference.thinking}`), rendered());
+  await a.controller.refresh(a.ctx);
+  assert.deepEqual(selected(a), override);
+  const sessionFile = a.sessionManager.getSessionFile();
+  await a.session.dispose();
+
+  const b = await sdk(work, catalog, { extra, selectedModel: models[2], sessionFile });
+  t.after(() => b.session.dispose());
+  assert.deepEqual(selected(b), override);
+  await b.controller.disable();
+  assert.deepEqual(selected(b), preference);
+  assert.deepEqual(b.errors, []);
+});
+
+test("without an override Pi model selection sticks silently and becomes the next baseline", async t => {
+  const work = await workspace(t);
+  const catalog = await sample(work);
+  const { uiContext, rendered } = statusPanel();
+  const app = await sdk(work, catalog, { extra, selectedModel: models[0], uiContext });
+  t.after(() => app.session.dispose());
+  const { workflow: flow } = await app.controller.start(app.ctx, "book", "Example", "Test");
+  await app.session.setModel(models[1]);
+  const preference = selected(app);
+  await app.controller.refresh(app.ctx);
+  assert.deepEqual(selected(app), preference);
+  assert.doesNotMatch(rendered(), /ℹ/);
+  await app.controller.storage(db => setModel(db, catalog, "book", override, flow.phases[0].steps[0]));
+  await app.controller.refresh(app.ctx);
+  assert.deepEqual(selected(app), override);
+  assert.doesNotMatch(rendered(), /ℹ/);
+  await simulate(app.session, [{ name: "foreman_advance" }]);
+  assert.deepEqual(selected(app), preference);
+  assert.doesNotMatch(rendered(), /ℹ/);
+});
+
+test("step, phase and workflow pairs apply to existing participants without cloning and restore Pi's own pair",async t=>{
+  const work=await workspace(t);
+  const catalog=await sample(work);
+  const a=await sdk(work,catalog,{extra,selectedModel:models[0]});
+  const { uiContext, rendered } = statusPanel();
   const b=await sdk(work,catalog,{extra,selectedModel:models[0],uiContext});
   t.after(()=>Promise.all([a.session.dispose(),b.session.dispose()]));
   a.pi.setThinkingLevel(base.thinking);

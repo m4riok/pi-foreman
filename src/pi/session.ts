@@ -19,6 +19,7 @@ import { commandPalette } from "../ui/command-palette.ts";
 import { emptyPopup } from "../ui/popup.ts";
 import { taskNavigator } from "../ui/task-navigator.ts";
 import { workflowBrowser } from "../ui/workflow-browser.ts";
+import { modelLabel } from "../ui/workflow-entry.ts";
 import { panel, pending } from "../ui/task-panel.ts";
 import { detailsShortcut, type Level, StatusPanel } from "../ui/status.ts";
 
@@ -33,6 +34,7 @@ export class Participation {
   readonly registered = new Map<string, ToolSpec>();
   readonly status = new StatusPanel();
   private selection?: Selection;
+  private applyingModel = false;
   private project?: string;
   private tree?: string;
   private timer?: ReturnType<typeof setInterval>;
@@ -194,22 +196,39 @@ export class Participation {
     return { id: ctx.sessionManager.getSessionId(), toolSource: this.toolSource };
   }
 
+  private saveBaseline({ provider, id }: Pick<ModelChoice, "provider" | "id">) {
+    const baseline = { provider, id, thinking: this.pi.getThinkingLevel() };
+    this.selection = { ...this.selection!, baseline };
+    this.pi.appendEntry(entryType, this.selection);
+    return baseline;
+  }
+
+  modelSelected(model: Pick<ModelChoice, "provider" | "id">) {
+    // Pi already saves the selection. Only an active override needs a new restore target.
+    if (this.applyingModel || !this.selection?.baseline) return;
+    const baseline = this.saveBaseline(model);
+    this.status.notice("info", `Override active. Session default saved: ${modelLabel(baseline)}`);
+  }
+
   private async useModel(ctx: ExtensionContext, choice?: ModelChoice) {
     const selection = this.selection!;
     const target = choice ?? selection.baseline;
     if (!target) return;
-    if (choice && !selection.baseline && ctx.model) {
-      selection.baseline = { provider: ctx.model.provider, id: ctx.model.id, thinking: this.pi.getThinkingLevel() };
-      this.pi.appendEntry(entryType, { ...selection });
-    }
+    if (choice && !selection.baseline && ctx.model) this.saveBaseline(ctx.model);
     if (ctx.model?.provider !== target.provider || ctx.model.id !== target.id) {
       const model = ctx.modelRegistry.find(target.provider, target.id);
-      if (!model || !await this.pi.setModel(model)) throw new Error(`Model unavailable: ${target.provider}/${target.id}`);
+      // pi.setModel emits the same model_select event as /model before it resolves.
+      this.applyingModel = true;
+      try {
+        if (!model || !await this.pi.setModel(model)) throw new Error(`Model unavailable: ${target.provider}/${target.id}`);
+      } finally {
+        this.applyingModel = false;
+      }
     }
     if (this.pi.getThinkingLevel() !== target.thinking) this.pi.setThinkingLevel(target.thinking);
     if (!choice) {
-      delete selection.baseline;
-      this.pi.appendEntry(entryType, { ...selection });
+      this.selection = { task: selection.task, original: selection.original };
+      this.pi.appendEntry(entryType, this.selection);
     }
   }
 
@@ -379,6 +398,7 @@ export function install(pi: ExtensionAPI, catalog: Catalog, home: string): Parti
     if (notices.used.length) session.notify(ctx, `Older versions in use: ${notices.used.join(", ")}`, "warning");
   });
   pi.on("session_tree", async (_event, ctx) => session.restore(ctx));
+  pi.on("model_select", event => session.modelSelected(event.model));
   pi.on("before_agent_start", async (event, ctx) => {
     const view = await session.refresh(ctx);
     if (view) return { systemPrompt: `${event.systemPrompt}\n\n${guidance(view.active)}` };
