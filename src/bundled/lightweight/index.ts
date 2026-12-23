@@ -29,7 +29,7 @@ const lightweight: Package = {
     api.type<Reviewed>(type, { name: "Lightweight", phases: [planning, implementation, review] });
     api.phase<Draft>(planning, {
       name: "Planning",
-      guidance: prompt(`Investigate and prepare the questionnaire and implementation plan. Do not implement until the owner advances to Implementation. ${planningPrompts.delegation}`),
+      guidance: prompt(`Investigate and clarify the owner's request. Follow the instructions of the current step exclusively. Do not anticipate or perform work belonging to other steps. Do not implement until the owner advances to Implementation. ${planningPrompts.delegation}`),
       repeatPrompt: prompt("Revisit the existing deliverables. Inspect them before revising only what has changed. Preserve unaffected IDs and records. Apply owner corrections with the dedicated update and removal tools. Trace actual dependencies, not topical similarity. Address each affected open decision individually. Remove obsolete questions; reaffirm unchanged ones only with a specific reason. Reassess dependent mechanisms, files and deliverables at their steps. Suspend implementation and tell workers to pause until the owner advances again."),
       artifacts: { scratchpad: Scratchpad, questionnaire: QuestionnaireArtifact },
     });

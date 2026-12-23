@@ -7,6 +7,11 @@ export const instructions = {
   foreman_advance: prompt("Request advancement of the current workflow step after satisfying its requirements."),
   foreman_answer: prompt("Submit an answer for the current guided item using its exact ID."),
 };
+export const workflowContext = prompt(`You are participating in a workflow managed by Foreman.
+
+A workflow consists of ordered phases. Each active phase contains one or more steps. Each step has its own purpose, instructions and available tools.
+
+You are responsible only for the current step. Do not anticipate or perform the responsibilities of subsequent steps.`);
 export const repeatPrompt = prompt("This phase is being repeated. Inspect existing deliverables and amend them in place rather than recreating them.");
 export interface Preferences { settings: Record<string, SettingValue>; prompts: Record<string, string> }
 export const scoped = (scope: string, key: string) => `${scope}:${key}`;
@@ -28,7 +33,7 @@ export function declarations(catalog: Catalog, provider: Provider) {
 
 export function controls(catalog: Catalog, workflow?: Workflow) {
   const packages = new Map<string, { settings: Record<string, Setting>; prompts: Record<string, ModelPrompt> }>();
-  packages.set("", { settings: {}, prompts: { ...instructions } });
+  packages.set("", { settings: {}, prompts: { ...instructions, workflowContext } });
   for (const provider of catalog.providers(workflow)) {
     const { owner, scope, value } = provider;
     if (!packages.has(owner)) packages.set(owner, { settings: {}, prompts: {} });

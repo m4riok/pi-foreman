@@ -281,7 +281,7 @@ export class Participation {
       previous = request.context;
       const matches = (current: Snapshot) => current.task.id === id && current.active.step === active.step &&
         (!active.step?.agent || current.active.step?.agent?.(current.active.ctx)?.context === request.context);
-      const prompt = [active.guidance, request.prompt].filter(Boolean).join("\n\n");
+      const prompt = [active.orientation, active.guidance, request.prompt].filter(Boolean).join("\n\n");
       await runContext(ctx, dirname(this.path), { ...request, prompt }, operations(active, env, true), async call => {
         const current = await this.refresh(ctx, call);
         if (!current || !matches(current)) return "Context finished";

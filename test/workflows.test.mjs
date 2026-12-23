@@ -52,6 +52,11 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   assert.ok(!a.pi.getActiveTools().includes("write"));
   assert.ok(!a.pi.getActiveTools().includes("foreman_complete"));
   await assert.rejects(a.controller.maintainTask(a.ctx, task.id, "COMPLETE"), /running workflow/);
+  const [, discussion] = (await tool("scratchpad", { action: "read" })).split("\n\n## Foreman workflow");
+  assert.match(discussion, /Current phase: Planning\nCurrent step: Discussion\n\n## Task\nCaption feature\n\nPrint captions/);
+  assert.match(discussion, /## Phase guidance\n.*current step.*Do not implement until the owner advances to Implementation/);
+  assert.match(discussion, /## Step guidance\n.*mutual understanding[\s\S]*scratchpad exclusively.*Do not use it to draft deliverables or track implementation progress[\s\S]*Finish discussion in \/foreman/);
+  assert.doesNotMatch(discussion, /\bPRD\b|implementation plan|questionnaire|Investigation and drafting only/i);
   await simulate(a.session, [], "Please print the following: Print captions");
   await proposalReview({advance,tool,owner});
   const review = await current();
@@ -149,7 +154,7 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   assert.equal((await current()).active.step.name,"Review Assessment");
   assert.match(await b.controller.preflight(b.ctx,{name:"foreman_advance",input:{}}),/unavailable at Review Assessment/);
   assert.ok(!b.pi.getActiveTools().includes("write"));
-  assert.equal(JSON.parse((await tool("active_review")).split("\n\nCaption feature")[0]).verdict,"PASS");
+  assert.equal(JSON.parse((await tool("active_review")).split("\n\n## Foreman workflow")[0]).verdict,"PASS");
   assert.equal(index,results.length*(workflow===full?2:1));
   await owner("advance");
   assert.deepEqual((await current()).task.position,[]);

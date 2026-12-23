@@ -5,6 +5,7 @@ import { Catalog } from '../src/engine/catalog.ts';
 import { activity, execute, inspectTask } from '../src/engine/execution.ts';
 import { compose, occurrence } from '../src/engine/workflow.ts';
 import { controls } from '../src/settings.ts';
+import { guidance } from '../src/pi/tools.ts';
 
 const env = { cwd: '.', settings: {}, prompts: {} };
 const advance = { kind: 'advance' };
@@ -38,9 +39,10 @@ test('phase boundaries, repeat guidance, free conversation and post-workflow rou
   assert.deepEqual([ctx.typeSettings.limit,ctx.phaseSettings.limit,ctx.settings.limit], [1,2,3]);
   assert.equal(ctx.state.x, 2);
   assert.equal(ctx.routeTo, undefined);
-  assert.equal(view().guidance, 'Phase\n\nStep');
+  assert.equal(view().guidance, '## Phase guidance\nPhase\n\n## Step guidance\nStep');
   assert.match((await send(advance)).announcement, /Plan.*Write/);
   assert.deepEqual(run.position, ['p']);
+  assert.equal(guidance(view()), '');
   await send(owner('repeat-phase'));
   assert.match(view().guidance, /being repeated/);
   await send(advance);
@@ -48,9 +50,31 @@ test('phase boundaries, repeat guidance, free conversation and post-workflow rou
   assert.equal(view().step.name, 'Last');
   await send(advance);
   assert.deepEqual(run.position, []);
+  assert.equal(guidance(view()), '');
   assert.equal(run.status, 'ACTIVE');
   await send(owner('back'));
   assert.match(view().guidance, /being repeated/);
+});
+
+test('workflow context identifies the active imported step and can be customized and reset independently', async () => {
+  const { catalog, workflow, run, send } = fixture({
+    step: { guide: { current: () => ({ id: 'Q1', instructions: 'Inspect the caption' }) } },
+  });
+  run.title = 'Poster';
+  run.description = 'Print captions';
+  await send();
+  const prompts = {};
+  const render = () => guidance(activity(catalog, workflow, run, { ...env, prompts }));
+  const initial = render();
+  const spec = controls(catalog, workflow).get('').prompts.workflowContext;
+  assert.match(spec.default, /workflow managed by Foreman[\s\S]*ordered phases[\s\S]*responsible only for the current step/);
+  assert.ok(initial.includes(spec.default));
+  assert.match(initial, /Current workflow: Demo\nCurrent phase: Plan\nCurrent step: Imported\n\n## Task\nPoster\n\nPrint captions/);
+  assert.match(initial, /## Phase guidance\nPhase\n\n## Step guidance\nStep\n\n## Guided item\nQ1: Inspect the caption/);
+  prompts.workflowContext = 'Custom workflow explanation';
+  assert.equal(render(), initial.replace(spec.default, prompts.workflowContext));
+  delete prompts.workflowContext;
+  assert.equal(render(), initial);
 });
 
 class Part extends Artifact {

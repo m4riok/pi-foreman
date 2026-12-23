@@ -24,6 +24,7 @@ for (const question of [false, true]) test(`initialization agents finish before 
     const result = messages.find(m => m.role === "toolResult");
     if (!result) {
       assert.match(JSON.stringify(messages), /Gather facts before entering/);
+      assert.doesNotMatch(JSON.stringify(messages), /Current step:/);
       order.push("agent");
       return response([{ name: "ls", input: { path: "." } }]);
     }
@@ -63,9 +64,9 @@ test("isolated step agents receive phase, repeat and step guidance before the sp
   const { task } = await controller.start(ctx, "book", "Example", "Test");
   await controller.owner(ctx, task, "next");
   await controller.owner(ctx, (await controller.refresh(ctx)).task, "publish");
-  assert.match(JSON.stringify(calls[0]), /Shared phase instruction.*Narrow step instruction.*Agent assignment/);
+  assert.match(JSON.stringify(calls[0]), /Current workflow: Book.*Current phase: Curation.*Current step: Draft.*Shared phase instruction.*Narrow step instruction.*Agent assignment/);
   assert.doesNotMatch(JSON.stringify(calls[0]), /Repeat instruction/);
-  assert.match(JSON.stringify(calls[1]), /Shared phase instruction.*Repeat instruction.*Narrow step instruction.*Agent assignment/);
+  assert.match(JSON.stringify(calls[1]), /Shared phase instruction.*## Repeat guidance.*Repeat instruction.*Narrow step instruction.*Agent assignment/);
 });
 
 test("session join can update package state but cannot initiate decisions", async t => {

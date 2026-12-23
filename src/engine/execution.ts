@@ -1,5 +1,5 @@
 import type { AgentRequest, Context, Interaction, Operation, Result, TaskInfo, Workflow } from "../api.ts";
-import { declarations, scoped, values, type Preferences } from "../settings.ts";
+import { declarations, scoped, values, workflowContext, type Preferences } from "../settings.ts";
 import type { Catalog } from "./catalog.ts";
 import { artifactRegistry } from "./artifacts.ts";
 import { current, nextPhase, route, start } from "./workflow.ts";
@@ -69,10 +69,19 @@ export function activity(catalog: Catalog, workflow: Workflow, run: Run, env: En
   const ctx = step ? context(step, phase, step.value.routes === true) : phaseCtx ?? typeCtx;
   const next = phase && nextPhase(workflow, phaseId);
   const nextName = next && catalog.phases.get(next.phase)!.value.name;
-  const guidance = [phase?.value.guidance && phaseCtx?.prompt("guidance"), run.repeating && phaseCtx?.prompt("repeat"),
-    step?.value.guidance && ctx.prompt("guidance")].filter(Boolean).join("\n\n");
+  const orientation = step && phase && [
+    "## Foreman workflow",
+    env.prompts.workflowContext ?? workflowContext.default,
+    `Current workflow: ${workflow.name}\nCurrent phase: ${phase.value.name}\nCurrent step: ${step.value.name}`,
+  ].join("\n\n");
+  const section = (name: string, text?: string) => step && text ? `## ${name} guidance\n${text}` : text;
+  const guidance = [
+    phase?.value.guidance && section("Phase", phaseCtx?.prompt("guidance")),
+    run.repeating && section("Repeat", phaseCtx?.prompt("repeat")),
+    step?.value.guidance && section("Step", ctx.prompt("guidance")),
+  ].filter(Boolean).join("\n\n");
   return {
-    ctx, typeCtx, type: type.value, phase: phase?.value, step: step?.value, entry, agents, interactions, guidance,
+    ctx, typeCtx, type: type.value, phase: phase?.value, step: step?.value, entry, agents, interactions, orientation, guidance,
     toolChanges, model: entry?.model ?? container?.model ?? workflow.model,
     get waiting() { return run.waiting; },
     actions: step?.value.actions ?? (finished(run) ? type.value.after : undefined),

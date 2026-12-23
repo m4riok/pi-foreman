@@ -27,7 +27,11 @@ export const deliverablesPrompt = `Read the PRD and implementation plan and appr
 Only the owner can end this discussion through /foreman: Advance validates the deliverables and goes to the Planning boundary; Amend revisits PRD generation with the existing work.`;
 
 export const planningPrompts = {
-  discussion: "Use the preceding conversation. Clarify what the owner wants, investigating as needed. Stay in discussion until the owner selects Finish discussion in /foreman. Investigation and drafting only; enabling Bash is not implementation approval.",
+  discussion: `Discuss the owner's request, investigate relevant existing functionality, clarify ambiguities and explore possible approaches with the owner. The objective is mutual understanding, not producing formal deliverables or obtaining implementation approval.
+
+Use the scratchpad exclusively to preserve relevant investigation findings, technical references and working observations. Do not use it to draft deliverables or track implementation progress.
+
+Remain in discussion until the owner selects Finish discussion in /foreman.`,
   delegation: "You coordinate delegated work. Give each worker relevant task context, instructions, approved boundaries and architectural decisions. Report results and progress yourself. Investigate and answer for deviations throughout your delegation tree. Delegate only work permitted in this activity.",
   requirements: `Read the owner's instructions and foreman_questionnaire first. Use foreman_create_requirement once per independently satisfiable owner commitment, including explicit technical constraints. Split independent commitments. Preserve vague wording: "secure passwords" does not specify a length or policy. Do not turn context, suggestions, research, assumed defaults or best practices into requests.
 Use one statement (250 characters maximum). Cite exact words from a single user message on this session branch, the absolute path of an owner-provided document and an exact passage, or the question and explicit owner selection. Foreman checks quotes and passages on creation and correction, ignoring only whitespace differences. A matching quotation is not enough: it must actually instruct you to do this. Foreman assigns the ID. Correct existing records by ID rather than duplicating them. Leave missing specifications for Open Decisions.`,

@@ -40,8 +40,12 @@ export function guidance(active: Activity) {
   const { ctx, step } = active;
   if (!step) return "";
   const item = step.guide?.current(ctx);
-  return [ctx.task.title, ctx.task.description, step.name, active.guidance, item && `${item.id}: ${item.instructions}`]
-    .filter(Boolean).join("\n\n");
+  return [
+    active.orientation,
+    `## Task\n${ctx.task.title}`, ctx.task.description,
+    active.guidance,
+    item && `## Guided item\n${item.id}: ${item.instructions}`,
+  ].filter(Boolean).join("\n\n");
 }
 
 function applyChanges(tools: Set<string>, changes: Map<string, boolean>) {

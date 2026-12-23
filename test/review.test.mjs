@@ -304,7 +304,7 @@ for (const [host, imported] of [[lightweight,full],[full,lightweight]]) {
     assert.ok(pi.getActiveTools().includes("foreman_active_review"));
     const [read] = await simulate(session,[{name:"foreman_active_review"}]);
     assert.equal(read.isError,false);
-    assert.deepEqual(JSON.parse(read.content[0].text.split("\n\nCaption feature")[0]),expected);
+    assert.deepEqual(JSON.parse(read.content[0].text.split("\n\n## Foreman workflow")[0]),expected);
     assert.deepEqual((await controller.refresh(ctx)).task.data[host.id].review,d.state.review);
   });
 }
