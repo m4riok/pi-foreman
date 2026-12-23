@@ -279,14 +279,11 @@ export class Participation {
       const request = scheduled ?? active.step?.agent?.(active.ctx);
       if (!request || (!scheduled && request.context === previous)) break;
       previous = request.context;
-      const matches = (current: Snapshot) => current.task.id === id && current.active.step === active.step &&
-        (!active.step?.agent || current.active.step?.agent?.(current.active.ctx)?.context === request.context);
       const prompt = [active.orientation, active.guidance, request.prompt].filter(Boolean).join("\n\n");
       await runContext(ctx, dirname(this.path), { ...request, prompt }, operations(active, env, true), async call => {
         const current = await this.refresh(ctx, call);
-        if (!current || !matches(current)) return "Context finished";
-        return this.reason(current, call, true);
-      }, call => this.apply(ctx, requestFor(call), call, undefined, matches));
+        return current && this.reason(current, call, true);
+      }, call => this.apply(ctx, requestFor(call), call, undefined, true));
       next = await this.refresh(ctx);
     }
     if (initialAgents && next?.task.initialAgents && this.id === id) {
@@ -320,7 +317,7 @@ export class Participation {
     return this.apply(ctx, { kind: "owner", name, input }, undefined, shown);
   }
 
-  private async apply(ctx: ExtensionContext, request: Request, call?: ToolCall, shown?: Task, agent?: (view: Snapshot) => boolean) {
+  private async apply(ctx: ExtensionContext, request: Request, call?: ToolCall, shown?: Task, agent = false) {
     const id = this.id;
     if (!id) throw new Error("No active Foreman task");
     const response = await this.inProject(ctx, async (db, project) => {
@@ -329,8 +326,7 @@ export class Participation {
       const { task, workflow, env } = view;
       if (shown && !isDeepStrictEqual(shown, task)) throw new Error("Task changed; inspect it again");
       if (call) {
-        if (agent && !agent(view)) throw new Error("Context finished");
-        const reason = this.reason(view, call, !!agent);
+        const reason = this.reason(view, call, agent);
         if (reason !== undefined) throw new Error(reason);
         if (call.name === "foreman_link") {
           await linkTasks(db, task, call.input.target as string);
