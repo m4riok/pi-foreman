@@ -27,6 +27,9 @@ for (const pkg of [lightweight, full]) {
     await assert.rejects(d.advance(), /requires a contributed action/);
     assert.deepEqual(Object.keys(d.view().actions), ["advance", "planning"]);
     assert.equal((await d.owner("advance")).active.navigation.next, "Foreman Review");
+    const repeated = (await d.owner("repeat-phase")).active;
+    assert.match(repeated.guidance, /## Repeat guidance\nReassess the existing implementation.*Do not revise Planning deliverables/);
+    assert.doesNotMatch(repeated.guidance, /amend them in place/);
   });
 }
 

@@ -148,12 +148,14 @@ export function registerExaminations(api: Registration) {
   });
   add("decisions", {
     description: "Examine each mechanism against owner evidence, existing capabilities, alternatives, scope and file operations. Flag concerns for owner review.",
-    name: "Architectural justification", prompts: prompts({ decisions: planningPrompts.decisions }), guide: decisions, advance: success,
+    name: "Architectural justification", guidance: prompt(planningPrompts.justification),
+    prompts: prompts({ decisions: planningPrompts.decisions }), guide: decisions, advance: success,
     tools: { foreman_justify_architectural_decision: decisionExaminationTool() },
   });
   add("declarations", {
     description: "Assess every declared contribution, then examine placement, proportionality, scope and impact on existing functionality. Flag concerns for owner review.",
-    name: "File justification", prompts: prompts({ declarations: planningPrompts.declarations }), guide: declarations,
+    name: "File justification", guidance: prompt(planningPrompts.justification),
+    prompts: prompts({ declarations: planningPrompts.declarations }), guide: declarations,
     tools: { foreman_justify_file_operation: fileExaminationTool() },
     advance(ctx) {
       const decision = questionnaire(ctx).book.decisions.find(outstanding);

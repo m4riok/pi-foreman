@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compose } from "../src/engine/workflow.ts";
 import { scoped } from "../src/settings.ts";
+import { guidance } from "../src/pi/tools.ts";
 import { approve, declaration, drive, examination, fileExamination, full, lightweight, mechanism, released, request } from "./fixtures.mjs";
 
 const question = { requirement_id: "R001", question: "Where to print?", ambiguity: "Placement is unspecified." };
@@ -109,6 +110,26 @@ for (const pkg of [lightweight, full]) {
     assert.match(result.message, /D001: architectural examination required/);
     assert.equal(active.step.name, "File justification");
     assert.equal(active.ctx.routeTo, undefined);
+  });
+
+  test(`${pkg.name}: both justification steps retain advancement guidance after the last item`, async () => {
+    const d = await start(pkg);
+    const check = () => {
+      const current = guidance(d.view());
+      assert.doesNotMatch(current, /## Guided item/);
+      assert.match(current, /## Step guidance\n.*When no guided item remains, call foreman_advance/);
+    };
+    await submit(d, "D001");
+    await submit(d, "D002");
+    assert.match(guidance(d.view()), /## Guided item\nD003:/);
+    await submit(d, "D003", titles);
+    check();
+    await d.advance();
+    await d.tool("justify_file_operation", first);
+    assert.match(guidance(d.view()), /## Guided item\nF002:/);
+    await d.tool("justify_file_operation", second);
+    check();
+    assert.equal((await d.advance()).active.step.name, "Proposal Review");
   });
 
   test(`${pkg.name}: File justification uses its own configurable prompt`, async () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deficiencies } from "../src/bundled/lightweight/examination.ts";
-import { assess, assessments, pass, approve, declaration, drive, examination, fileExamination, mechanism, finishPlanning, planStep, request, lightweight, full, released, workspace } from "./fixtures.mjs";
+import { assess, assessments, pass, approve, declaration, drive, examination, fileExamination, mechanism, finishPlanning, proposalReview, planStep, request, lightweight, full, released, workspace } from "./fixtures.mjs";
 import { scoped } from "../src/settings.ts";
 const draft = () => drive(released(lightweight),lightweight);
 
@@ -26,6 +26,19 @@ async function recordRequirements(d) {
 }
 
 for (const pkg of [lightweight, full]) {
+  test(`${pkg.name}: repeated Planning confines questions to the appropriate step`, async () => {
+    const d = drive(released(pkg), pkg);
+    await proposalReview(d);
+    await d.owner("amend");
+    const requirements = d.view().guidance;
+    assert.match(requirements, /## Repeat guidance\n.*assigned to this step/);
+    assert.doesNotMatch(requirements, /Investigate and clarify|reaffirm|remove obsolete questions/i);
+    const questions = (await d.advance()).active.guidance;
+    assert.match(questions, /Record the questions here; do not ask the owner/);
+    assert.match(questions, /Leave unanswered questions open for Scope Review/);
+    assert.match(questions, /reassessment.*reaffirm it with a specific reason/);
+  });
+
   test(`${pkg.name}: Architecture validates a whole decision before saving it or assigning an ID`, async () => {
     const d = drive(released(pkg),pkg);
     await recordRequirements(d);

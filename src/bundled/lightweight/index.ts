@@ -29,13 +29,16 @@ const lightweight: Package = {
     api.type<Reviewed>(type, { name: "Lightweight", phases: [planning, implementation, review] });
     api.phase<Draft>(planning, {
       name: "Planning",
-      guidance: prompt(`Investigate and clarify the owner's request. Follow the instructions of the current step exclusively. Do not anticipate or perform work belonging to other steps. Do not implement until the owner advances to Implementation. ${planningPrompts.delegation}`),
-      repeatPrompt: prompt("Revisit the existing deliverables. Inspect them before revising only what has changed. Preserve unaffected IDs and records. Apply owner corrections with the dedicated update and removal tools. Trace actual dependencies, not topical similarity. Address each affected open decision individually. Remove obsolete questions; reaffirm unchanged ones only with a specific reason. Reassess dependent mechanisms, files and deliverables at their steps. Suspend implementation and tell workers to pause until the owner advances again."),
+      guidance: prompt(`Follow the instructions of the current step exclusively. Do not anticipate or perform work belonging to other steps. Do not implement until the owner advances to Implementation. ${planningPrompts.delegation}`),
+      repeatPrompt: prompt("This is an amendment, not a fresh start. Revisit only the records or deliverables assigned to this step. Inspect them before revising anything. If this step calls for revisions, use its dedicated tools and trace actual dependencies. Preserve unaffected IDs and records. Keep implementation paused and tell any implementation workers to pause until the owner advances to Implementation."),
       artifacts: { scratchpad: Scratchpad, questionnaire: QuestionnaireArtifact },
     });
     registerExaminations(api);
     registerPlan(api);
-    api.phase(implementation, { name: "Implementation", status: implementationFeatures().status });
+    api.phase(implementation, {
+      name: "Implementation", status: implementationFeatures().status,
+      repeatPrompt: prompt("Reassess the existing implementation against the approved plan. Keep work that already meets its criteria. Do not revise Planning deliverables."),
+    });
     api.step(implementation, implementationStep());
     registerReview(api);
     api.workflow({ id: type, type, name: "Lightweight", steps: [
