@@ -14,7 +14,7 @@ export function record<T extends TProperties>(fields: T) {
   return Type.Object(fields, { additionalProperties: false });
 }
 
-const prose = (maxLength: number) => Type.String({ pattern: "\\S", maxLength });
+export function prose(maxLength: number) { return Type.String({ pattern: "\\S", maxLength }); }
 const excerpt = prose(500);
 const documentPath = Type.String({ maxLength: 500, pattern: String.raw`^\S(?:[^\r\n]*\S)?$` });
 const source = Type.Union([
@@ -169,11 +169,15 @@ export function missingFileLinks(book: Questionnaire, file: FileOperation) {
   return file.links.map(link => link.decision_id).filter(id => !book.decisions.some(d => d.id === id));
 }
 
-async function checkPath(root: string, path: string, mustExist: boolean) {
+export function checkRelativePath(path: string) {
   const parts = path.split(/[\\/]/);
   if (win32.parse(path).root || /[*?\r\n]/.test(path) || parts.includes("..") || !parts.at(-1) || parts.at(-1) === ".") {
     throw new Error(`Expected one repository-relative file path without wildcards: ${path}`);
   }
+}
+
+async function checkPath(root: string, path: string, mustExist: boolean) {
+  checkRelativePath(path);
   let entry;
   try {
     entry = await lstat(resolve(root, path));

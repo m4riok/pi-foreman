@@ -1,6 +1,8 @@
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, wrapTextWithAnsi, type TUI } from "@earendil-works/pi-tui";
+import type { ModelChoice } from "../api.ts";
 import type { Snapshot } from "../pi/session.ts";
+import { modelLabel } from "./workflow-entry.ts";
 import { pending } from "./task-panel.ts";
 
 const key = "foreman";
@@ -10,7 +12,7 @@ const icons = { info: "ℹ", warning: "⚠", error: "✖" };
 const clean = (text: string) => text.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, " ");
 const inline = (text: string) => clean(text).replaceAll("\n", " ");
 
-function projection(view: Snapshot, phase: string) {
+function projection(view: Snapshot, phase: string, override?: ModelChoice) {
   const { task, workflow, active } = view;
   const decision = pending(view);
   const item = active.step?.guide?.current(active.ctx);
@@ -19,7 +21,7 @@ function projection(view: Snapshot, phase: string) {
   if (item) activity.push(item.id);
   const details = active.statuses();
   return {
-    title: task.title, description: task.description, activity,
+    title: task.title, description: task.description, activity, override,
     waiting: decision && Object.keys(decision.choices).length ? decision.title : undefined,
     progress: details.filter(s => !s.startsWith("⚠")), warnings: details.filter(s => s.startsWith("⚠")),
   };
@@ -42,8 +44,8 @@ export class StatusPanel {
     }, { placement: "aboveEditor" });
   }
 
-  show(view: Snapshot, phase: string) {
-    this.current = projection(view, phase);
+  show(view: Snapshot, phase: string, override?: ModelChoice) {
+    this.current = projection(view, phase, override);
     this.ui?.setStatus(key, `Foreman · ${view.active.ctx.phase ?? phase}`);
     this.tui?.requestRender();
   }
@@ -92,6 +94,7 @@ export class StatusPanel {
     const activity = view.activity.map(inline).join("  ›  ");
     const progress = view.progress.map(inline).join(" · ");
     const rows = [theme.fg("muted", activity)];
+    if (view.override) rows.push(dim("Model: ") + theme.fg("success", inline(modelLabel(view.override))));
     if (progress) rows.push(theme.fg("success", progress));
     const state = view.waiting ? theme.fg("warning", "◆ Awaiting decision") : theme.fg("success", "● Active");
     rows.push(state + hint);

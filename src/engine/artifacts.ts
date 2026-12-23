@@ -1,4 +1,4 @@
-import type { Artifact, ArtifactAccess, ArtifactClass, Workflow } from "../api.ts";
+import type { Artifact, ArtifactAccess, ArtifactClass, Deliverable, Workflow } from "../api.ts";
 import type { Catalog } from "./catalog.ts";
 
 interface Declaration {
@@ -48,9 +48,12 @@ export function artifactRegistry(catalog: Catalog, workflow: Workflow, data: Rec
       artifact.save(data[entry.owner]);
     },
   };
+  function deliverables(ids: Iterable<string>) {
+    return Array.from(ids, id => access.get(id)).filter((artifact): artifact is Deliverable => artifact.exposed);
+  }
   return {
     access,
-    forPhase: (phase: string) => Array.from(phases.get(phase) ?? [], id => access.get(id)),
-    all: () => Array.from(declarations.keys(), id => access.get(id)),
+    forPhase: (phase: string) => deliverables(phases.get(phase) ?? []),
+    all: () => deliverables(declarations.keys()),
   };
 }

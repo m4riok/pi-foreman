@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionContext, ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
-import { matchesKey, ScrollView, SelectList, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { matchesKey, ScrollView, SelectList, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Workflow } from "../api.ts";
 import type { Catalog } from "../engine/catalog.ts";
 import { activate, configurations, copy, remove, save, setModel, setTools, type Configuration } from "../engine/configurations.ts";
@@ -74,15 +74,16 @@ function browse(ui: ExtensionUIContext, catalog: Catalog, items: Configuration[]
   }, wide);
 }
 
-function entryLabel(catalog: Catalog, {node, parent}: Entry, theme: Theme) {
+function entryLabel(catalog: Catalog, {node, parent}: Entry, theme: Theme, owner: string | undefined) {
   if (!node) {
     const name = inline(catalog.phases.get(parent.phase)?.value.name ?? parent.phase);
-    return parent.steps.length ? theme.bold(name) : theme.fg("dim", name + "  ·  Empty");
+    return { label: parent.steps.length ? theme.bold(name) : theme.fg("dim", name + "  ·  Empty") };
   }
   const step = catalog.steps.get(node.step);
-  if (!step) return theme.fg("warning", "  ! Missing " + inline(node.step));
-  const label = "  │ " + inline(step.value.name);
-  return step.value.routes ? theme.fg("warning", label) : label;
+  if (!step) return { label: theme.fg("warning", "  ! Missing " + inline(node.step)) };
+  const routing = step.value.routes ? " " + theme.fg("warning", "*") : "";
+  const imported = owner && step.owner !== owner ? " " + theme.fg("mdLink", "*") : "";
+  return { label: "  │ " + inline(step.value.name), suffix: routing + imported };
 }
 
 interface Action { label: string; enabled: boolean; warning?: boolean }
@@ -100,9 +101,13 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
   return ui.custom<Entry | string | undefined>((tui, theme, _keys, done) => {
     const dim = (s: string) => theme.fg("dim", s);
     const digits = String(entries.length).length;
-    const rows = () => entries.map((entry, i) => ({
-      value: String(i), label: dim(String(i + 1).padStart(digits) + " ") + entryLabel(catalog, entry, theme),
-    }));
+    const owner = catalog.types.get(flow.type)?.owner;
+    const legend = theme.fg("warning", "*") + theme.fg("muted", " Routing   ") +
+      theme.fg("mdLink", "*") + theme.fg("muted", " Other package");
+    const rows = () => entries.map((entry, i) => {
+      const { label, suffix } = entryLabel(catalog, entry, theme, owner);
+      return { value: String(i), label: dim(String(i + 1).padStart(digits) + " ") + label, suffix };
+    });
     const problems = new ScrollView({ invalidate() {}, render: width => issues.flatMap(issue => wrapTextWithAnsi(inline(issue), width)) }, { scrollbar: "hidden" });
     let list: SelectList;
     return {
@@ -153,11 +158,18 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
           problems.updateLayout(all.length, room, () => tui.requestRender());
           lines.push(...all.slice(problems.scrollTop, problems.scrollTop + room));
         } else if (entries.length) {
-          const preview = Math.min(9, room - 1);
-          list = new SelectList(rows(), Math.max(1, Math.min(14, room - preview - 1)), listTheme(theme));
+          const preview = Math.min(9, room - 2);
+          const listRoom = room - preview - 1;
+          const items = rows();
+          list = new SelectList(items, Math.max(1, Math.min(14, listRoom - 1)), listTheme(theme), {
+            truncatePrimary({ text, item, maxWidth }) {
+              const suffix = items[Number(item.value)].suffix;
+              return suffix ? truncateToWidth(text, Math.max(0, maxWidth - visibleWidth(suffix))) + suffix : text;
+            },
+          });
           list.setSelectedIndex(cursor.row);
           list.onSelectionChange = row => { cursor.row = Number(row.value); };
-          lines.push(...list.render(inner).slice(0, room - preview));
+          lines.push(...list.render(inner).slice(0, listRoom));
           const entry = entries[cursor.row];
           const {node} = entry;
           const summary = [rule, theme.bold(inline(node?.step ?? entry.parent.phase))];
@@ -167,7 +179,7 @@ function screen(ui: ExtensionUIContext, catalog: Catalog, flow: Workflow, mode: 
           }
           summary.push(modelSummary(theme, flow, entry));
           while (summary.length < preview) summary.push("");
-          lines.push(...summary.slice(0, preview));
+          lines.push(...summary.slice(0, preview), legend);
         } else lines.push(dim("No phases declared."));
         let hint = "";
         if (cursor.tab === "Issues") hint = "PgUp/PgDn Scroll";

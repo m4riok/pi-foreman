@@ -87,6 +87,31 @@ test('phase and imported step artifacts save to their declarations, not the curr
   assert.deepEqual(view().artifacts.all().map(a => [a.id,a.content,a.complete()]), [['document','2',false],['part','3',true]]);
 });
 
+test('internal artifacts remain accessible across packages without becoming phase deliverables or Task View entries', async () => {
+  class Internal extends Artifact {
+    exposed = false;
+    load(state) { this.content = { count: state.x }; }
+    save(state) { state.x = this.content.count; }
+  }
+  const { send, run, view, catalog, workflow } = fixture({
+    step: { artifacts: { internal: Internal } },
+    phase: { artifacts: { visible: Part }, end({ artifacts }, result) {
+      assert.deepEqual(result.artifacts.map(a => a.id), ['visible']);
+      assert.equal(result.complete, true);
+      const item = artifacts.get('internal');
+      item.content.count++;
+      artifacts.save(item);
+    } },
+  });
+  run.data.a.x = 3;
+  await send();
+  assert.equal(view().ctx.artifacts.get('visible').exposed, true);
+  await send(advance);
+  assert.deepEqual(run.data, {a:{x:3}, b:{x:3}});
+  assert.equal(view().ctx.artifacts.find('internal').content.count, 3);
+  assert.deepEqual(inspectTask(catalog,workflow,run,env).artifacts.map(a=>a.id), ['visible']);
+});
+
 test('phase code precedes navigation and owns the decision on incomplete imported artifacts', async () => {
   const { send, run, view, catalog, workflow } = fixture({
     step: { artifacts: { part: Part } },

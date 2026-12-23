@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { Artifact, prompt, type Registration } from "../../api.ts";
 import { settled, type Draft } from "./artifacts.ts";
 import { markdown } from "./artifact-views.ts";
-import { registerPlanningStep, redirect } from "./examination.ts";
+import { registerPlanningStep } from "./examination.ts";
 import { writing } from "./prompts.ts";
 import { text, tool } from "./tools.ts";
 
@@ -38,13 +38,13 @@ export function prdTool() {
 
 export function registerPrd(api: Registration) {
   registerPlanningStep(api, "prd", {
-    name: "Product requirements", routes: true, guidance: prompt(prdPrompt),
+    name: "Product requirements", guidance: prompt(prdPrompt),
     artifacts: { prd: Prd },
     description: "Translate the approved Questionnaire into a Markdown PRD with observable behavior and acceptance criteria.",
     tools: { foreman_prd: prdTool() },
     advance(ctx) {
-      if (!settled(ctx)) return redirect(ctx, "proposal-review");
-      return ctx.artifacts.get("prd").complete() ? { success: true } : { message: "Missing PRD" };
+      if (!settled(ctx)) return { message: "Complete and approve the Questionnaire before drafting the PRD." };
+      return ctx.artifacts.get<Prd>("prd").complete() ? { success: true } : { message: "Missing PRD" };
     },
   });
 }

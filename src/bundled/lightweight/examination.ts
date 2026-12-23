@@ -91,8 +91,8 @@ export function registerPlanningStep(api: Registration, key: string, step: Plann
     tools: { ...notes.tools, ...common.tools, ...step.tools },
   });
 }
-export function redirect(ctx: Context<Planning>, id: string, repeat = false) {
-  ctx.routeTo!(ref(id), repeat);
+export function amend(ctx: Context<Planning>, id: string) {
+  ctx.routeTo!(ref(id), true);
   return {};
 }
 const success = () => ({ success: true });
@@ -153,9 +153,12 @@ export function registerExaminations(api: Registration) {
   });
   add("declarations", {
     description: "Assess every declared contribution, then examine placement, proportionality, scope and impact on existing functionality. Flag concerns for owner review.",
-    name: "File justification", routes: true, prompts: prompts({ declarations: planningPrompts.declarations }), guide: declarations,
+    name: "File justification", prompts: prompts({ declarations: planningPrompts.declarations }), guide: declarations,
     tools: { foreman_justify_file_operation: fileExaminationTool() },
-    advance: ctx => questionnaire(ctx).book.decisions.some(outstanding) ? redirect(ctx, "decisions") : success(),
+    advance(ctx) {
+      const decision = questionnaire(ctx).book.decisions.find(outstanding);
+      return decision ? { message: `${decision.id}: architectural examination required before file justification` } : success();
+    },
   });
   add("proposal-review", {
     name: "Proposal Review", routes: true, guidance: prompt(planningPrompts.proposalReview),
@@ -171,7 +174,7 @@ export function registerExaminations(api: Registration) {
         if (!issues.length) return success();
         return { message: `FOREMAN — Cannot advance\n\n${issues.join("\n")}\n\nResolve the outstanding issues or select Amend.` };
       } },
-      amend: { label: "Amend", run: ctx => redirect(ctx, "requirements", true) },
+      amend: { label: "Amend", run: ctx => amend(ctx, "requirements") },
     },
   });
 }

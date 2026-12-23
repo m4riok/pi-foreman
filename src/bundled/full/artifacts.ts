@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Artifact, prompt, type Context, type Registration, type Step } from "../../api.ts";
 import { byId, detail, initialPlanning, origins, record, type Planning, type Questionnaire, type QuestionnaireArtifact } from "./questionnaire.ts";
-import { deficiencies, registerPlanningStep, redirect } from "./examination.ts";
+import { amend, deficiencies, registerPlanningStep } from "./examination.ts";
 import { markdown, planView } from "./artifact-views.ts";
 import { prdTool, type Prd } from "./full.ts";
 import { deliverablesPrompt, planPrompt, scratch } from "./prompts.ts";
@@ -177,7 +177,7 @@ export function artifactTools(): Pick<Step<Draft>, "prompts" | "tools"> {
   };
 }
 
-export const settled = ({ artifacts }: Context<Draft>) => artifacts.get("questionnaire").complete();
+export const settled = ({ artifacts }: Context<Draft>) => artifacts.get<QuestionnaireArtifact>("questionnaire").complete();
 
 function planTool<T extends TSchema>(description: string, schema: T, apply: (doc: ImplementationPlan, input: Static<T>) => string) {
   return tool<Draft, T>(description, schema, ({ artifacts }, input) => {
@@ -185,7 +185,7 @@ function planTool<T extends TSchema>(description: string, schema: T, apply: (doc
     const message = apply(doc, input);
     artifacts.save(doc);
     return { message };
-  }, ctx => settled(ctx) && !!ctx.artifacts.find("prd")?.complete());
+  }, ctx => settled(ctx) && !!ctx.artifacts.find<Prd>("prd")?.complete());
 }
 
 function planTools() {
@@ -203,12 +203,11 @@ function planTools() {
 
 export function registerPlan(api: Registration) {
   registerPlanningStep(api, "plan", {
-    name: "Implementation plan", routes: true, guidance: prompt(planPrompt),
+    name: "Implementation plan", guidance: prompt(planPrompt),
     description: "Organize the approved work into coherent steps with detailed instructions, verification and complete Questionnaire links.",
     artifacts: { plan: ImplementationPlan },
     tools: planTools(),
     advance(ctx) {
-      if (!settled(ctx)) return redirect(ctx, "proposal-review");
       const issues = ctx.artifacts.get<ImplementationPlan>("plan").issues();
       return issues.length ? { message: issues.join("\n") } : { success: true };
     },
@@ -224,7 +223,7 @@ export function registerPlan(api: Registration) {
         if (!issues.length) return { success: true };
         return { message: `FOREMAN — Cannot advance\n\n${issues.join("\n")}\n\nResolve the outstanding issues or select Amend.` };
       } },
-      amend: { label: "Amend", run: ctx => redirect(ctx, "prd", true) },
+      amend: { label: "Amend", run: ctx => amend(ctx, "prd") },
     },
   });
 }

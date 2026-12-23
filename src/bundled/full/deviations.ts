@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { Type } from "typebox";
-import { prompt, type Context, type Step, type ToolCall } from "../../api.ts";
+import { Artifact, prompt, type Context, type Step, type ToolCall } from "../../api.ts";
 import { artifactTools, type ImplementationPlan } from "./artifacts.ts";
 import { ref } from "./ids.ts";
 import type { Change, Discrepancy } from "./git.ts";
@@ -18,6 +18,16 @@ interface Occurrence extends Discrepancy {
   action?: string;
 }
 export interface Monitored extends Implementation { deviations: Occurrence[] }
+
+export class DeviationHistory extends Artifact<Monitored> {
+  override readonly exposed = false;
+  content!: Occurrence[];
+  load(state: Monitored) { this.content = structuredClone(state.deviations); }
+  save(state: Monitored) { state.deviations = this.content; }
+}
+
+const history = (ctx: Context<Monitored>) => ctx.artifacts.get<DeviationHistory>("deviation-history");
+
 export function record(history: Occurrence[], tree: string, changes: Discrepancy[]) {
   const live = history.filter(o => o.tree === tree && o.present);
   const same = (a: Discrepancy, b: Discrepancy) => a.path === b.path && a.operation === b.operation && a.destination === b.destination;
@@ -28,7 +38,7 @@ export function record(history: Occurrence[], tree: string, changes: Discrepancy
 }
 
 export function pending(ctx: Context<Monitored>) {
-  return monitoring(ctx) ? ctx.state.deviations.filter(o => o.response === "PENDING") : [];
+  return monitoring(ctx) ? history(ctx).content.filter(o => o.response === "PENDING") : [];
 }
 const acknowledge = "foreman_acknowledge";
 const guidance = "Investigate and consult existing workers. Answer for your whole delegation tree with foreman_acknowledge for each ID: ACKNOWLEDGED requires an explanation and intended corrective action; NOT_MINE requires the basis for concluding neither you nor your workers made the change. Implementation, delegation of implementation and implementation completion remain blocked until all responses are recorded. Acknowledgement is not approval or resolution.";
@@ -58,7 +68,11 @@ export function blocked(ctx: Context<Monitored>, call: ToolCall) {
 }
 
 function inspect(ctx: Context<Monitored>, event: "entry" | "tick" | "advance" | ToolCall) {
-  return inspectTree(ctx, event, (tree, changes) => record(ctx.state.deviations, tree, changes));
+  return inspectTree(ctx, event, (tree, changes) => {
+    const doc = history(ctx);
+    record(doc.content, tree, changes);
+    ctx.artifacts.save(doc);
+  });
 }
 
 async function advance(ctx: Context<Monitored>) {
@@ -78,6 +92,7 @@ export function implementationStep(): Step<Monitored> {
   const notes = artifactTools();
   return {
     ...work, name: "Implementation", advancement: "automatic", routes: true, routingId: ref("implementation"),
+    artifacts: { "deviation-history": DeviationHistory },
     workerTools: ctx => pending(ctx).length ? [...readOnly, "subagent"] : undefined,
     description: "Follow the approved plan and report progress by step. The owner can return to Planning or advance after progress, file and deviation checks.",
     actions: {
@@ -87,10 +102,10 @@ export function implementationStep(): Step<Monitored> {
     prompts: { ...notes.prompts, blocked: prompt(guidance) }, intervalMs, deny: blocked,
     observe: async (ctx, event) => (await inspect(ctx, event)).changed,
     status(ctx) {
-      const live = ctx.state.deviations.filter(o => o.present && o.response !== "NOT_MINE");
+      const live = history(ctx).content.filter(o => o.present && o.response !== "NOT_MINE");
       return monitoring(ctx) && live.length ? `⚠ ${live.map(o => `${o.response} ${o.path}`).join(", ")}` : "";
     },
-    pages: ({state}) => [{ label: "Deviation history", description: "Observed changes and the responses to them.", content: detail(state.deviations) }],
+    pages: ctx => [{ label: "Deviation history", description: "Observed changes and the responses to them.", content: detail(history(ctx).content) }],
     tools: {
       ...notes.tools, ...work.tools,
       [acknowledge]: tool("Record a response to one pending deviation for your delegation tree.", Type.Object({
@@ -102,6 +117,7 @@ export function implementationStep(): Step<Monitored> {
         item.response = input.response;
         item.explanation = input.explanation;
         item.action = input.action;
+        ctx.artifacts.save(history(ctx));
         return { message: `${pending(ctx).length} pending` };
       }, ctx => pending(ctx).length > 0),
     },

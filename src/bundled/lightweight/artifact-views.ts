@@ -2,7 +2,8 @@ import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, Markdown, Text } from "@earendil-works/pi-tui";
 import type { Plan } from "./artifacts.ts";
 import { linkTarget, type Decision, type Declaration, type Questionnaire } from "./questionnaire.ts";
-import type { Review } from "./reviewer.ts";
+import type { ReviewContent } from "./reviewer.ts";
+import { dimensions, labels } from "./assessments.ts";
 
 export function markdown(source: string) {
   return new Markdown(source, 0, 0, getMarkdownTheme());
@@ -178,16 +179,62 @@ export function planView(plan: Plan, theme: Theme) {
   return view;
 }
 
-export function reviewView(review: Review, theme: Theme) {
-  const lines = [heading(theme, review.strategy)];
-  for (const set of review.sets) {
-    if (review.sets.length > 1) lines.push("", theme.bold(set.strategy));
-    for (const { kind, id, verdict, reason } of set.findings) {
-      const color = verdict === "PASS" || verdict === "IMPLEMENTED" ? "success"
-        : verdict === "PARTIALLY_IMPLEMENTED" ? "warning" : "error";
-      lines.push("", `${theme.bold(id)}  ${theme.fg("muted", kind)}  ${theme.fg(color, verdict.replaceAll("_", " "))}`);
-      if (reason) lines.push(`  ${reason}`);
+export function reviewView(review: ReviewContent, theme: Theme) {
+  const view = new Container();
+  const line = (text: string, indent = 0) => view.addChild(new Text(text, indent, 0));
+  const muted = (text: string) => theme.fg("muted", text);
+  const field = (label: string, text: string) => line(muted(label + ": ") + text, 6);
+  const verdict = {
+    PASS: theme.fg("success", "✓ PASS"),
+    PARTIAL: theme.fg("warning", "○ PARTIAL"),
+    FAIL: theme.fg("error", "! FAIL"),
+  };
+
+  line(theme.bold("Status legend"));
+  line([verdict.PASS, verdict.PARTIAL, verdict.FAIL].join("   "));
+  line(muted("The worst result determines each verdict."));
+  line(theme.bold("Overall verdict") + "  " + verdict[review.verdict]);
+  if (review.pending.length) line(theme.fg("warning", `Pending assessments: ${review.pending.length}`));
+
+  function finding(label: string, { result, change }: ReturnType<typeof dimensions>[number]) {
+    line(label + "  " + verdict[result.status], 4);
+    if (change) {
+      field("Change", change.description);
+      field("Reference", change.reference);
+      field("File operations", change.file_operation_ids.join(", ") || "None");
+    }
+    field("Assessment", result.assessment);
+    if (result.discrepancies) field("Discrepancies", result.discrepancies);
+  }
+
+  function entity(item: ReviewContent["items"][number]) {
+    if (item.kind !== "overall_scope") line("\n" + theme.bold(item.id) + "  " + verdict[item.verdict]);
+    const reviewers = item.contributions.map(({ occurrence, strategy, input }) => ({
+      label: strategy + muted(" · " + occurrence.slice(0, 8)), input, findings: dimensions(input),
+    }));
+    for (const dimension of item.dimensions) {
+      const disagreement = dimension.disagreement ? theme.fg("warning", "  ·  Disagreement") : "";
+      line(theme.bold(dimension.name) + "  " + verdict[dimension.verdict] + disagreement, 2);
+      for (const { label, findings } of reviewers) {
+        for (const entry of findings) if (entry.name === dimension.name) finding(label, entry);
+      }
+    }
+
+    line(theme.bold("Investigation and evidence"), 2);
+    for (const { label, input } of reviewers) {
+      line(label, 4);
+      field("Investigation", input.investigation);
+      if (!input.evidence.length) field("Evidence", "None cited");
+      for (const evidence of input.evidence) {
+        line(theme.bold(evidence.file) + muted(" · " + evidence.reference), 6);
+        line(evidence.observation, 8);
+      }
     }
   }
-  return new Text(lines.join("\n"), 0, 0);
+
+  for (const section of review.sections) {
+    line("\n" + heading(theme, `━━  ${labels[section.kind]}`) + "  " + verdict[section.verdict]);
+    for (const item of review.items) if (item.kind === section.kind) entity(item);
+  }
+  return view;
 }

@@ -7,7 +7,7 @@ import { createTask, linkTasks, listTasks, maintain, readTask, saveTask } from "
 import { taskView } from "../src/ui/task-view.ts";
 import { compose } from "../src/engine/workflow.ts";
 import { save } from "../src/engine/configurations.ts";
-import { approve, collect, drive, proposalReview, released, storedDrive, declaration, examination, fileExamination, mechanism, finishPlanning, request, sdk, simulate, workspace, provision, full, lightweight } from "./fixtures.mjs";
+import { assess, assessments, fail, partial, approve, collect, drive, proposalReview, released, storedDrive, declaration, examination, fileExamination, mechanism, finishPlanning, request, sdk, simulate, workspace, provision, full, lightweight } from "./fixtures.mjs";
 
 initTheme("dark", false);
 
@@ -37,6 +37,47 @@ for (const pkg of [lightweight, full]) test(pkg.name + ": Questionnaire legend, 
   assert.doesNotMatch(approved,/Attention required: Check placement/);
   await d.tool("update_architectural_decision", {decision_id:"D001",...mechanism,effects:"New placement"});
   assert.match(render().render(86).join("\n"),/\x1b\[31m! REEXAMINATION REQUIRED[\s\S]*Previous examination[\s\S]*Previous concern:/);
+});
+
+for (const pkg of [lightweight, full]) test(pkg.name + ": Review groups independent findings by dimension with linked evidence and file changes", async () => {
+  const d = drive(released(pkg),pkg);
+  await collect(d);
+  if (pkg === full) { await d.tool("prd", {markdown:"Caption contract"}); await d.advance(); }
+  await finishPlanning(d);
+  await d.owner("advance-phase");
+  await d.tool("progress", {id:"S001",done:true});
+  await d.owner("advance");
+  const steps = d.workflow.phases[2].steps;
+  if (pkg === lightweight) steps.splice(1,0,{...steps[0],id:"repeated-review"});
+  await d.owner("advance-phase");
+  const colors = {success:32, warning:33, error:31};
+  const theme = {...plain, fg: (key, text) => colors[key] ? "\x1b[" + colors[key] + "m" + text + "\x1b[39m" : text};
+  const report = () => d.view().ctx.artifacts.get("review");
+  const render = width => report().render(theme).render(width);
+  for (const call of assessments()) await assess(d,call);
+  assert.match(render(86).join("\n"), /Pending assessments: 6/);
+  const second = assessments();
+  second[0].input.declared_change = partial;
+  second[0].input.investigation = "Checked preview";
+  second[0].input.evidence = [];
+  second[1].input.changes.push({description:"Extra guard",reference:"guard()",file_operation_ids:[],authorization:fail});
+  for (const call of second) await assess(d,call);
+  const before = structuredClone(report().content);
+  const wide = render(86).join("\n");
+  assert.match(wide,/Status legend[\s\S]*\x1b\[32m✓ PASS.*\x1b\[33m○ PARTIAL.*\x1b\[31m! FAIL/);
+  const text = stripVTControlCharacters(wide);
+  assert.doesNotMatch(text,/Pending assessments/);
+  assert.match(text,/Overall verdict  ! FAIL[\s\S]*━━  File Implementation  ○ PARTIAL[\s\S]*F001  ○ PARTIAL/);
+  const [firstId, secondId] = steps.map(s=>s.id.slice(0,8));
+  const comparison = text.slice(text.indexOf("Declared change"),text.indexOf("Contribution 1"));
+  assert.match(comparison,/Declared change  ○ PARTIAL  ·  Disagreement/);
+  assert.match(comparison,new RegExp(`${firstId}  ✓ PASS[\\s\\S]*${secondId}  ○ PARTIAL[\\s\\S]*Discrepancies: Preview missing`));
+  assert.match(text,/Investigation and evidence[\s\S]*layout.ts · print\(\)[\s\S]*Passes captions[\s\S]*Investigation: Checked preview[\s\S]*Evidence: None cited/);
+  assert.match(text,/Change: Draw caption[\s\S]*File operations: F001[\s\S]*Change: Extra guard[\s\S]*Reference: guard\(\)[\s\S]*File operations: None[\s\S]*Discrepancies: Outside scope/);
+  const narrow = render(34);
+  assert.ok(narrow.every(line=>visibleWidth(line)<=34));
+  assert.match(stripVTControlCharacters(narrow.join("\n")),/\n  Operation  ✓ PASS[\s\S]*\n      Assessment:/);
+  assert.deepEqual(report().content,before);
 });
 
 test("contributors can override presentation without changing raw access or viewer navigation", async () => {
@@ -475,7 +516,7 @@ test("Delete Task defaults to cancel and removes the confirmed task from the nav
   assert.deepEqual(await controller.inProject(ctx, listTasks), []);
 });
 
-test("completed tasks expose the stored review sets after leaving the review phase", async t => {
+test("completed tasks expose the shared review findings after leaving the review phase", async t => {
   const app = await fixture(t);
   const {catalog, controller, ctx} = app;
   const d = await storedDrive(app, lightweight);
@@ -486,9 +527,11 @@ test("completed tasks expose the stored review sets after leaving the review pha
   await d.tool("progress",{id:"S001",done:true});
   await d.owner("advance");
   await d.owner("advance-phase");
-  await d.tool("assess", {kind:"file",id:"F001",verdict:"FAIL",reason:"Outside scope"});
-  await d.tool("assess", {kind:"requirement",id:"R001",verdict:"IMPLEMENTED"});
-  await d.tool("assess", {kind:"decision",id:"D001",verdict:"PARTIALLY_IMPLEMENTED"});
+  const calls = assessments();
+  calls[0].input.declared_change = fail;
+  calls[3].input.operation = partial;
+  for (const call of calls) await assess(d,call);
+  await d.owner("advance");
   await controller.inProject(ctx, (db, project) => saveTask(db, catalog, { ...d.run, project, status:"ACTIVE", retired:false }));
   await browse(app, show => {
     show();
@@ -519,9 +562,10 @@ test("completed tasks expose the stored review sets after leaving the review pha
     show(esc);
     assert.match(show("\x1b[A"), /❯  Review Report/);
     const report = show(enter);
-    assert.match(report, /Single sequential loop[\s\S]*F001  file  FAIL[\s\S]*Outside scope/);
-    assert.match(report, /R001  requirement  IMPLEMENTED[\s\S]*D001  decision  PARTIALLY IMPLEMENTED/);
-    assert.match(show("r"), /"sets": \[[\s\S]*"findings": \[[\s\S]*"verdict": "FAIL"/);
+    assert.match(report, /Overall verdict  ! FAIL[\s\S]*File Implementation  ! FAIL[\s\S]*F001  ! FAIL[\s\S]*Free Review/);
+    const rest = Array.from({length:8}, () => show(page)).join("\n");
+    assert.match(report + rest, /Outside scope[\s\S]*Requirements  ✓ PASS[\s\S]*R001  ✓ PASS[\s\S]*Architectural Decisions  ○ PARTIAL[\s\S]*D001  ○ PARTIAL/);
+    assert.match(show("r"), /"verdict": "FAIL"[\s\S]*"sections": \[/);
     assert.doesNotMatch(report, /Working draft/);
     show(esc);
     show(esc);

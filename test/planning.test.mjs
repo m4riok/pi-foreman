@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deficiencies } from "../src/bundled/lightweight/examination.ts";
-import { approve, declaration, drive, examination, fileExamination, mechanism, finishPlanning, planStep, request, lightweight, full, released, workspace } from "./fixtures.mjs";
+import { assess, assessments, pass, approve, declaration, drive, examination, fileExamination, mechanism, finishPlanning, planStep, request, lightweight, full, released, workspace } from "./fixtures.mjs";
 import { scoped } from "../src/settings.ts";
 const draft = () => drive(released(lightweight),lightweight);
 
@@ -279,14 +279,27 @@ async function implementingThroughQuestion() {
 
 test("targeted review traces a file through a decision and its question to the requirement", async () => {
   const d = await implementingThroughQuestion();
-  d.env.settings['["lightweight","step","lightweight@1/review"]:reviewStrategy'] = "Multiple targeted loops";
+  d.workflow.phases[2].steps[0].step = "lightweight@1/targeted-review";
   await d.owner("advance");
   await d.owner("advance-phase");
   const prompt = () => d.view().step.agent(d.view().ctx).prompt;
   assert.match(prompt(), /"statement": "Print captions"/);
-  await d.tool("assess",{kind:"file",id:"F001",verdict:"PASS",reason:"Matches the proposed change"});
+  const [file, scope, requirement, decision, step, overall] = assessments();
+  await assess(d,file);
+  await assess(d,scope);
+  await assess(d,requirement);
+  assert.match(prompt(), /"open_decision"[\s\S]*"RESOLVED_BY_MODEL"/);
+  const answer = { ...target, investigation: "Traced both paths", evidence: [], resolution_fidelity: pass, unauthorized_reinterpretation: pass };
+  await assert.rejects(d.tool("assess_open_decision", { ...answer, contradictory_behavior: pass }), /Invalid submission/);
+  await d.tool("assess_open_decision",answer);
   assert.match(prompt(), /"path": "render.ts"/);
   assert.match(prompt(), /"mechanism": "Render captions"/);
+  await assert.rejects(assess(d,decision), /declaration order/);
+  decision.input.contributions = [{ ...target, assessment:pass }];
+  await assess(d,decision);
+  await assess(d,step);
+  await assess(d,overall);
+  assert.equal(d.view().step.name,"Review Assessment");
 });
 
 test("withdrawing a question on repeat Planning prunes its exclusive mechanism and file", async () => {

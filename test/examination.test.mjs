@@ -92,11 +92,11 @@ for (const pkg of [lightweight, full]) {
     assert.deepEqual(d.state.book.decisions[0].examination.necessity, necessity);
   });
 
-  test(`${pkg.name}: an early File Justification routes to pending architecture and uses its own configurable prompt`, async () => {
+  test(`${pkg.name}: File justification reports pending architecture without routing`, async () => {
     const catalog = released(pkg);
     const step = id => `${pkg.id}@1/${id}`;
     const flow = compose(catalog, { id: "custom", name: "Custom", type: step("coding"),
-      steps: [["requirements", "architecture", "files", "declarations", "decisions", "declarations"].map(step), [], []] });
+      steps: [["requirements", "architecture", "files", "declarations"].map(step), [], []] });
     const d = drive(catalog, pkg, ".", flow);
     await d.tool("create_requirement", request);
     await d.advance();
@@ -105,10 +105,19 @@ for (const pkg of [lightweight, full]) {
     await d.tool("create_file_operation", declaration);
     assert.equal((await d.advance()).active.step.name, "File justification");
     await assert.rejects(d.tool("justify_file_operation", { ...fileExamination, file_id: "F001" }), /unavailable/);
-    assert.equal((await d.advance()).active.step.name, "Architectural justification");
+    const { active, result } = await d.advance();
+    assert.match(result.message, /D001: architectural examination required/);
+    assert.equal(active.step.name, "File justification");
+    assert.equal(active.ctx.routeTo, undefined);
+  });
+
+  test(`${pkg.name}: File justification uses its own configurable prompt`, async () => {
+    const d = await start(pkg);
     await submit(d, "D001");
+    await submit(d, "D002");
+    await submit(d, "D003", titles);
     await d.advance();
-    const key = scoped(catalog.steps.get(step("declarations")).scope, "declarations");
+    const key = scoped(released(pkg).steps.get(d.view().ctx.step).scope, "declarations");
     d.env.prompts[key] = "Inspect each contribution";
     assert.match((await d.advance()).result.message, /^Inspect each contribution\n[\s\S]*"F001"/);
     delete d.env.prompts[key];

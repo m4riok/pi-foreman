@@ -194,6 +194,26 @@ export const planStep = {
   title: "Render", instructions: "Pass captions into render", verification: "Print a caption",
   requirements: ["R001"], open_decisions: [], decisions: ["D001"], files: ["F001"],
 };
+export const pass = { assessment: "Matches the print contract", status: "PASS", discrepancies: null };
+export const fail = { assessment: "Adds a restriction", status: "FAIL", discrepancies: "Outside scope" };
+export const partial = { assessment: "Only on paper", status: "PARTIAL", discrepancies: "Preview missing" };
+export function assessments(stepIds = ["S001"]) {
+  const common = { investigation: "Traced layout", evidence: [{file:"layout.ts",reference:"print()",observation:"Passes captions"}] };
+  const call = (kind, input) => ({ name: "foreman_assess_" + kind, input: { ...common, ...input } });
+  return [
+    call("file_implementation", { file_id:"F001", operation:pass, declared_change:pass,
+      contributions:[{decision_id:"D001",assessment:pass}] }),
+    call("file_scope", { path:"render.ts", changes:[{description:"Draw caption",reference:"draw()",file_operation_ids:["F001"],authorization:pass}],
+      undeclared_mechanisms:pass, additional_behavior:pass, unauthorized_assumptions:pass, unrelated_changes:pass, excessive_implementation:pass }),
+    call("requirement", { requirement_id:"R001", fulfillment:pass, observable_behavior:pass, owner_intent:pass }),
+    call("architectural_decision", { decision_id:"D001", mechanism:pass, operation:pass, effects:pass,
+      contributions:[{requirement_id:"R001",assessment:pass}] }),
+    ...stepIds.map(step_id => call("plan_step", { step_id, completion:pass, instruction_adherence:pass, verification:pass })),
+    call("overall_scope", { undeclared_files:pass, cross_cutting_behavior:pass, unattributed_scope_expansion:pass }),
+  ];
+}
+export const assess = (d, {name,input}) => d.tool(name.slice("foreman_".length),input);
+
 export async function writePlan(d, steps = [planStep]) {
   await d.tool("set_plan_overview", { overview: "# Print captions" });
   for (const step of steps) await d.tool("create_plan_step", step);

@@ -15,12 +15,18 @@ test("step, phase and workflow pairs apply to existing participants without clon
   const work=await workspace(t);
   const catalog=await sample(work);
   const a=await sdk(work,catalog,{extra,selectedModel:models[0]});
-  const b=await sdk(work,catalog,{extra,selectedModel:models[0]});
+  let panel;
+  const uiContext = { setStatus() {}, notify() {}, setWidget(_key,build) {
+    panel = build?.({ requestRender() {} }, { bold:s=>s, fg:(_,s)=>s });
+  } };
+  const rendered = () => panel.render(80).join("\n");
+  const b=await sdk(work,catalog,{extra,selectedModel:models[0],uiContext});
   t.after(()=>Promise.all([a.session.dispose(),b.session.dispose()]));
   a.pi.setThinkingLevel(base.thinking);
   b.pi.setThinkingLevel(base.thinking);
   const {task,workflow:flow}=await a.controller.start(a.ctx,"book","Example","Test");
   await b.controller.pick(b.ctx,task.id);
+  assert.doesNotMatch(rendered(),/Model:/);
   const edit = (value,target) => a.controller.storage(db=>setModel(db,catalog,"book",value,target));
   const phase = flow.phases[0];
   const phasePair = pair("preferred", "low");
@@ -31,6 +37,9 @@ test("step, phase and workflow pairs apply to existing participants without clon
     await app.controller.refresh(app.ctx);
     assert.deepEqual(selected(app),override);
   }
+  assert.match(rendered(),/Draft\n.*Model: fixture\/preferred · high/);
+  b.controller.status.toggle();
+  assert.match(rendered(),/Model: fixture\/preferred · high/);
   await a.controller.disable();
   assert.deepEqual(selected(a),base);
   const seen=[];
@@ -40,10 +49,12 @@ test("step, phase and workflow pairs apply to existing participants without clon
   };
   await b.session.agent.prompt("Advance");
   assert.deepEqual(selected(b),phasePair);
+  assert.doesNotMatch(rendered(),/Model:/);
   assert.deepEqual(seen,[override,phasePair]);
   await edit(undefined, phase);
   await b.controller.refresh(b.ctx);
   assert.deepEqual(selected(b),workflow);
+  assert.doesNotMatch(rendered(),/Model:/);
   await edit(undefined);
   await b.controller.refresh(b.ctx);
   assert.deepEqual(selected(b),base);

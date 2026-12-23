@@ -10,7 +10,7 @@ import { sample, sdk, workspace } from "./fixtures.mjs";
 
 const enter = "\r", esc = "\x1b", tab = "\t", down = "\x1b[B", up = "\x1b[A";
 const pageUp = "\x1b[5~", pageDown = "\x1b[6~", right = "\x1b[C", left = "\x1b[D";
-const colors = { success: 32, warning: 33 };
+const colors = { success: 32, warning: 33, mdLink: 34 };
 const theme = { fg: (color, text) => colors[color] ? `\x1b[${colors[color]}m${text}\x1b[39m` : text, bold: text => text, style: text => text };
 
 async function fixture(t, extra) {
@@ -115,10 +115,20 @@ test("Add step expands packages independently and previews imported routing befo
       assert.doesNotMatch(frame, /\x1b\[32mLightweight/);
     }, /Task type package: Exhibition/,
     right, down, /Choose the artwork/, left, left, /▶ Exhibition/, down, enter, /▼ Lightweight/,
-    down, /Clarify the request/, down, down, down, down, down, down, down, /Task type package: Exhibition[\s\S]*Uses programmatic routing[\s\S]*Read its source code/,
-    enter, /lightweight@1\/declarations/, tab, enter, esc);
+    down, /Clarify the request/, frame => {
+      assert.match(frame, /Discussion  ·  lightweight@1\/discussion/);
+      assert.doesNotMatch(frame, /\*|Other package/);
+    }, down, down, down, down, down, down, down, down, /Task type package: Exhibition[\s\S]*Uses programmatic routing[\s\S]*Read its source code/,
+    frame => {
+      assert.match(frame, /\x1b\[33mProposal Review  ·  lightweight@1\/proposal-review\x1b\[39m/);
+      assert.doesNotMatch(frame, /\*|Other package/);
+    },
+    enter, /lightweight@1\/proposal-review/, frame => {
+      assert.match(frame, /│ Proposal Review \x1b\[33m\*\x1b\[39m \x1b\[34m\*\x1b\[39m/);
+      assert.match(frame, /\x1b\[33m\*\x1b\[39m Routing   \x1b\[34m\*\x1b\[39m Other package/);
+    }, tab, enter, esc);
   const mixed = [...(await configs()).values()].find(c => c.workflow.name === "Mixed");
-  assert.equal(mixed.workflow.phases[0].steps.at(-1).step, "lightweight@1/declarations");
+  assert.equal(mixed.workflow.phases[0].steps.at(-1).step, "lightweight@1/proposal-review");
 });
 
 test("native steps warn in the picker and outline only when they initiate routing", async t => {
@@ -127,10 +137,12 @@ test("native steps warn in the picker and outline only when they initiate routin
   await command("foreman-packages", down, enter, enter, esc);
   await run("n", ..."Native", enter, down, enter, enter, enter, down, right, down,
     /Task type package: Lightweight/, frame => {
-      assert.doesNotMatch(frame, /\x1b\[33mDiscussion|Uses programmatic routing/);
-      assert.match(frame, /\x1b\[33mFile justification/);
-    }, down, down, down, down, down, down, down, /Uses programmatic routing/, enter,
-    frame => assert.match(frame, /\x1b\[33m  │ File justification/), /Uses programmatic routing/, esc, esc);
+      assert.doesNotMatch(frame, /Discussion .*\*|Uses programmatic routing/);
+    }, down, down, down, down, down, down, down, /Assess every declared contribution/,
+    frame => assert.doesNotMatch(frame, /File justification .*\*|Uses programmatic routing/),
+    down, frame => assert.match(frame, /\x1b\[33mProposal Review  ·  lightweight@1\/proposal-review\x1b\[39m/),
+    /Uses programmatic routing/, enter,
+    frame => assert.match(frame, /│ Proposal Review \x1b\[33m\*\x1b\[39m(?! .*\*)/), /Uses programmatic routing/, esc, esc);
 });
 
 test("activation uses the saved workflow without discarding unsaved edits", async t => {

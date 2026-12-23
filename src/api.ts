@@ -97,7 +97,7 @@ export interface Page {
   content?: string | object;
   render?(theme: Theme): Component;
 }
-/** IDs address workflow deliverables, independently of the consuming step's package. */
+/** IDs address workflow artifacts, independently of the consuming step's package. */
 export interface ArtifactAccess {
   get<T extends Artifact>(id: string): T;
   find<T extends Artifact>(id: string): T | undefined;
@@ -105,22 +105,22 @@ export interface ArtifactAccess {
 }
 
 /** Load and save use the declaring package's task data. Only plain data goes to storage. */
-export abstract class Artifact<S = unknown> implements Page {
+export abstract class Artifact<S = unknown> {
+  /** Internal artifacts remain addressable but are not displayed or evaluated as deliverables. */
+  readonly exposed: boolean = true;
   readonly id: string;
   protected readonly artifacts: ArtifactAccess;
   constructor(id: string, artifacts: ArtifactAccess) {
     this.id = id;
     this.artifacts = artifacts;
   }
-  abstract readonly label: string;
-  abstract readonly description: string;
   abstract readonly content: string | object | undefined;
-  render?(theme: Theme): Component;
   abstract load(state: S): void;
   abstract save(state: S): void;
-  abstract complete(): boolean;
 }
-export type ArtifactClass<S> = new (id: string, artifacts: ArtifactAccess) => Artifact<S>;
+export type Deliverable<S = unknown> = Artifact<S> & Page & { complete(): boolean };
+export type ArtifactClass<S> = new (id: string, artifacts: ArtifactAccess) =>
+  Deliverable<S> | (Artifact<S> & { readonly exposed: false });
 export interface Features<S> {
   settings?: Record<string, Setting>;
   pages?(ctx: Context<S>): Page[];
@@ -142,7 +142,7 @@ interface Producer<S> extends Features<S> {
   artifacts?: Record<string, ArtifactClass<S>>;
 }
 export interface PhaseEnd {
-  artifacts: Artifact[];
+  artifacts: Deliverable[];
   complete: boolean;
   answer?: string;
 }

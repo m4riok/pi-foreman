@@ -41,7 +41,7 @@ const lightweight: Package = {
     api.workflow({ id: type, type, name: "Lightweight", steps: [
       ["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files", "decisions", "declarations",
         "proposal-review", "plan", "deliverables-review"].map(ref),
-      [implementation], [review],
+      [implementation], ["free-review", "review-assessment"].map(ref),
     ] });
   },
 };

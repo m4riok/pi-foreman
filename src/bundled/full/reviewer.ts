@@ -1,177 +1,227 @@
-import { Type } from "typebox";
-import type { Theme } from "@earendil-works/pi-coding-agent";
-import { Artifact, prompts as declare, type Context, type Registration, type Step } from "../../api.ts";
+import { Artifact, prompt, type Context, type Registration, type Step } from "../../api.ts";
+import { artifactTools, type ImplementationPlan, type Plan } from "./artifacts.ts";
+import { aggregate, filePath, kinds, labels, same, schemas, targets, validate, verdict,
+  type Item, type Kind, type Submission, type Target } from "./assessments.ts";
 import { reviewView } from "./artifact-views.ts";
-import { artifactTools, type Draft, type ImplementationPlan } from "./artifacts.ts";
+import type { DeviationHistory, Monitored } from "./deviations.ts";
 import { ref } from "./ids.ts";
-import type { Prd } from "./full.ts";
-import type { Monitored } from "./deviations.ts";
-import { byId, detail, fileLinksTo, type QuestionnaireArtifact } from "./questionnaire.ts";
-import { readOnly, text, tool } from "./tools.ts";
+import { detail, fileLinksTo, origins, questionnaire, type Questionnaire } from "./questionnaire.ts";
+import { empty, readOnly, tool } from "./tools.ts";
 
-const sequential = "Single sequential loop";
-const free = "Single loop (free review)";
-const targeted = "Multiple targeted loops";
-const combined = "Single loop + multiple targeted loops";
-const prompts = {
-  adherence: "Assess adherence to the current approved task only, not general code quality, style, security, performance or improvements. Investigate actual changes, not unrelated pre-existing code. Do not edit, infer authorization from progress, notes or explanations, or start remediation. Submit each assessment with foreman_assess. Earlier results may be revised. A summary cannot replace assessments.",
-  fileReview: "For each file check all and only the approved operation, purpose, limits and justification. PASS or FAIL with a reason either way. Missing, inconsistent or extra work fails even if the feature works. Identify unauthorized changes, including unrelated defensive checks.",
-  scopeReview: "Assess each confirmed requirement and each architectural decision separately across the implementation: IMPLEMENTED, PARTIALLY_IMPLEMENTED or NOT_IMPLEMENTED. Do not count file verdicts or confuse the outcome with the approved mechanism.",
-  sequentialReview: "Examine the current file first and submit a verdict before continuing. After all files, examine requirements and decisions individually in the same context. Follow the current item returned by the tool.",
-  freeReview: "Investigate and submit assessments in any order. Cover all files, requirements and decisions.",
-  targetedReview: "Examine the assigned item. Investigate files and context beyond the supplied links wherever needed. Avoid unnecessary investigation. Submit this assessment, then stop.",
+const strategies = {
+  free: "Free Review",
+  sequential: "Sequential Review",
+  targeted: "Targeted Review",
 };
-
-type Kind = "file" | "requirement" | "decision";
-interface Key { kind: Kind; id: string }
-interface Finding extends Key { verdict: string; reason?: string }
-interface SetOfFindings { strategy: string; findings: Finding[] }
-export interface Review { strategy: string; sets: SetOfFindings[] }
+type Strategy = keyof typeof strategies;
+interface Review { items: Item[]; pending: Target[] }
 export interface Reviewed extends Monitored { review?: Review }
 
-type Scope = Pick<Draft, "book" | "plan" | "prd">;
+function results(review: Review) {
+  const items = review.items.filter(item => item.contributions.length).map(aggregate);
+  if (!items.length) return;
+  const sections = kinds.flatMap(kind => {
+    const group = items.filter(item => item.kind === kind);
+    return group.length ? [{ kind, verdict: verdict(group.map(item => item.verdict)) }] : [];
+  });
+  return { verdict: verdict(sections.map(section => section.verdict)), sections, items, pending: review.pending };
+}
+export type ReviewContent = NonNullable<ReturnType<typeof results>>;
 
 export class ReviewReport extends Artifact<Reviewed> {
   readonly label = "Review Report";
-  readonly description = "Shows how the implementation matches the approved scope, with findings for files, requirements and architectural decisions.";
-  review?: Review;
-  load(state: Reviewed) { this.review = structuredClone(state.review); }
+  readonly description = "Shows how the implementation matches the approved scope, with independent findings and aggregate verdicts.";
+  private review!: Review;
+  load(state: Reviewed) { this.review = structuredClone(state.review ?? { items: [], pending: [] }); }
   save(state: Reviewed) { state.review = this.review; }
-  get content() { return this.review?.sets.some(set => set.findings.length) ? this.review : undefined; }
-  render(theme: Theme) { return reviewView(this.review!, theme); }
-  complete() { return !!this.review && !this.progress(); }
-  begin(strategy: string) {
-    this.review = { strategy, sets: (strategy === combined ? [free, targeted] : [strategy]).map(strategy => ({ strategy, findings: [] })) };
-  }
-  progress() {
-    const scope: Scope = {
-      book: this.artifacts.get<QuestionnaireArtifact>("questionnaire").book,
-      plan: this.artifacts.find<ImplementationPlan>("plan")?.content,
-      prd: this.artifacts.find<Prd>("prd")?.content,
+  get content() { return results(this.review); }
+  hasFindings() { return this.review.items.some(item => item.contributions.length > 0); }
+  render(theme: Parameters<typeof reviewView>[1]) { return reviewView(this.content!, theme); }
+  complete() { return !!this.review.items.length && !this.pending.length; }
+  get pending() { return this.review.pending; }
+
+  // Entry, not resume, starts fresh coverage. Keep the prior contributions for current targets.
+  begin(required: Target[]) {
+    const previous = this.review.items;
+    this.review = {
+      pending: required,
+      items: required.map(key => previous.find(item => same(item, key)) ?? { ...key, contributions: [] }),
     };
-    const required = keys(scope);
-    for (const set of this.review!.sets) {
-      const missing = required.filter(key => !set.findings.some(r => same(r, key)));
-      if (missing.length) return { set, missing, scope, required };
+  }
+  previous(occurrence: string, target?: Target) {
+    return this.review.items.flatMap(item => {
+      if (target && !same(item, target)) return [];
+      const own = item.contributions.find(c => c.occurrence === occurrence);
+      return own ? [{ kind: item.kind, id: item.id, input: own.input }] : [];
+    });
+  }
+  submit(ctx: Context<Reviewed>, strategy: Strategy, kind: Kind, input: Submission) {
+    const id = validate(questionnaire(ctx).book, input);
+    const item = this.review.items.find(item => same(item, { kind, id }));
+    if (!item) throw new Error(`Unknown ${kind} target: ${id}`);
+    const occurrence = ctx.task.position[1];
+    const index = item.contributions.findIndex(c => c.occurrence === occurrence);
+    const pending = this.pending.findIndex(key => same(item, key));
+    if (strategy !== "free" && pending !== 0) {
+      throw new Error(`Current item: ${detail(this.pending[0])}`);
+    }
+    const contribution = { occurrence, strategy: strategies[strategy], input };
+    if (index < 0) item.contributions.push(contribution);
+    else item.contributions[index] = contribution;
+    if (pending >= 0) this.pending.splice(pending, 1);
+    ctx.artifacts.save(this);
+    if (!this.pending.length) return { success: true, message: "All targets assessed" };
+    if (strategy === "targeted") return { message: "Assessment recorded" };
+    return { message: detail(strategy === "free" ? this.pending : this.pending[0]) };
+  }
+}
+
+const report = (ctx: Context<unknown>) => ctx.artifacts.get<ReviewReport>("review");
+export const activeReviewTool = tool<unknown, typeof empty>("Read all review contributions and aggregate verdicts.", empty,
+  ctx => ({ message: detail(report(ctx).content ?? null) }));
+
+function scope(ctx: Context<Reviewed>) {
+  const plan = ctx.artifacts.get<ImplementationPlan>("plan").content;
+  if (!plan) throw new Error("Missing implementation plan");
+  return { book: questionnaire(ctx).book, plan };
+}
+
+function focus(book: Questionnaire, plan: Plan, key: Target) {
+  const { kind, id } = key;
+  if (kind === "overall_scope") return { ...book, plan };
+  const relevant = plan.steps.filter(step => {
+    switch (kind) {
+      case "requirement": return step.requirements.includes(id);
+      case "open_decision": return step.open_decisions.includes(id);
+      case "architectural_decision": return step.decisions.includes(id);
+      case "file_implementation": return step.files.includes(id);
+      case "file_scope": return book.files.some(f => filePath(f) === id && step.files.includes(f.id));
+      case "plan_step": return step.id === id;
+    }
+  });
+  const downstream = book.decisions.filter(decision => {
+    if (kind === "architectural_decision") return decision.id === id;
+    if (kind === "requirement") return origins(book, [decision]).requirements.some(r => r.id === id);
+    if (kind === "open_decision") return decision.links.some(link => "open_decision_id" in link && link.open_decision_id === id);
+    return false;
+  });
+  const files = book.files.filter(file => {
+    if (kind === "file_implementation") return file.id === id;
+    if (kind === "file_scope") return filePath(file) === id;
+    if (kind === "plan_step") return relevant.some(step => step.files.includes(file.id));
+    return downstream.some(d => fileLinksTo(file, d.id));
+  });
+  const decisions = downstream.length ? downstream : book.decisions.filter(d => files.some(f => fileLinksTo(f, d.id)));
+  return { ...origins(book, decisions), decisions, files, plan: { overview: plan.overview, steps: relevant } };
+}
+
+const guidance = `Read the actual implementation against the approved proposal. Assess completeness, fidelity, scope and explicit preservation requirements, not general code quality. No edits, remediation, test runs, linting, builds or static analysis. Passing tests, progress, notes and explanations do not establish fulfillment. An acknowledged deviation is not approval. Use the PRD and acceptance criteria where available and the scratchpad only as non-authoritative context. Do not reconstruct Git history, reopen design justification or suggest unrelated improvements.
+Investigate every assigned target on every run. Submit one complete assessment per target with its investigation and concrete repository-relative evidence; use [] if none exists. Reassess your previous work: resubmit unchanged assessments to reaffirm or replace them with corrected ones. Report PASS with null discrepancies, PARTIAL or FAIL with specific discrepancies for each dimension. Do not assign aggregate verdicts.
+Trace each architectural and file contribution separately in declaration order. For file scope, work backwards from actual changes to authorization across all operations on that path. Identify unapproved mechanisms, behaviors, assumptions, unrelated changes and excess even when requested work functions. Check for extra validation, restrictions, defaults, fallbacks, side effects, cleanup and defensive infrastructure. Unauthorized additions fail even if functional. Do not invent findings.`;
+
+const instructions: Record<Strategy, string> = {
+  free: "Investigate and submit the assigned assessments in any order. Each submission returns the remaining targets.",
+  sequential: "Examine the assigned item and submit its assessment, then follow the next target returned by the tool in this context.",
+  targeted: "Independently examine only the assigned target. Read beyond supplied links as needed. Submit its assessment, then stop.",
+};
+const descriptions: Record<Kind, string> = {
+  requirement: "Check fulfillment, observable behavior and fidelity to the original owner's intent.",
+  open_decision: "Check the approved resolution across applicable execution paths and identify unauthorized reinterpretation.",
+  architectural_decision: "Check the actual mechanism, operation, effects and each declared contribution against the approved decision.",
+  file_implementation: "Check this file operation, its declared change and each contribution to architectural decisions.",
+  file_scope: "Inventory actual changes to this file. Trace each to its approved operations or use [] where unauthorized. Assess each scope dimension.",
+  plan_step: "Check completion, instruction adherence and whether the implementation satisfies the expected verification outcomes, not test execution.",
+  overall_scope: "Search the whole implementation for undeclared files, cross-cutting unauthorized behavior and otherwise unattributed scope expansion.",
+};
+const toolName = (kind: Kind) => `foreman_assess_${kind}`;
+
+function reviewRequest(ctx: Context<Reviewed>, strategy: Strategy) {
+  const doc = report(ctx);
+  const [key] = doc.pending;
+  if (!key) return;
+  const { book, plan } = scope(ctx);
+  const occurrence = ctx.task.position[1];
+  const isolated = strategy === "targeted";
+  const request = {
+    assigned: strategy === "free" ? doc.pending : key,
+    material: isolated ? focus(book, plan, key) : { ...book, plan },
+    prd: ctx.artifacts.find("prd")?.content,
+    scratchpad: ctx.artifacts.find("scratchpad")?.content,
+    deviations: ctx.artifacts.find<DeviationHistory>("deviation-history")?.content,
+    previous: doc.previous(occurrence, isolated ? key : undefined),
+  };
+  return {
+    context: isolated ? `${occurrence}:${key.kind}:${key.id}` : occurrence,
+    tools: [...readOnly, "foreman_artifacts", ...(isolated ? [toolName(key.kind)] : kinds.map(toolName))],
+    prompt: [ctx.task.title, ctx.task.description, ctx.prompt("order"), detail(request)].join("\n\n"),
+  };
+}
+
+function reviewStep(strategy: Strategy): Step<Reviewed> {
+  const notes = artifactTools();
+  const assessments = Object.fromEntries(kinds.map(kind => {
+    const schema = schemas[kind];
+    const operation = tool<Reviewed, typeof schema>(descriptions[kind], schema,
+      (ctx, input) => report(ctx).submit(ctx, strategy, kind, input));
+    return [toolName(kind), { ...operation, agentOnly: true }];
+  }));
+  return {
+    name: strategies[strategy], advancement: "automatic", routes: false, selection: () => readOnly,
+    description: instructions[strategy], guidance: prompt(guidance),
+    prompts: { ...notes.prompts, order: prompt(instructions[strategy]) },
+    tools: { ...notes.tools, ...assessments },
+    enter(ctx) {
+      const { book, plan } = scope(ctx);
+      const doc = report(ctx);
+      doc.begin(targets(book, plan));
+      ctx.artifacts.save(doc);
+    },
+    agent: ctx => reviewRequest(ctx, strategy),
+    actions: { resume_review: { label: "Continue review", run: () => ({}) } },
+  };
+}
+
+function summary(review: ReviewContent | undefined) {
+  const lines = ["Inspect the Review Report in Task View or discuss the findings here."];
+  if (!review) return [...lines, "No assessments recorded."].join("\n");
+  lines.push(`Overall: ${review.verdict}`);
+  for (const { kind, verdict } of review.sections) {
+    const items = review.items.filter(item => item.kind === kind);
+    const totals = ["PASS", "PARTIAL", "FAIL"].map(status => `${status}: ${items.filter(i => i.verdict === status).length}`);
+    lines.push(`\n${labels[kind]} — ${verdict} · ${totals.join(" · ")}`);
+    for (const item of items) {
+      const issues = item.dimensions.filter(d => d.verdict !== "PASS").map(d =>
+        d.name + (d.disagreement ? " (disagreement)" : ""));
+      if (issues.length) lines.push(`  ${item.id} ${item.verdict}: ${issues.join(", ")}`);
     }
   }
+  return lines.join("\n");
 }
 
-const report = (ctx: Context<Reviewed>) => ctx.artifacts.get<ReviewReport>("review");
-
-export function records(revision: Scope) {
-  const { book } = revision;
-  return {
-    file: book.files.filter(f => f.status === "EXAMINED"),
-    requirement: book.requirements,
-    decision: book.decisions.filter(d => d.status === "EXAMINED"),
-  };
-}
-function keys(revision: Scope): Key[] {
-  const targets = records(revision);
-  return (["file", "requirement", "decision"] as const).flatMap(kind => targets[kind].map(({id}) => ({kind,id})));
-}
-function same(a: Key, b: Key) { return a.id === b.id && a.kind === b.kind; }
-
-function focus(scope: Scope, key: Key) {
-  const { file, decision, requirement } = records(scope);
-  const origins = new Map(decision.map(d => [d.id, d.links.map(link =>
-    "requirement_id" in link ? link.requirement_id : byId(scope.book.openDecisions, link.open_decision_id).requirement_id)]));
-  const files = file.filter(f => {
-    if (key.kind === "file") return f.id === key.id;
-    if (key.kind === "decision") return fileLinksTo(f, key.id);
-    return f.links.some(link => origins.get(link.decision_id)?.includes(key.id));
-  });
-  const decisions = decision.filter(d => key.kind === "decision" && d.id === key.id || files.some(f => fileLinksTo(f, d.id)));
-  const requirements = requirement.filter(r => key.kind === "requirement" && r.id === key.id ||
-    decisions.some(d => origins.get(d.id)?.includes(r.id)));
-  return { key, files, overview: scope.plan!.overview, prd: scope.prd,
-    decisions, requirements,
-    steps: scope.plan!.steps.filter(s => s[`${key.kind}s`].includes(key.id)),
-  };
-}
-
-export function reviewRequest(ctx: Context<Reviewed>) {
-  const current = report(ctx).progress();
-  if (!current) return;
-  const { set, missing, scope } = current;
-  const separate = set.strategy === targeted;
-  const mode = separate ? "targetedReview" : set.strategy === free ? "freeReview" : "sequentialReview";
-  const key = missing[0];
-  const assigned = set.strategy === free ? missing : key;
-  const context = separate ? `${targeted}:${key.kind}:${key.id}` : set.strategy;
-  const material = separate ? focus(scope, key) : { ...records(scope), plan: scope.plan, prd: scope.prd, findings: set.findings };
-  return { context, tools: [...readOnly, "foreman_artifacts", "foreman_assess"],
-    prompt: [ctx.task.title, ctx.task.description, ...["adherence", "fileReview", "scopeReview", mode].map(k => ctx.prompt(k)),
-      detail({ assigned, material, deviations: ctx.state.deviations })].join("\n\n") };
-}
-
-export function reviewReport(state: Pick<Reviewed, "review">) {
-  return state.review!.sets.map(set => [set.strategy, ...set.findings.map(f =>
-    `${f.kind} ${f.id}: ${f.verdict}${f.reason ? ` — ${f.reason}` : ""}`)].join("\n")).join("\n\n");
-}
-
-function assess(ctx: Context<Reviewed>, input: Finding) {
-  const doc = report(ctx);
-  const current = doc.progress();
-  if (!current) throw new Error("Review complete");
-  const { set, missing, required } = current;
-  const index = set.findings.findIndex(f => same(f, input));
-  if (!required.some(k => same(k, input))) throw new Error("Not an approved review item");
-  if (index < 0 && set.strategy !== free && !same(missing[0], input)) throw new Error(`Current item: ${detail(missing[0])}`);
-  if (input.kind === "file") {
-    if (!["PASS", "FAIL"].includes(input.verdict) || !input.reason?.trim()) throw new Error("File verdict and reason required");
-  } else if (!["IMPLEMENTED", "PARTIALLY_IMPLEMENTED", "NOT_IMPLEMENTED"].includes(input.verdict)) {
-    throw new Error("Implementation status required");
-  }
-  if (index >= 0) set.findings[index] = input;
-  else set.findings.push(input);
-  ctx.artifacts.save(doc);
-  const next = doc.progress();
-  if (!next) {
-    ctx.interact({ title: "Foreman Review", text: reviewReport(doc), choices: {} });
-    return { success: true, message: "Review complete" };
-  }
-  if (next.set !== set || set.strategy === targeted) return { message: "Assessment recorded" };
-  return { message: detail(set.strategy === free ? next.missing : next.missing[0]) };
-}
-
-export function reviewStep(): Step<Reviewed> {
+function assessmentStep(): Step<Reviewed> {
   const notes = artifactTools();
   return {
-    name: "Foreman Review", advancement: "automatic", routes: false, prompts: { ...notes.prompts, ...declare(prompts) },
-    artifacts: { review: ReviewReport },
-    description: "Compare the implementation with the approved scope. Each review must record a finding for every file, requirement and decision before the report is complete.",
-    settings: { autoReview: { label: "Automatic review", initial: true },
-      reviewStrategy: { label: "Review strategy", initial: sequential, choices: [sequential, free, targeted, combined] } },
-    enter(ctx) {
-      if (ctx.settings.autoReview) begin(ctx);
-      else {
-        const doc = report(ctx);
-        doc.review = undefined;
-        ctx.artifacts.save(doc);
-      }
-    },
-    selection: () => readOnly,
-    agent: ctx => report(ctx).review ? reviewRequest(ctx) : undefined,
+    name: "Review Assessment", advancement: "automatic", routes: true, selection: () => readOnly,
+    description: "Discuss all findings with the owner, who can return to Planning or Implementation, or finish Review.",
+    guidance: prompt(`Read foreman_active_review. Summarize the findings, failures, partial results and disagreements. Invite the owner to inspect the Review Report in Task View. Discuss their questions without changing the report or starting remediation. Only the owner can select Return to Planning for amendments, Return to Implementation within scope, or Advance in /foreman.`),
+    prompts: notes.prompts,
+    tools: { ...notes.tools, foreman_active_review: activeReviewTool },
+    enter(ctx) { ctx.interact({ title: "Foreman Review", text: summary(report(ctx).content), choices: {} }); },
     actions: {
-      review: { label: "Start Foreman Review", available: ctx => !report(ctx).review, run(ctx) { begin(ctx); return {}; } },
-      resume_review: { label: "Continue review", available: ctx => !!report(ctx).review, run: () => ({}) },
+      planning: { label: "Return to Planning", run(ctx) { ctx.routeTo!(ref("discussion"), true); return {}; } },
+      implementation: { label: "Return to Implementation", run(ctx) { ctx.routeTo!(ref("implementation"), true); return {}; } },
+      advance: { label: "Advance", run: () => ({ success: true }) },
     },
-    tools: { ...notes.tools, foreman_assess: { agentOnly: true, ...tool("Submit or revise one assessment. Supply a reason for each file verdict.", Type.Object({
-      kind: Type.Union([Type.Literal("file"),Type.Literal("requirement"),Type.Literal("decision")]),
-      id: text, verdict: text, reason: Type.Optional(text),
-    }), assess) } },
   };
-}
-
-function begin(ctx: Context<Reviewed>) {
-  const doc = report(ctx);
-  doc.begin(String(ctx.settings.reviewStrategy));
-  ctx.artifacts.save(doc);
 }
 
 export function registerReview(api: Registration) {
-  api.phase(ref("review"), { name: "Foreman Review" });
-  api.step(ref("review"), reviewStep());
+  api.phase<Reviewed>(ref("review"), {
+    name: "Foreman Review", artifacts: { review: ReviewReport },
+    guidance: prompt("The shared Review Report holds assessments of approved work by entity and dimension. If this step instructs you to contribute, follow its instructions for doing so."),
+  });
+  api.step(ref("free-review"), reviewStep("free"));
+  api.step(ref("sequential-review"), reviewStep("sequential"));
+  api.step(ref("targeted-review"), reviewStep("targeted"));
+  api.step(ref("review-assessment"), assessmentStep());
 }

@@ -229,10 +229,11 @@ export class Participation {
       }, interval).unref();
     }
     const phase = view.active.phase?.name ?? (view.task.question || view.task.initialAgents ? "Initialization" : "Workflow finished");
-    this.status.show(view, phase);
     this.restoreSelection = expose(this.pi, view.active, view.env, this.selection!.original, this.registered,
       (call, ctx) => this.invoke(ctx, call), this.restoreSelection);
     await this.useModel(ctx, view.active.model);
+    const override = view.active.entry?.model;
+    this.status.show(view, phase, override && { ...override, thinking: this.pi.getThinkingLevel() });
   }
 
   async refresh(ctx: ExtensionContext, event?: "tick" | ToolCall): Promise<Snapshot | undefined> {

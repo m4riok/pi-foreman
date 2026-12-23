@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { scoped } from "../src/settings.ts";
+import { compose } from "../src/engine/workflow.ts";
 import { addTitleChain, approve, collect, declaration, drive, examination, fileExamination, full, lightweight,
-  mechanism, planStep, proposalReview, released, titleStep, writePlan } from "./fixtures.mjs";
+  mechanism, planStep, proposalReview, released, request, titleStep, writePlan } from "./fixtures.mjs";
 
 async function startPlan(d, pkg) {
   if (pkg === full) {
@@ -33,6 +34,24 @@ async function linkedProposal(d) {
 }
 
 for (const pkg of [lightweight, full]) {
+  test(`${pkg.name}: only owner actions can reroute; drafting reports unmet requirements in place`, async () => {
+    const catalog = released(pkg);
+    const ref = id => `${pkg.id}@1/${id}`;
+    const routing = [...catalog.steps.values()].filter(step => step.value.routes).map(step => step.id);
+    assert.deepEqual(routing.sort(), ["proposal-review", "deliverables-review", "implementation", "review-assessment"].map(ref).sort());
+    for (const draft of pkg === full ? ["prd", "plan"] : ["plan"]) {
+      const flow = compose(catalog, { id: "custom", name: "Custom", type: ref("coding"),
+        steps: [["requirements",draft].map(ref), [], []] });
+      const d = drive(catalog, pkg, ".", flow);
+      await d.tool("create_requirement", request);
+      await d.advance();
+      const {active,result} = await d.advance();
+      assert.equal(active.ctx.step,ref(draft));
+      assert.equal(active.ctx.routeTo,undefined);
+      assert.match(result.message,draft === "prd" ? /approve the Questionnaire/ : /R001: approval PENDING/);
+    }
+  });
+
   test(`${pkg.name}: a coherent step can combine edits on one or several files, with exact upstream sets`, async () => {
     const d = drive(released(pkg), pkg);
     await linkedProposal(d);

@@ -16,16 +16,16 @@ const approved = { ...modified, id:"F001", status:"EXAMINED" };
 const extra = {path:"extra.ts",operation:"create",discrepancy:"Undeclared path"};
 function pendingFixture() {
   const step = implementationStep();
-  const state = { deviations:[] };
-  const ctx = {state, tree:"A", settings:{monitor:true}, prompt:key=>step.prompts[key].default};
+  const d = drive(released(lightweight),lightweight);
+  const ctx = {...d.view().ctx, tree:"A", settings:{monitor:true}, prompt:key=>step.prompts[key].default};
+  const history = ctx.artifacts.get("deviation-history").content;
   const deny = (name, input = {}) => blocked(ctx, {name,input});
   const answer = (id, response, action) => step.tools.foreman_acknowledge.run(ctx, {id,response,explanation:"Consulted worker",...(action ? {action} : {})});
-  return {state,ctx,deny,answer,step};
+  return {history,ctx,deny,answer,step};
 }
 
 for (const last of ["ACKNOWLEDGED","NOT_MINE"]) test(`last ${last} restores policy before clearance; response is per occurrence`, () => {
-  const {state,ctx,deny,answer,step} = pendingFixture();
-  const history = state.deviations;
+  const {history,ctx,deny,answer,step} = pendingFixture();
   assert.equal(deny("bash"),undefined);
   const changes = [extra,{...extra,path:"other.ts"}];
   record(history,"A",changes);
@@ -62,11 +62,11 @@ test("pending read-only worker ceilings end on response, not clearance",{skip:!s
   const req = createRequire(source);
   const {resolveCurrentSubagentCapabilityCeiling:current} = req("pi-subagents/capability-ceiling");
   const {resolvePiLaunchToolPlan:resolve} = req("pi-subagents/child-tool-plan");
-  const {state,ctx,answer,deny}=pendingFixture();
+  const {history,ctx,answer,deny}=pendingFixture();
   const id = crypto.randomUUID();
   ctx.toolSource = () => source;
   const binding = delegation({id,toolSource:ctx.toolSource});
-  record(state.deviations,"A",[extra]);
+  record(history,"A",[extra]);
   binding.update({ ctx, step:implementationStep() });
   assert.equal(deny("subagent",{agent:"explorer"}),undefined);
   assert.equal(deny("subagent_workflow",{name:"review"}),undefined);
@@ -74,7 +74,7 @@ test("pending read-only worker ceilings end on response, not clearance",{skip:!s
   const captured=current(id);
   const plans = [{},{allowNestedSubagents:true},{tools:["read","subagent","write"]},{tools:["read"]}].map(profile=>resolve({...profile,capabilityCeiling:captured,builtinMcpTools:[]}));
   assert.deepEqual(plans.map(p=>p.fanoutAuthorized),[true,true,true,false]);
-  answer(state.deviations[0].id,"NOT_MINE");
+  answer(history[0].id,"NOT_MINE");
   binding.update({ ctx, step:implementationStep() });
   assert.equal(current(id),undefined);
   const child=resolve({tools:["read","write","bash"], inheritedCapabilityCeiling:captured,builtinMcpTools:[]});

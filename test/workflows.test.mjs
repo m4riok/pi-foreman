@@ -6,7 +6,7 @@ import { controls } from "../src/settings.ts";
 import { actions } from "../src/ui/menu.ts";
 import { save } from "../src/engine/configurations.ts";
 import { compose, occurrence, validate } from "../src/engine/workflow.ts";
-import { approve, collect, drive, finishPlanning, planStep, proposalReview, request, response, sdk, simulate, workspace, provision, released, lightweight, full } from "./fixtures.mjs";
+import { assessments, approve, collect, drive, finishPlanning, planStep, proposalReview, request, response, sdk, simulate, workspace, provision, released, lightweight, full } from "./fixtures.mjs";
 
 function scriptedPanel(keys = ["\x1b"]) {
   const pages = [];
@@ -130,20 +130,29 @@ for (const workflow of [lightweight,full]) test(`${workflow.name} from owner sta
   assert.ok(actions(amended).has("Advance to Implementation"));
   await owner("advance-phase");
   await tool("progress",{id:"S002",done:true});
-  const results=[{kind:"file",id:"F001",verdict:"PASS",reason:"Only captions"},
-    {kind:"requirement",id:"R001",verdict:"IMPLEMENTED"},{kind:"decision",id:"D001",verdict:"IMPLEMENTED"}];
+  const results=assessments(["S001","S002"]);
+  let index=0;
   t.mock.method(b.ctx.modelRegistry,"streamSimple",(_m,{messages})=>{
-    assert.match(JSON.stringify(messages),/Print on A4/);
-    const input=results.shift();
-    return response(input?[{name:"foreman_assess",input}]:[]);
+    const prior=messages.filter(m=>m.role==="toolResult");
+    if (prior.length && (index>=results.length || prior.at(-1).isError)) return response();
+    const call=results[index++ % results.length];
+    if (call.name==="foreman_assess_plan_step" && call.input.step_id==="S002") {
+      assert.match(JSON.stringify(messages),/Print on A4/);
+    }
+    return response([call]);
   });
   await owner("advance");
   assert.ok(actions(await current()).has("Advance to Foreman Review"));
   await owner("advance-phase");
   assert.match(pages.at(-1),/Foreman Review/);
   assert.ok(!b.pi.getActiveTools().includes("foreman_complete"));
+  assert.equal((await current()).active.step.name,"Review Assessment");
+  assert.match(await b.controller.preflight(b.ctx,{name:"foreman_advance",input:{}}),/unavailable at Review Assessment/);
+  assert.ok(!b.pi.getActiveTools().includes("write"));
+  assert.equal(JSON.parse((await tool("active_review")).split("\n\nCaption feature")[0]).verdict,"PASS");
+  assert.equal(index,results.length*(workflow===full?2:1));
+  await owner("advance");
   assert.deepEqual((await current()).task.position,[]);
-  assert.equal((await current()).task.data[workflow.id].review.sets[0].findings[0].verdict,"PASS");
   assert.equal((await current()).task.status,"ACTIVE");
   assert.deepEqual([...a.errors,...b.errors],[]);
 });
