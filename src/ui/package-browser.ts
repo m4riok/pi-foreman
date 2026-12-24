@@ -1,32 +1,67 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { installPackage, uninstallPackage } from "../engine/packages.ts";
+import type { Package } from "../api.ts";
+import type { Catalog } from "../engine/catalog.ts";
 import type { Participation } from "../pi/session.ts";
-import { confirmPopup } from "./popup.ts";
-import { pick } from "./workflow-entry.ts";
+import { Confirmation } from "./dialog.ts";
+import { Display } from "./display.ts";
+import { Choices, Picker } from "./picker.ts";
 
-export async function packageBrowser(session: Participation, ctx: ExtensionContext) {
-  const { catalog } = session;
-  for (;;) {
-    const packages = await session.storage(async () => [...catalog.packages.values()].map(pkg => {
-      const current = catalog.installed.get(pkg.id);
-      const upgrade = current !== undefined && current < pkg.version;
-      const status = current === undefined ? "Not installed" : upgrade ? `v${current} → v${pkg.version}` : `Installed · v${current}`;
-      return { pkg, current, upgrade, status };
-    }));
-    const selected = await pick(ctx.ui, "Packages", packages, p => `${p.pkg.name}  ·  ${p.status}`, {
-      preview: ({ pkg, current }, theme) => [theme.bold(pkg.name), theme.fg("dim", pkg.id),
-        theme.fg("muted", current ? "Manage installed package" : "Workflows start inactive. Activate them in /foreman-workflows.")],
-    });
-    if (!selected) return;
-    const { pkg, current, upgrade } = selected;
-    const actions = current === undefined ? ["Install"] : [...upgrade ? ["Upgrade"] : [], "Uninstall"];
-    const action = await pick(ctx.ui, pkg.name, actions, a => a);
-    if (!action) continue;
-    if (action === "Uninstall" && !await confirmPopup(ctx.ui, pkg.name, {
-      heading: "Uninstall package?", cancel: "Cancel", confirm: "Uninstall", warning: true,
-      message: "Permanently delete all tasks of this package’s task types across projects, including their data and history. Remove package data, fixtures and imported steps from other workflows. Package files remain available for reinstallation.",
-    })) continue;
-    await session.storage(db => action === "Uninstall" ? uninstallPackage(db, catalog, pkg) : installPackage(db, catalog, pkg));
-    await session.refresh(ctx);
+class PackageOption {
+  readonly pkg: Package;
+  readonly installed?: number;
+
+  constructor(pkg: Package, catalog: Catalog) {
+    this.pkg = pkg;
+    this.installed = catalog.installed.get(pkg.id);
+  }
+
+  get upgrade() { return this.installed !== undefined && this.installed < this.pkg.version; }
+
+  get status() {
+    if (this.installed === undefined) return "Not installed";
+    return this.upgrade ? `v${this.installed} → v${this.pkg.version}` : "Installed · v" + this.installed;
+  }
+
+  get actions() {
+    if (this.installed === undefined) return ["Install"];
+    return this.upgrade ? ["Upgrade", "Uninstall"] : ["Uninstall"];
+  }
+}
+
+class PackagePicker extends Picker<PackageOption> {
+  readonly title = "Packages";
+  protected label(option: PackageOption) { return Display.inline(option.pkg.name + "  ·  " + option.status); }
+  protected override preview(option: PackageOption) {
+    const help = option.installed ? "Manage installed package" : "Workflows start inactive. Activate them in /foreman-workflows.";
+    return [this.theme.bold(option.pkg.name), this.display.dim(option.pkg.id), this.display.muted(help)];
+  }
+}
+
+export class PackageBrowser {
+  readonly command = "foreman-packages";
+  readonly description = "Install, upgrade or uninstall Foreman packages";
+  private readonly session: Participation;
+
+  constructor(session: Participation) { this.session = session; }
+
+  async open(ctx: ExtensionContext) {
+    const { workspace } = this.session;
+    const { catalog } = workspace;
+    for (;;) {
+      const options = await workspace.storage(async () =>
+        Array.from(catalog.packages.values(), pkg => new PackageOption(pkg, catalog)));
+      const selected = await new PackagePicker(options).show(ctx.ui);
+      if (!selected) return;
+      const { pkg } = selected;
+      const operation = await new Choices(pkg.name, selected.actions).show(ctx.ui);
+      if (!operation) continue;
+      if (operation === "Uninstall") {
+        const warning = new Confirmation(pkg.name, "Uninstall package?",
+          "Permanently delete all tasks of this package’s task types across projects, including their data and history. Remove package data, fixtures and imported steps from other workflows. Package files remain available for reinstallation.", "Uninstall");
+        if (!await warning.show(ctx.ui)) continue;
+        await workspace.storage(db => workspace.packages.uninstall(db, pkg));
+      } else await workspace.storage(db => workspace.packages.install(db, pkg));
+      await this.session.refresh(ctx);
+    }
   }
 }

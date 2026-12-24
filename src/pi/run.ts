@@ -1,0 +1,78 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { WorkflowExecution } from "../engine/execution.ts";
+import type { Position } from "../engine/position.ts";
+import { PiConversations } from "./conversations.ts";
+import type { Participation } from "./session.ts";
+
+/** A contributor invocation can span many Pi turns. No open database belongs to it. */
+export class Run {
+  private readonly session: Participation;
+  private readonly ctx: ExtensionContext;
+  private readonly position: Position;
+  private readonly execution: WorkflowExecution;
+  private readonly conversations: PiConversations;
+
+  constructor(session: Participation, ctx: ExtensionContext, position: Position) {
+    this.session = session;
+    this.ctx = ctx;
+    this.position = position;
+    this.execution = new WorkflowExecution(position);
+    this.conversations = new PiConversations(session, ctx, position, async () => {
+      await this.save();
+      session.tools.apply(position, session.selection.original);
+    });
+  }
+
+  async begin(created: boolean) {
+    const { task, step } = this.position;
+    if (task.initializing) {
+      await this.session.present(this.ctx, this.position);
+      await this.execution.initialize(this.conversations);
+      return this.finish();
+    }
+    if (!step || task.waiting) return this.session.show(this.ctx, this.position);
+    if (created || task.reenter) return this.enter();
+    await this.position.observe("refresh");
+    await this.session.present(this.ctx, this.position);
+    await this.execution.resume(this.conversations);
+    return this.finish();
+  }
+
+  async enter(): Promise<Position> {
+    this.position.task.entered();
+    await this.position.observe("entry");
+    await this.save();
+    await this.session.present(this.ctx, this.position);
+    const content = this.position.mainGuidance;
+    if (content) this.session.pi.sendMessage({ customType: "foreman.guidance", content, display: false });
+    await this.execution.enter(this.conversations);
+    return this.finish();
+  }
+
+  async owner(name: string, input: Record<string, unknown>) {
+    await this.position.observe("refresh");
+    const action = this.position.actions?.[name];
+    await this.execution.owner(this.conversations, name, input);
+    const { message } = this.execution;
+    if (action?.announceMessage && message) {
+      this.session.pi.sendMessage({ customType: "foreman.action", content: message, display: true });
+    }
+    await this.finish();
+    return message ?? "";
+  }
+
+  private save() {
+    return this.session.workspace.tasks(this.ctx, store => store.save(this.position.task));
+  }
+
+  private async finish(): Promise<Position> {
+    await this.save();
+    if (this.execution.destination) return this.session.arrive(this.ctx, this.execution);
+    // A tool can advance the shared task while this invocation awaits Pi.
+    const current = await this.session.refresh(this.ctx);
+    if (!current) return this.position;
+    current.interaction = this.position.interaction;
+    if (current.decision) await this.session.inspect(this.ctx, current);
+    return current;
+  }
+}

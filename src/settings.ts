@@ -1,62 +1,86 @@
-import { prompt, type ModelPrompt, type Setting, type SettingValue, type Workflow } from "./api.ts";
-import type { Catalog, Definition } from "./engine/catalog.ts";
 import type { Surreal } from "surrealdb";
+import type { Setting, SettingValue, Workflow } from "./api.ts";
+import type { Catalog, Provider } from "./engine/catalog.ts";
+import { PromptScope, TextPrompt, type Prompt } from "./engine/prompts.ts";
 
-export const instructions = {
-  foreman_link: prompt("Link this task to the task ID identified by the owner as related work."),
-  foreman_advance: prompt("Request advancement of the current workflow step after satisfying its requirements."),
-  foreman_answer: prompt("Submit an answer for the current guided item using its exact ID."),
-};
-export const workflowContext = prompt(`You are participating in a workflow managed by Foreman.
+interface Preferences {
+  settings: Record<string, SettingValue>;
+  prompts: Record<string, string>;
+}
+
+interface Controls {
+  settings: Record<string, Setting>;
+  prompts: Record<string, Prompt>;
+}
+
+export class Settings {
+  private static readonly engine = new PromptScope("");
+  static readonly instructions = this.engine.build(() => ({
+    workflowContext: new TextPrompt(`You are participating in a workflow managed by Foreman.
 
 A workflow consists of ordered phases. Each active phase contains one or more steps. Each step has its own purpose, instructions and available tools.
 
-You are responsible only for the current step. Do not anticipate or perform the responsibilities of subsequent steps.`);
-export const repeatPrompt = prompt("This phase is being repeated. Inspect existing deliverables and amend them in place rather than recreating them.");
-export interface Preferences { settings: Record<string, SettingValue>; prompts: Record<string, string> }
-export const scoped = (scope: string, key: string) => `${scope}:${key}`;
+You are responsible only for the current step. Do not anticipate or perform the responsibilities of subsequent steps. The latest Foreman assignment supersedes earlier Foreman instructions. Retain the knowledge you have acquired.`).register("workflowContext"),
+    foreman_link: new TextPrompt("Link this task to the task ID identified by the owner as related work.").register("foreman_link"),
+    foreman_advance: new TextPrompt("Request advancement of the current workflow step after satisfying its requirements.").register("foreman_advance"),
+  }));
 
-type Provider = ReturnType<Catalog["providers"]>[number];
-export function declarations(catalog: Catalog, provider: Provider) {
-  const { value, id } = provider;
-  if ("phases" in value) return value.initialization?.prompts ?? {};
-  const prompts: Record<string, ModelPrompt> = {};
-  if (value.guidance) prompts.guidance = value.guidance;
-  if (catalog.phases.get(id) === provider) {
-    prompts.repeat = catalog.phases.get(id)!.value.repeatPrompt ?? repeatPrompt;
-  } else if ("routes" in value) {
-    Object.assign(prompts, value.prompts);
-    for (const [name, tool] of Object.entries(value.tools ?? {})) prompts[`tool:${name}`] = tool.description;
+  private readonly preferences: Preferences;
+  private readonly catalog: Catalog;
+
+  constructor(catalog: Catalog, preferences: Preferences = { settings: {}, prompts: {} }) {
+    this.catalog = catalog;
+    this.preferences = preferences;
   }
-  return prompts;
-}
 
-export function controls(catalog: Catalog, workflow?: Workflow) {
-  const packages = new Map<string, { settings: Record<string, Setting>; prompts: Record<string, ModelPrompt> }>();
-  packages.set("", { settings: {}, prompts: { ...instructions, workflowContext } });
-  for (const provider of catalog.providers(workflow)) {
-    const { owner, scope, value } = provider;
-    if (!packages.has(owner)) packages.set(owner, { settings: {}, prompts: {} });
-    const group = packages.get(owner)!;
-    for (const [key, setting] of Object.entries(value.settings ?? {})) group.settings[scoped(scope, key)] = setting;
-    for (const [key, spec] of Object.entries(declarations(catalog, provider))) group.prompts[scoped(scope, key)] = spec;
+  static async load(db: Surreal, catalog: Catalog) {
+    const [stored] = await db.query<[Preferences | undefined]>("SELECT VALUE prefs FROM ONLY settings:preferences");
+    return new Settings(catalog, stored);
   }
-  return packages;
-}
 
-export function values(provider: Definition<{ settings?: Record<string, Setting> }> | undefined, prefs: Preferences) {
-  return Object.fromEntries(Object.entries(provider?.value.settings ?? {}).map(([key, def]) =>
-    [key, prefs.settings[scoped(provider!.scope, key)] ?? def.initial]));
-}
+  controls(workflow?: Workflow) {
+    const groups = new Map<string, Controls>();
+    const defaults = this.catalog.promptDefaults();
+    groups.set("", { settings: {}, prompts: Object.fromEntries(Settings.engine.entries) });
+    for (const source of this.catalog.promptSources(workflow)) {
+      const { owner, prompts } = source;
+      if (!groups.has(owner)) groups.set(owner, { settings: {}, prompts: {} });
+      const group = groups.get(owner)!;
+      for (const key of prompts.entries.keys()) {
+        const spec = defaults.get(key);
+        if (spec) group.prompts[this.catalog.prompts.id(spec)] = spec;
+      }
+      if ("value" in source) {
+        for (const [key, spec] of Object.entries(source.value.settings)) group.settings[`${source.scope}:${key}`] = spec;
+      }
+    }
+    return groups;
+  }
 
-export async function preferences(db: Surreal): Promise<Preferences> {
-  const [stored] = await db.query<[Preferences | undefined]>("SELECT VALUE prefs FROM ONLY settings:preferences");
-  return stored ?? { settings: {}, prompts: {} };
-}
-export async function preference(db: Surreal, kind: keyof Preferences, key: string, value?: SettingValue) {
-  const prefs = await preferences(db);
-  if (value === undefined) delete prefs[kind][key];
-  else if (kind === "settings") prefs.settings[key] = value;
-  else prefs.prompts[key] = String(value);
-  await db.query("UPSERT settings:preferences SET prefs = $prefs", { prefs });
+  values(provider?: Provider) {
+    if (!provider) return {};
+    return Object.fromEntries(Object.entries(provider.value.settings).map(([key, spec]) =>
+      [key, this.preferences.settings[`${provider.scope}:${key}`] ?? spec.initial]));
+  }
+
+  render(prompt: Prompt) {
+    return this.catalog.prompts.render(prompt, this.preferences.prompts);
+  }
+
+  async set(db: Surreal, kind: "prompts", key: string, value?: string): Promise<void>;
+  async set(db: Surreal, kind: "settings", key: string, value?: SettingValue): Promise<void>;
+  async set(db: Surreal, kind: keyof Preferences, key: string, value?: SettingValue) {
+    if (value === undefined) delete this.preferences[kind][key];
+    else if (kind === "prompts") this.preferences.prompts[key] = String(value);
+    else this.preferences.settings[key] = value;
+    await db.query("UPSERT settings:preferences SET prefs = $prefs", { prefs: this.preferences });
+  }
+
+  without(owner: string): Preferences {
+    const { settings, prompts } = structuredClone(this.preferences);
+    const prefix = `[${JSON.stringify(owner)},`;
+    for (const key of Object.keys(settings)) if (key.startsWith(prefix)) delete settings[key];
+    for (const id of this.catalog.prompts.ownedBy(owner)) delete prompts[id];
+    return { settings, prompts };
+  }
 }

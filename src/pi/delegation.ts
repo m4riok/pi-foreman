@@ -1,32 +1,41 @@
 import { createRequire } from "node:module";
 import { isAbsolute } from "node:path";
 import type { SessionHost } from "../api.ts";
-import type { Activity } from "../engine/execution.ts";
+import type { Position } from "../engine/position.ts";
 
 interface Ceiling { allowedTools: string[] }
 interface Handle { update(value: Ceiling): void; dispose(): void }
-interface CeilingAPI {
+interface Provider {
   registerSubagentCapabilityCeiling(options: { sessionId: string; source: string; ceiling: Ceiling }): Handle;
 }
 
-/** Resolve from the registered provider, which need not share Foreman's node_modules. */
-export function delegation(host: SessionHost) {
-  let handle: Handle | undefined;
-  function dispose() {
-    handle?.dispose();
-    handle = undefined;
+export class Delegation {
+  private handle?: Handle;
+
+  apply(position: Position, host: SessionHost, original: string[]) {
+    const allowed = position.workerTools(original);
+    if (!allowed) {
+      this.dispose();
+      return;
+    }
+    const ceiling = { allowedTools: Array.from(new Set(allowed)) };
+    if (this.handle) this.handle.update(ceiling);
+    else this.handle = this.connect(host, ceiling);
   }
-  return {
-    update({ step, ctx }: Activity, original: string[]) {
-      const tools = step?.workerTools ? step.workerTools(ctx) : step?.selection?.(ctx, original);
-      if (!tools) return dispose();
-      const ceiling = { allowedTools: [...new Set(tools)] };
-      if (handle) return handle.update(ceiling);
-      const source = host.toolSource("subagent");
-      if (!source || !isAbsolute(source)) return;
-      const api: CeilingAPI = createRequire(source)("pi-subagents/capability-ceiling");
-      handle = api.registerSubagentCapabilityCeiling({ sessionId: host.id, source: "pi-foreman", ceiling });
-    },
-    dispose,
-  };
+
+  private connect(host: SessionHost, ceiling: Ceiling) {
+    const entry = host.toolSource("subagent");
+    if (entry && isAbsolute(entry)) {
+      const provider: Provider = createRequire(entry)("pi-subagents/capability-ceiling");
+      return provider.registerSubagentCapabilityCeiling({
+        source: "pi-foreman", ceiling, sessionId: host.id,
+      });
+    }
+  }
+
+  dispose() {
+    if (!this.handle) return;
+    this.handle.dispose();
+    this.handle = undefined;
+  }
 }

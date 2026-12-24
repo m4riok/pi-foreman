@@ -1,130 +1,173 @@
-import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
-import { type Component, matchesKey, ScrollView, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { matchesKey, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import type { Page } from "../api.ts";
-import type { Maintenance } from "../tasks.ts";
-import { commandRow, descriptionPreview, frame } from "./popup.ts";
+import type { Task, Maintenance } from "../engine/task.ts";
+import type { Display } from "./display.ts";
+import { CommandList } from "./list.ts";
+import { Popup } from "./screen.ts";
+import { TextPage, Viewport } from "./scroll.ts";
+import type { TaskList } from "./task-list.ts";
 
 type Action = Maintenance | "LINK" | "UNLINK";
-export interface ManagementCommand {
-  action: Action;
-  label: string;
-  enabled: boolean;
-  warning?: boolean;
-}
-interface Selection { action: Action; artifact: number }
+export interface Selection { action: Action; artifact: number }
 
-export function taskView(ui: ExtensionUIContext, info: (theme: Theme, width: number) => string[], deliverables: Page[],
-  commands: ManagementCommand[], previous?: Selection, pages: Page[] = []) {
-  const hasContent = ({ content }: Page) => typeof content === "string" ? content.trim().length > 0 : content !== undefined;
-  const enabled = commands.filter(command => command.enabled);
-  return ui.custom<Selection | undefined>((tui, theme, _keys, done) => {
-    const tabs = ["Artifacts", "Task Management", ...(pages.length ? ["Inspection Pages"] : [])];
-    let category = previous ? 1 : 0;
-    let managing = !!previous;
-    let artifacts = deliverables;
-    let command = Math.max(0, enabled.findIndex(c => c.action === previous?.action));
-    let selected = previous?.artifact ?? Math.max(0, artifacts.findIndex(hasContent));
-    const positions = [selected, 0, Math.max(0, pages.findIndex(hasContent))];
-    let document: string | Component | undefined;
-    let revealSelection = true;
-    const dim = (text: string) => theme.fg("dim", text);
-    function open(artifact: Page, raw = false) {
-      const { content } = artifact;
-      if (artifact.render && !raw) document = artifact.render(theme);
-      else document = typeof content === "string" ? content : JSON.stringify(content, null, 2);
-      scroll.scrollToStart();
+class Pages {
+  readonly items: Page[];
+  index: number;
+  constructor(items: Page[], initial?: number) {
+    this.items = items;
+    this.index = initial ?? Math.max(0, items.findIndex(page => this.available(page)));
+  }
+
+  get selected() { return this.items[this.index]; }
+  get readable() { return this.selected && this.available(this.selected); }
+  private available(page: Page) {
+    return typeof page.content === "string" ? !!page.content.trim() : page.content !== undefined;
+  }
+
+  move(by: number) { this.index = (this.index + by + this.items.length) % this.items.length; }
+
+  rows(display: Display) {
+    if (!this.items.length) return [display.dim("  No artifacts declared")];
+    return this.items.map((page, index) => {
+      if (this.available(page)) return display.command(page.label, true, this.index === index);
+      const prefix = this.index === index ? display.accent("❯ ") : "  ";
+      return prefix + display.theme.style("✕  " + page.label, { fg: "borderMuted", dim: true });
+    });
+  }
+}
+
+class TaskContents implements Component {
+  readonly artifacts: Pages;
+  readonly inspection: Pages;
+  readonly commands: CommandList<Action>;
+  private readonly inventory: TaskList;
+  private readonly task: Task;
+  private readonly tabs = ["Artifacts", "Task Management"];
+  private tab: number;
+  private readonly display: Display;
+  row = 0;
+
+  constructor(display: Display, inventory: TaskList, task: Task, artifacts: Page[], pages: Page[], prior?: Selection) {
+    this.display = display;
+    this.inventory = inventory;
+    this.task = task;
+    this.artifacts = new Pages(artifacts, prior?.artifact);
+    this.inspection = new Pages(pages);
+    if (pages.length) this.tabs.push("Inspection Pages");
+    this.tab = prior ? 1 : 0;
+    const { linked, available } = inventory.relatives(task.id);
+    this.commands = new CommandList<Action>([
+      { value: "ABANDONED", label: "Abandon Task", enabled: task.status === "ACTIVE" && !task.retired, warning: true },
+      { value: "REOPEN", label: "Reopen Task", enabled: task.status === "ABANDONED" && !task.retired },
+      { value: "COMPLETE", label: "Mark Task Complete", enabled: inventory.canComplete(task) },
+      { value: "LINK", label: "Link Task", enabled: available.length > 0 },
+      { value: "UNLINK", label: "Manage Links", enabled: linked.length > 0 },
+      { value: "DELETE", label: "Delete Task", enabled: true, warning: true },
+    ], prior?.action);
+  }
+
+  get managing() { return this.tab === 1; }
+  get pages() { return this.tab === 2 ? this.inspection : this.artifacts; }
+  get page() { return this.managing ? undefined : this.pages.selected; }
+  next() { this.tab = (this.tab + 1) % this.tabs.length; }
+  move(by: number) {
+    if (this.managing) this.commands.move(by);
+    else this.pages.move(by);
+  }
+
+  invalidate() {}
+
+  render(width: number) {
+    const { display } = this;
+    const header = this.inventory.info(this.task, display, width, true);
+    const tabs = this.tabs.map((label, index) => index === this.tab ? display.highlight(label) : display.dim(label));
+    header.push(display.rule(width), ...wrapTextWithAnsi(tabs.join(display.dim("  │  ")), width));
+    this.row = header.length + (this.managing ? this.commands.row : this.pages.index);
+    return header.concat(this.managing ? this.commands.render(display) : this.pages.rows(display));
+  }
+}
+
+export class TaskView extends Popup<Selection | undefined> {
+  protected override get overlayWidth() { return 90; }
+  private readonly inventory: TaskList;
+  private readonly task: Task;
+  private readonly artifacts: Page[];
+  private readonly pages: Page[];
+  private readonly prior?: Selection;
+  private menu!: TaskContents;
+  private viewport!: Viewport;
+  private document?: Page;
+  private raw = false;
+  private reveal = true;
+
+  constructor(inventory: TaskList, task: Task, artifacts: Page[], pages: Page[], prior?: Selection) {
+    super();
+    this.inventory = inventory;
+    this.task = task;
+    this.artifacts = artifacts;
+    this.pages = pages;
+    this.prior = prior;
+  }
+
+  protected override mount() {
+    this.menu = new TaskContents(this.display, this.inventory, this.task, this.artifacts, this.pages, this.prior);
+    this.viewport = new Viewport(this.menu);
+  }
+
+  override invalidate() { this.viewport.invalidate(); }
+  protected get title() { return this.document?.label ?? "Task View"; }
+
+  private showPage(page: Page, raw = false) {
+    this.document = page;
+    this.raw = raw;
+    const content = page.content;
+    const component = page.render && !raw ? page.render(this.theme)
+      : new TextPage(typeof content === "string" ? content : JSON.stringify(content, null, 2));
+    this.viewport = new Viewport(component);
+  }
+
+  protected input(data: string) {
+    if (matchesKey(data, "escape")) {
+      if (!this.document) return this.done(undefined);
+      this.document = undefined;
+      this.viewport = new Viewport(this.menu);
+      this.reveal = true;
+    } else if (this.document?.render && matchesKey(data, "r")) this.showPage(this.document, !this.raw);
+    else if (this.document || this.page(data)) this.viewport.move(this.direction(data), this.page(data));
+    else if (matchesKey(data, "tab")) {
+      this.menu.next();
+      this.viewport.reset();
+      this.reveal = true;
+    } else if (this.menu.managing && matchesKey(data, "enter")) {
+      this.done({ action: this.menu.commands.selected.value, artifact: this.menu.artifacts.index });
+    } else if (!this.menu.managing && !this.menu.page) this.viewport.move(this.direction(data), 0);
+    else if (this.direction(data)) {
+      this.menu.move(this.direction(data));
+      this.reveal = true;
+    } else if (matchesKey(data, "enter") && this.menu.pages.readable) this.showPage(this.menu.pages.selected);
+  }
+
+  protected body(width: number) {
+    const page = !this.document && this.menu.page;
+    const footer = page ? [this.display.rule(width), this.theme.bold(page.label), ...this.display.preview(page.description, width)] : [];
+    const height = Math.max(1, this.rows - 8 - footer.length);
+    if (this.reveal && !this.document && (page || this.menu.managing)) {
+      this.viewport.focus(() => this.menu.row);
+      this.reveal = false;
     }
-    const scroll = new ScrollView({
-      invalidate() {
-        if (typeof document === "object") document.invalidate();
-      },
-      render(width) {
-        if (typeof document === "string") return wrapTextWithAnsi(document, width);
-        if (document) return document.render(width);
-        const lines = info(theme, width);
-        const tab = (label: string, active: boolean) => active ? theme.bold(theme.fg("accent", label)) : dim(label);
-        lines.push(dim("─".repeat(width)), ...wrapTextWithAnsi(tabs.map((label, i) => tab(label, i === category)).join(dim("  │  ")), width));
-        if (managing) {
-          for (const item of commands) lines.push(commandRow(theme, item.label, item.enabled, item === enabled[command], item.warning));
-          return lines;
-        }
-        if (!artifacts.length) lines.push(dim("  No artifacts declared"));
-        for (const [index, artifact] of artifacts.entries()) {
-          if (!hasContent(artifact)) {
-            const cursor = index === selected ? theme.fg("accent", "❯ ") : "  ";
-            lines.push(cursor + theme.style(`✕  ${artifact.label}`, { fg: "borderMuted", dim: true }));
-            continue;
-          }
-          const label = index === selected
-            ? theme.bold(theme.fg("accent", `  ❯  ${artifact.label}`)) : `     ${artifact.label}`;
-          lines.push(label);
-        }
-        return lines;
-      },
-    }, { scrollbar: "hidden" });
-    return {
-      invalidate() { scroll.invalidate(); },
-      handleInput(data) {
-        const artifact = artifacts[selected];
-        if (matchesKey(data, "escape")) {
-          if (document === undefined) return done(undefined);
-          document = undefined;
-          revealSelection = true;
-          scroll.scrollToStart();
-        } else if (document === undefined && matchesKey(data, "tab")) {
-          positions[category] = selected;
-          category = (category + 1) % tabs.length;
-          managing = category === 1;
-          artifacts = category === 2 ? pages : deliverables;
-          selected = positions[category];
-          revealSelection = true;
-          scroll.scrollToStart();
-        } else if (document !== undefined && artifact.render && matchesKey(data, "r")) {
-          open(artifact, typeof document !== "string");
-        } else if (matchesKey(data, "pageUp")) scroll.scrollBy(-scroll.viewportHeight);
-        else if (matchesKey(data, "pageDown")) scroll.scrollBy(scroll.viewportHeight);
-        else {
-          const move = matchesKey(data, "down") ? 1 : matchesKey(data, "up") ? -1 : 0;
-          if (managing) {
-            if (matchesKey(data, "enter")) return done({ action: enabled[command].action, artifact: positions[0] });
-            if (move) {
-              command = (command + move + enabled.length) % enabled.length;
-              revealSelection = true;
-            }
-          } else if (document !== undefined || !artifacts.length) scroll.scrollBy(move);
-          else if (move) {
-            selected = (selected + move + artifacts.length) % artifacts.length;
-            revealSelection = true;
-          } else if (matchesKey(data, "enter") && hasContent(artifact)) open(artifact);
-        }
-        tui.requestRender();
-      },
-      render(width) {
-        const inner = Math.max(1, width - 4);
-        const artifact = artifacts[selected];
-        const viewing = document !== undefined;
-        const lines = scroll.render(inner);
-        const preview = !viewing && !managing && artifact ? [
-          dim("─".repeat(inner)), theme.bold(artifact.label),
-          ...descriptionPreview(artifact.description, inner).map(line => theme.fg("muted", line)),
-        ] : [];
-        const height = Math.max(1, tui.terminal.rows - 8 - preview.length);
-        scroll.updateLayout(lines.length, height, () => tui.requestRender());
-        if (revealSelection && !viewing && (managing || artifact)) {
-          const index = managing ? lines.length - commands.length + commands.indexOf(enabled[command])
-            : lines.length - artifacts.length + selected;
-          if (index < scroll.scrollTop) scroll.scrollTo(index);
-          else if (index >= scroll.scrollTop + height) scroll.scrollTo(index - height + 1);
-          revealSelection = false;
-        }
-        const visible = lines.slice(scroll.scrollTop, scroll.scrollTop + height);
-        const title = viewing ? artifact.label : "Task View";
-        const toggle = viewing && artifact.render ? (typeof document === "string" ? "   R Rendered" : "   R Raw") : "";
-        const action = viewing ? `↑↓ Scroll${toggle}` : managing ? "Tab Switch   ↑↓ Choose   Enter Run"
-          : "Tab Switch" + (artifact ? "   ↑↓ Choose" + (hasContent(artifact) ? "   Enter View" : "") : "");
-        const page = lines.length > height ? `   PgUp/PgDn   ${scroll.scrollTop + 1}/${lines.length}` : "";
-        return frame(theme, width, title, [...visible, ...preview], `${action}${page}   Esc Back`);
-      },
-    };
-  }, { overlay: true, overlayOptions: { width: 90, margin: 1 } });
+    return this.viewport.layout(this.tui, width, height).concat(footer);
+  }
+
+  protected get hint() {
+    const { length, height, top } = this.viewport;
+    const page = length > height ? `   PgUp/PgDn   ${top + 1}/${length}` : "";
+    if (this.document) {
+      const mode = this.document.render ? (this.raw ? "   R Rendered" : "   R Raw") : "";
+      return "↑↓ Scroll" + mode + page + "   Esc Back";
+    }
+    let action = "Tab Switch";
+    if (this.menu.managing) action += "   ↑↓ Choose   Enter Run";
+    else if (this.menu.page) action += "   ↑↓ Choose" + (this.menu.pages.readable ? "   Enter View" : "");
+    return action + page + "   Esc Back";
+  }
 }

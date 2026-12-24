@@ -1,124 +1,142 @@
-import { randomUUID } from "node:crypto";
 import { RecordId, type Surreal } from "surrealdb";
-import type { ModelChoice, PhaseEntry, StepEntry, Workflow } from "../api.ts";
 import type { Catalog, Source } from "./catalog.ts";
-import { validate } from "./workflow.ts";
+import type { ModelChoice, PhaseEntry, StepEntry } from "./contracts.ts";
+import { Workflow } from "./workflow.ts";
 
-export interface Configuration {
-  workflow: Workflow;
-  source: Source;
+interface StoredWorkflow {
+  definition: string;
   active: boolean;
-  associated: boolean;
-  issues: string[];
+  notice?: string;
+  owner?: string;
 }
 
-interface Stored { active: boolean; definition: string; owner?: string }
+export class Configuration {
+  readonly workflow: Workflow;
+  readonly source: Source;
+  readonly associated: boolean;
+  readonly issues: string[];
+  readonly notice?: string;
+  readonly active: boolean;
 
-export async function configurations(db: Surreal, catalog: Catalog): Promise<Map<string, Configuration>> {
-  const [rows, bindings] = await db.query<[Stored[], string[]]>(
-    "SELECT active, definition, owner FROM configuration; SELECT VALUE workflow FROM task;",
-  );
-  const bound = new Set(bindings);
-  const result = new Map<string, Configuration>();
-  // Keep package workflows ahead of user copies, independently of generated record IDs.
-  for (const row of rows.sort((a,b) => Number(!!b.owner) - Number(!!a.owner))) {
-    const workflow: Workflow = JSON.parse(row.definition);
-    const source = row.owner ? catalog.workflows.get(workflow.id)?.source ?? "archive" : "user";
-    const issues = validate(workflow, catalog);
-    result.set(workflow.id, {
-      workflow, source, issues, associated: bound.has(workflow.id),
-      active: source !== "archive" && row.active && issues.length === 0,
-    });
+  constructor(catalog: Catalog, stored: StoredWorkflow, associated: Set<string>) {
+    this.workflow = new Workflow(JSON.parse(stored.definition));
+    const { id } = this.workflow;
+    this.associated = associated.has(id);
+    this.source = stored.owner ? catalog.workflows.get(id)?.source ?? "archive" : "user";
+    this.issues = this.workflow.issues(catalog);
+    this.notice = stored.notice;
+    this.active = stored.active && this.source !== "archive" && !this.issues.length;
   }
-  return result;
-}
 
-export function copy(workflow: Workflow, name: string): Workflow {
-  return { ...structuredClone(workflow), id: randomUUID(), name };
-}
+  get editable() { return this.source === "user" && !this.associated; }
 
-export async function save(db: Surreal, catalog: Catalog, workflow: Workflow, active?: boolean) {
-  const existing = (await configurations(db, catalog)).get(workflow.id);
-  if (existing && existing.source !== "user") throw new Error("Package workflows are immutable. Save as copy.");
-  if (existing?.associated) throw new Error("This workflow has associated tasks. Save as copy.");
-  const enabled = active ?? existing?.active ?? false;
-  if (enabled) check(workflow, catalog);
-  await db.query("UPSERT $id SET active = $active, definition = $definition", {
-    id: new RecordId("configuration", workflow.id), active: enabled, definition: JSON.stringify(workflow),
-  });
-}
-
-function check(workflow: Workflow, catalog: Catalog) {
-  const issues = validate(workflow, catalog);
-  if (issues.length) throw new Error(issues.join("\n"));
-}
-
-async function update(db: Surreal, catalog: Catalog, key: string, apply: (workflow: Workflow) => void) {
-  const item = (await configurations(db, catalog)).get(key);
-  if (!item) throw new Error(`Workflow unavailable: ${key}`);
-  apply(item.workflow);
-  await db.query("UPDATE $id SET definition = $definition", {
-    id: new RecordId("configuration", key), definition: JSON.stringify(item.workflow),
-  });
-}
-
-function step(workflow: Workflow, id: string) {
-  const entry = workflow.phases.flatMap(p => p.steps).find(s => s.id === id);
-  if (!entry) throw new Error("Step no longer present");
-  return entry;
-}
-
-function phase(workflow: Workflow, id: string) {
-  const entry = workflow.phases.find(p => p.phase === id);
-  if (!entry) throw new Error("Phase no longer present");
-  return entry;
-}
-
-export function setModel(db: Surreal, catalog: Catalog, key: string, model?: ModelChoice, target?: PhaseEntry | StepEntry) {
-  return update(db, catalog, key, flow => {
-    const entry = !target ? flow : "step" in target ? step(flow, target.id) : phase(flow, target.phase);
-    entry.model = model;
-  });
-}
-
-export function setTools(db: Surreal, catalog: Catalog, key: string, target: Workflow | PhaseEntry | StepEntry) {
-  return update(db, catalog, key, flow => {
-    if ("step" in target) step(flow, target.id).toolOverrides = target.toolOverrides;
-    else if ("phase" in target) phase(flow, target.phase).tools = target.tools;
-    else flow.tools = target.tools;
-  });
-}
-
-export async function activate(db: Surreal, catalog: Catalog, key: string, active: boolean) {
-  const item = (await configurations(db, catalog)).get(key);
-  if (!item || item.source === "archive") throw new Error(`Workflow unavailable: ${key}`);
-  if (active) check(item.workflow, catalog);
-  await db.query("UPDATE $id SET active = $active", { id: new RecordId("configuration", key), active });
-}
-
-export async function remove(db: Surreal, catalog: Catalog, key: string) {
-  const item = (await configurations(db, catalog)).get(key);
-  if (item?.source !== "user") throw new Error("Only user workflows can be deleted");
-  await db.query(`BEGIN TRANSACTION;
-    UPDATE task SET retired = true WHERE workflow = $key;
-    DELETE $id;
-    COMMIT TRANSACTION;`, { key, id: new RecordId("configuration", key) });
-}
-
-export async function updates(db: Surreal, catalog: Catalog) {
-  const configs = await configurations(db, catalog);
-  const current: string[] = [];
-  const used = new Set<string>();
-  for (const { source, workflow, associated } of configs.values()) {
-    if (source === "current") current.push(workflow.id);
-    if (source === "archive" && associated) used.add(workflow.id);
-    if (source === "user" || associated) {
-      for (const def of catalog.providers(workflow)) if (def.source === "archive") used.add(def.id);
+  *archiveDependencies(catalog: Catalog) {
+    if (this.source === "archive" && this.associated) yield this.workflow.id;
+    if (this.source !== "user" && !this.associated) return;
+    for (const dependency of catalog.providers(this.workflow)) {
+      if (dependency.source === "archive") yield dependency.id;
     }
   }
-  const [seen] = await db.query<[string[] | undefined]>("SELECT VALUE versions FROM ONLY settings:bundles");
-  const added = current.filter(id => !seen?.includes(id));
-  if (!seen || added.length || current.length !== seen.length) await db.query("UPSERT settings:bundles SET versions = $current", { current });
-  const upgrades = [...catalog.installed].filter(([id, version]) => catalog.packages.get(id)!.version > version).map(([id]) => id);
-  return { added, upgrades, used: [...used] };
+
+  requireEditable() {
+    if (this.source !== "user") throw new Error("Package workflows are immutable. Save as copy.");
+    if (this.associated) throw new Error("This workflow has associated tasks. Save as copy.");
+  }
+}
+
+export class WorkflowStore {
+  private readonly db: Surreal;
+  private readonly catalog: Catalog;
+
+  constructor(db: Surreal, catalog: Catalog) {
+    this.db = db;
+    this.catalog = catalog;
+  }
+
+  async all() {
+    const [rows, tasks] = await this.db.query<[StoredWorkflow[], string[]]>(`
+      SELECT definition, active, notice, owner FROM configuration;
+      SELECT VALUE workflow FROM task;`);
+    const associated = new Set(tasks);
+    const result = new Map<string, Configuration>();
+    rows.sort((a, b) => Number(!!b.owner) - Number(!!a.owner));
+    for (const row of rows) {
+      const entry = new Configuration(this.catalog, row, associated);
+      result.set(entry.workflow.id, entry);
+    }
+    return result;
+  }
+
+  async save(workflow: Workflow, active?: boolean) {
+    const original = (await this.all()).get(workflow.id);
+    original?.requireEditable();
+    const enable = active ?? original?.active ?? false;
+    if (enable) workflow.requireActivation(this.catalog);
+    await this.db.query("UPSERT $record SET definition = $definition, active = $enable", {
+      record: this.record(workflow.id), definition: JSON.stringify(workflow), enable,
+    });
+  }
+
+  async activate(id: string, active: boolean) {
+    const entry = await this.require(id);
+    if (entry.source === "archive") throw new Error(`Workflow unavailable: ${id}`);
+    if (active) entry.workflow.requireActivation(this.catalog);
+    const change = active ? "active = true, notice = NONE" : "active = false";
+    await this.db.query(`UPDATE $record SET ${change}`, { record: this.record(id) });
+  }
+
+  async remove(id: string) {
+    const entry = (await this.all()).get(id);
+    if (entry?.source !== "user") throw new Error("Only user workflows can be deleted");
+    await this.db.query(`BEGIN TRANSACTION;
+      UPDATE task SET retired = true WHERE workflow = $id;
+      DELETE $record;
+      COMMIT TRANSACTION;`, { id, record: this.record(id) });
+  }
+
+  async setModel(id: string, choice?: ModelChoice, target?: PhaseEntry | StepEntry) {
+    const { workflow } = await this.require(id);
+    const node = !target ? workflow : "phase" in target ? workflow.getPhase(target.phase) : workflow.getStep(target.id);
+    node.model = choice;
+    await this.update(workflow);
+  }
+
+  async setTools(id: string, target: Workflow | PhaseEntry | StepEntry) {
+    const { workflow } = await this.require(id);
+    if ("step" in target) workflow.getStep(target.id).toolOverrides = target.toolOverrides;
+    else if ("phase" in target) workflow.getPhase(target.phase).tools = target.tools;
+    else workflow.tools = target.tools;
+    await this.update(workflow);
+  }
+
+  async updates() {
+    const configurations = [...(await this.all()).values()];
+    const current = configurations.filter(entry => entry.source === "current").map(entry => entry.workflow.id);
+    const archived = configurations.flatMap(entry => [...entry.archiveDependencies(this.catalog)]);
+    return { added: await this.newWorkflows(current), used: [...new Set(archived)], upgrades: this.catalog.upgrades };
+  }
+
+  private async newWorkflows(current: string[]) {
+    const [previous] = await this.db.query<[string[] | undefined]>("SELECT VALUE versions FROM ONLY settings:bundles");
+    const seen = new Set(previous);
+    const additions = current.filter(key => !seen.has(key));
+    if (additions.length || previous?.length !== current.length) {
+      await this.db.query("UPSERT settings:bundles SET versions = $current", { current });
+    }
+    return additions;
+  }
+
+  private record(id: string) { return new RecordId("configuration", id); }
+
+  private async require(id: string) {
+    const entry = (await this.all()).get(id);
+    if (!entry) throw new Error(`Workflow unavailable: ${id}`);
+    return entry;
+  }
+
+  private async update(workflow: Workflow) {
+    await this.db.query("UPDATE $record SET definition = $definition", {
+      record: this.record(workflow.id), definition: JSON.stringify(workflow),
+    });
+  }
 }

@@ -1,62 +1,119 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { matchesKey, visibleWidth } from "@earendil-works/pi-tui";
+import type { Position } from "../engine/position.ts";
+import type { Configuration } from "../engine/configurations.ts";
 import type { Participation } from "../pi/session.ts";
-import { finished } from "../engine/execution.ts";
-import { actions, start } from "./menu.ts";
-import { taskChoices, taskNavigator } from "./task-navigator.ts";
-import { commandRow, confirmTask, frame, inline, overlay } from "./popup.ts";
+import { Confirmation, TextInput } from "./dialog.ts";
+import { Display } from "./display.ts";
+import { CommandList, type Command } from "./list.ts";
+import { Picker } from "./picker.ts";
+import { Popup } from "./screen.ts";
+import { TaskNavigator } from "./task-navigator.ts";
 
-interface Command {
-  label: string;
-  run?: () => void | Promise<unknown>;
-  warning?: boolean;
+class ActiveWorkflows extends Picker<Configuration> {
+  readonly title = "Choose an active workflow";
+  protected label({ workflow }: Configuration) { return Display.inline(workflow.name + "  ·  " + workflow.id); }
 }
 
-export async function commandPalette(session: Participation, ctx: ExtensionContext) {
-  const view = await session.refresh(ctx);
-  const choices = view ? undefined : await taskChoices(session, ctx);
-  const controls: Command[] = [
-    { label: "Create Task", run: view ? undefined : () => start(session, ctx) },
-    { label: "Resume Task", run: choices?.resumable.length ? () => taskNavigator(session, ctx, choices) : undefined },
-    { label: "View Current Task", run: view && (() => taskNavigator(session, ctx, undefined, view.task.id)) },
-    { label: "Exit Task", run: view && (() => session.disable()) },
-    { label: "Mark Task Complete", run: view && finished(view.task) ? () => session.maintainTask(ctx, view.task.id, "COMPLETE") : undefined },
-    { label: "Abandon Task", warning: true, run: view && (async () => {
-      const confirmed = await confirmTask(ctx.ui, view.task.title, "abandon");
-      if (confirmed) await session.maintainTask(ctx, view.task.id, "ABANDONED");
-    }) },
-  ];
-  const workflow: Command[] = view ? [...actions(view)].map(([label, id]) => ({
-    label, run: () => session.owner(ctx, view.task, id),
-  })) : [];
-  if (view?.active.decision()) workflow.unshift({ label: "View pending decision", run: () => session.inspect(ctx, view) });
-  const enabled = [...controls, ...workflow].filter(command => command.run);
-  const chosen = await ctx.ui.custom<Command | undefined>((tui, theme, _keys, done) => {
-    let selected = 0;
-    const dim = (text: string) => theme.fg("dim", text);
-    function row(command: Command) {
-      return commandRow(theme, inline(command.label), !!command.run, command === enabled[selected], command.warning);
+class Palette extends Popup<string | undefined> {
+  readonly title = "Command palette";
+  readonly hint = "↑↓ Move    Enter Run    Esc Close";
+  private readonly active?: Position;
+  private readonly controls: Command<string>[];
+  private readonly actions: Command<string>[] = [];
+  private readonly list: CommandList<string>;
+
+  constructor(active: Position | undefined, resumable: boolean) {
+    super();
+    this.active = active;
+    this.controls = [
+      { label: "Create Task", value: "create", enabled: !active },
+      { label: "Resume Task", value: "resume", enabled: resumable },
+      { label: "View Current Task", value: "view", enabled: !!active },
+      { label: "Exit Task", value: "exit", enabled: !!active },
+      { label: "Mark Task Complete", value: "complete", enabled: !!active?.task.finished },
+      { label: "Abandon Task", value: "abandon", enabled: !!active, warning: true },
+    ];
+    if (active) this.workflow(active);
+    this.list = new CommandList([...this.controls, ...this.actions]);
+  }
+
+  private workflow(position: Position) {
+    const { decision, navigation, task } = position;
+    if (decision) this.actions.push({ label: "View pending decision", value: "decision", enabled: true });
+    if (navigation) {
+      this.action("advance-phase", "Advance to " + navigation.next);
+      if (navigation.repeatStep) this.action("repeat-phase", "Repeat " + navigation.phase);
+    } else if (task.waiting) this.action("advance-step", "Advance step");
+    else {
+      for (const [id, action] of Object.entries(position.actions ?? {})) {
+        if (!action.panelOnly && action.available(position.context)) this.action(id, action.label);
+      }
     }
-    return {
-      invalidate() {},
-      handleInput(data) {
-        if (matchesKey(data, "escape")) return done(undefined);
-        if (matchesKey(data, "enter")) return done(enabled[selected]);
-        const move = matchesKey(data, "down") ? 1 : matchesKey(data, "up") ? -1 : 0;
-        selected = (selected + move + enabled.length) % enabled.length;
-        tui.requestRender();
-      },
-      render(width) {
-        const heading = (title: string) => theme.bold(title) + dim("  " + "─".repeat(Math.max(0, width - visibleWidth(title) - 6)));
-        const lines = [heading("Task Control"), ...controls.map(row), "", heading("Workflow Actions")];
-        if (workflow.length) {
-          const height = Math.max(1, tui.terminal.rows - lines.length - 8);
-          const first = Math.max(0, workflow.indexOf(enabled[selected]) - height + 1);
-          lines.push(...workflow.slice(first, first + height).map(row));
-        } else lines.push(dim(view ? "     No actions available" : "     No active task"));
-        return frame(theme, width, "Command palette", lines, "↑↓ Move    Enter Run    Esc Close");
-      },
-    };
-  }, overlay);
-  await chosen?.run?.();
+  }
+
+  private action(id: string, label: string) {
+    this.actions.push({ label: Display.inline(label), value: "owner:" + id, enabled: true });
+  }
+
+  protected input(data: string) {
+    if (matchesKey(data, "escape")) return this.done(undefined);
+    if (matchesKey(data, "enter")) return this.done(this.list.selected.value);
+    this.list.move(this.direction(data));
+  }
+
+  private heading(text: string, width: number) {
+    return this.theme.bold(text) + this.display.dim("  ") + this.display.rule(Math.max(0, width - visibleWidth(text) - 2));
+  }
+
+  protected body(width: number) {
+    const lines = [this.heading("Task Control", width), ...this.list.render(this.display, this.controls), "",
+      this.heading("Workflow Actions", width)];
+    if (!this.actions.length) lines.push(this.display.dim(this.active ? "     No actions available" : "     No active task"));
+    else {
+      const room = Math.max(1, this.rows - lines.length - 8);
+      const first = Math.max(0, this.list.row - this.controls.length - room + 1);
+      lines.push(...this.list.render(this.display, this.actions.slice(first, first + room)));
+    }
+    return lines;
+  }
+}
+
+export class CommandPalette {
+  readonly command = "foreman";
+  readonly description = "Open Foreman command palette";
+  private readonly session: Participation;
+
+  constructor(session: Participation) { this.session = session; }
+
+  async open(ctx: ExtensionContext) {
+    const navigator = new TaskNavigator(this.session);
+    const active = await this.session.refresh(ctx);
+    const inventory = active ? undefined : await navigator.inventory(ctx);
+    const command = await new Palette(active, !!inventory?.resumable).show(ctx.ui);
+    if (command === "create") return this.create(ctx);
+    if (command === "resume" && inventory) return navigator.resume(ctx, inventory);
+    if (!active || !command) return;
+    const { task } = active;
+    switch (command) {
+      case "view": return navigator.inspect(ctx, task.id);
+      case "exit": return this.session.disable(ctx);
+      case "complete": return this.session.maintainTask(ctx, task.id, "COMPLETE");
+      case "abandon":
+        if (await Confirmation.task(task.title, "abandon").show(ctx.ui)) await this.session.maintainTask(ctx, task.id, "ABANDONED");
+        return;
+      case "decision": return this.session.inspect(ctx, active);
+      default: await this.session.owner(ctx, command.slice("owner:".length));
+    }
+  }
+
+  private async create(ctx: ExtensionContext) {
+    const items = await this.session.workspace.workflows(store => store.all());
+    const chosen = await new ActiveWorkflows([...items.values()].filter(item => item.active)).show(ctx.ui);
+    if (!chosen) return;
+    const title = await new TextInput("Task title").show(ctx.ui);
+    if (!title) return;
+    const text = await new TextInput("Task description", "", true).show(ctx.ui);
+    if (text !== undefined) await this.session.start(ctx, chosen.workflow.id, title, text);
+  }
 }
