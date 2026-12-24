@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 // Use Pi's real session and codemode, replacing only the provider with a scripted response stream.
-test("Finish discussion starts Requirements; codemode records owner evidence before Open Decisions", async t => {
+async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
   const cwd = await mkdtemp(join(tmpdir(), "foreman-pi-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const agentDir = join(cwd, ".pi");
@@ -29,7 +29,10 @@ test("Finish discussion starts Requirements; codemode records owner evidence bef
       host = extension.session;
       extension.register();
       pi.on("session_start", (_event, context) => { ctx = context; });
-      pi.on("agent_settled", () => { if (++runs === 2) settled.resolve(); });
+      pi.on("agent_settled", () => {
+        onSettled?.();
+        if (++runs === 2) settled.resolve();
+      });
     }],
   });
   await resourceLoader.reload();
@@ -42,16 +45,6 @@ test("Finish discussion starts Requirements; codemode records owner evidence bef
     id: "offline", name: "Offline", provider: "test", api: "openai-completions", baseUrl: "http://127.0.0.1:1",
     reasoning: false, input: ["text"], cost, contextWindow: 128000, maxTokens: 4000,
   };
-  const code = `await tools.foreman_questionnaire_create_requirement({
-    statement: "Build a tool", source: { quote: "Build a tool" }
-  }); return await tools.foreman_questionnaire_read({})`;
-  const responses = [
-    { name: "codemode", arguments: { code } },
-    { name: "foreman_advance", arguments: {} },
-    null,
-    { name: "foreman_advance", arguments: {} },
-    null,
-  ];
   const trace = [];
   modelRuntime.streamSimple = (m, { messages }) => {
     const call = responses[trace.length];
@@ -73,14 +66,28 @@ test("Finish discussion starts Requirements; codemode records owner evidence bef
   const { session } = await createAgentSession({ cwd, agentDir, model, modelRuntime, resourceLoader,
     settingsManager, sessionManager });
   session.agent.streamFunction = modelRuntime.streamSimple;
+  await session.bindExtensions({ uiContext, onError: error => presented.reject(error) });
+  const show = host.presentation.status.show.bind(host.presentation.status);
+  t.mock.method(host.presentation.status, "show", (position, ...args) => {
+    show(position, ...args);
+    if (runs === 2) presented.resolve(position);
+  });
+  return { session, host, ctx, catalog, trace, settled, presented };
+}
+
+test("Finish discussion starts Requirements; codemode records owner evidence before Open Decisions", async t => {
+  const code = `await tools.foreman_questionnaire_create_requirement({
+    statement: "Build a tool", source: { quote: "Build a tool" }
+  }); return await tools.foreman_questionnaire_read({})`;
+  const { session, host, ctx, catalog, trace, settled, presented } = await offlinePi(t, [
+    { name: "codemode", arguments: { code } },
+    { name: "foreman_advance", arguments: {} },
+    null,
+    { name: "foreman_advance", arguments: {} },
+    null,
+  ]);
   try {
-    await session.bindExtensions({ onError: error => presented.reject(error) });
-    const { workspace, presentation } = host;
-    const show = presentation.status.show.bind(presentation.status);
-    t.mock.method(presentation.status, "show", (position, ...args) => {
-      show(position, ...args);
-      if (position.step?.id === "lightweight@1/scope-review" && runs === 2) presented.resolve(position);
-    });
+    const { workspace } = host;
     await workspace.storage(db => workspace.packages.install(db, catalog.packages.get("lightweight")));
     await workspace.workflows(store => store.activate("lightweight@1/coding", true));
     const start = await host.start(ctx, "lightweight@1/coding", "Example", "Planning");
@@ -91,6 +98,7 @@ test("Finish discussion starts Requirements; codemode records owner evidence bef
     // Foreman starts the successor on settlement, not on the predecessor's last tool result.
     await settled.promise;
     const scope = await presented.promise;
+    assert.equal(scope.step.id, "lightweight@1/scope-review");
     assert.equal(trace.length, 5);
     assert(trace[0].tools.includes("foreman_questionnaire_create_requirement"));
     assert(!trace[3].tools.includes("foreman_questionnaire_create_requirement"));
@@ -107,3 +115,94 @@ test("Finish discussion starts Requirements; codemode records owner evidence bef
     session.dispose();
   }
 });
+
+for (const boundary of [false, true]) {
+  test(`${boundary ? "Phase-end" : "Step"} approval inside a tool waits for settlement before controlled entry`, async t => {
+    const events = [];
+    const theme = { fg: (_, value) => value, bold: value => value };
+    const tui = { requestRender() {} };
+    let panel;
+    const uiContext = {
+      setWidget(_name, factory) { if (factory) panel = factory(tui, theme); },
+      notify() {},
+      custom(factory) {
+        return new Promise(resolve => {
+          events.push("approve");
+          factory(tui, theme, {}, resolve).handleInput("\r");
+        });
+      },
+    };
+    const { session, host, ctx, catalog, trace, presented } = await offlinePi(t, [
+      { name: "foreman_advance", arguments: {} }, null, null,
+    ], { uiContext, onSettled: () => events.push("settled") });
+    try {
+      const { TaskType, Phase, Step, OwnerAction, TextPrompt } = await import("../src/api.ts");
+      const question = { title: "Approve?", text: "Continue to the next step?", choices: { yes: "Yes" } };
+      class Type extends TaskType { name = "Approval"; phases = boundary ? ["first", "second"] : ["first"]; }
+      class First extends Phase {
+        name = "First";
+        end(_ctx, { answer }) {
+          if (!boundary) return;
+          if (answer === "yes") return "advance";
+          return question;
+        }
+      }
+      class Second extends Phase { name = "Second"; }
+      class Accept extends OwnerAction { label = "Accept"; run(ctx) { ctx.complete(); } }
+      class Ask extends Step {
+        name = "Ask";
+        actions = { yes: new Accept() };
+        enter(ctx) { ctx.free(); }
+        advance(ctx) {
+          if (boundary) ctx.complete();
+          else ctx.interact(question);
+          return "Original tool returned";
+        }
+      }
+      class Continue extends Step {
+        name = "Continue";
+        prompt = new TextPrompt("Controlled successor").register("approval.continue");
+        async enter(ctx) {
+          events.push("enter");
+          await ctx.controlled().send(this.prompt);
+          ctx.complete();
+        }
+      }
+      const pkg = {
+        id: "approval", name: "Approval", version: 1,
+        register(api) {
+          api.type("approval", Type);
+          api.phase("first", First);
+          if (boundary) api.phase("second", Second);
+          api.step("ask", Ask);
+          api.step("continue", Continue);
+          api.workflow({ id: "approval", type: "approval", name: "Approval",
+            steps: boundary ? [["ask"], ["continue"]] : [["ask", "continue"]] });
+        },
+      };
+      catalog.discover(pkg, []);
+      await host.workspace.storage(db => host.workspace.packages.install(db, pkg));
+      await host.workspace.workflows(store => store.activate("approval", true));
+      await host.start(ctx, "approval", "Decision", "");
+      let pending;
+      session.subscribe(event => {
+        if (event.type === "tool_execution_end") {
+          events.push("returned");
+          pending = panel.render(120).join("\n");
+        }
+      });
+      await session.sendCustomMessage({ customType: "test.start", content: "Start", display: false }, { triggerTurn: true });
+      assert.match(pending, /Decision accepted.*current agent run finishes/);
+      assert.doesNotMatch(pending, /Awaiting decision/);
+      assert.match(JSON.stringify(trace[1].last), /Original tool returned/);
+      const final = await presented.promise;
+      assert(final.task.finished);
+      assert.deepEqual(events, ["approve", "returned", "settled", "enter", "settled"]);
+      assert.match(JSON.stringify(trace[2].last), /Controlled successor/);
+      assert.doesNotMatch(panel.render(120).join("\n"), /Progression pending|Decision accepted/);
+    } finally {
+      host.disconnect();
+      session.dispose();
+    }
+  });
+}

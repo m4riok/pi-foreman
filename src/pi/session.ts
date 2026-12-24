@@ -165,9 +165,10 @@ export class Participation implements ConversationHost {
     }
   }
 
-  private afterSettlement(ctx: ExtensionContext, execution: WorkflowExecution) {
+  afterSettlement(ctx: ExtensionContext, execution: WorkflowExecution) {
     const unsubscribe = this.pi.on("agent_settled", () => {
       unsubscribe();
+      this.presentation.status.waitForSettlement(false);
       void this.arrive(ctx, execution).catch(error => this.presentation.notify(ctx, String(error), "error"));
     });
   }

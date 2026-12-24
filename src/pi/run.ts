@@ -57,7 +57,7 @@ export class Run {
     if (action?.announceMessage && message) {
       this.session.pi.sendMessage({ customType: "foreman.action", content: message, display: true });
     }
-    await this.finish();
+    await this.finish("owner");
     return message ?? "";
   }
 
@@ -65,9 +65,16 @@ export class Run {
     return this.session.workspace.tasks(this.ctx, store => store.save(this.position.task));
   }
 
-  private async finish(): Promise<Position> {
+  private async finish(source: "contributor" | "owner" = "contributor"): Promise<Position> {
     await this.save();
-    if (this.execution.destination) return this.session.arrive(this.ctx, this.execution);
+    const next = this.execution.destination;
+    if (next?.step && source === "owner" && !this.ctx.isIdle()) {
+      // Pi may be waiting for the tool that opened this decision. Its successor must not await that run.
+      this.session.presentation.status.waitForSettlement(true);
+      this.session.afterSettlement(this.ctx, this.execution);
+      return next;
+    }
+    if (next) return this.session.arrive(this.ctx, this.execution);
     // A tool can advance the shared task while this invocation awaits Pi.
     const current = await this.session.refresh(this.ctx);
     if (!current) return this.position;

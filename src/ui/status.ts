@@ -52,15 +52,17 @@ class Activity {
     this.progress = details.join(" · ");
   }
 
-  rows(display: Display, expanded: boolean, width: number, latest?: Notice) {
+  rows(display: Display, expanded: boolean, width: number, latest?: Notice, continuation?: Notice) {
     const { theme, dim } = display;
     const rows = [display.muted(this.trail)];
     if (this.model) rows.push(dim("Model: ") + theme.fg("success", this.model));
     if (this.progress) rows.push(theme.fg("success", this.progress));
-    const state = this.pending ? theme.fg("warning", "◆ Awaiting decision") : theme.fg("success", "● Active");
-    const details = latest || this.warnings.length || this.pending || this.description;
+    const pending = continuation ?? this.pending;
+    const state = pending ? theme.fg("warning", continuation ? "◆ Progression pending" : "◆ Awaiting decision")
+      : theme.fg("success", "● Active");
+    const details = latest || this.warnings.length || pending || this.description;
     rows.push(state + (details ? dim("  ·  F9 " + (expanded ? "hide" : "details")) : ""));
-    for (const notice of [latest, ...this.warnings, this.pending, expanded && this.description]) {
+    for (const notice of [latest, ...this.warnings, pending, expanded && this.description]) {
       if (notice) rows.push(...notice.lines(display, expanded, width));
     }
     return rows;
@@ -74,6 +76,7 @@ export class StatusPanel implements Component {
   private display!: Display;
   private activity?: Activity;
   private latest?: Notice;
+  private continuation?: Notice;
   private expanded = false;
 
   mount(ui: ExtensionUIContext) {
@@ -108,6 +111,11 @@ export class StatusPanel implements Component {
     }
   }
 
+  waitForSettlement(waiting: boolean) {
+    this.continuation = waiting ? new Notice("info", "Decision accepted. Continuing when the current agent run finishes.") : undefined;
+    this.tui?.requestRender();
+  }
+
   clearNotice() {
     this.latest = undefined;
     this.tui?.requestRender();
@@ -116,6 +124,7 @@ export class StatusPanel implements Component {
   clear() {
     this.expanded = false;
     this.activity = undefined;
+    this.continuation = undefined;
     this.clearNotice();
   }
 
@@ -131,7 +140,7 @@ export class StatusPanel implements Component {
     if (!this.activity) return [];
     const { theme } = this.display;
     const heading = this.display.accent("👷 ━━━━  Task: ") + theme.bold(this.activity.title);
-    const rows = this.activity.rows(this.display, this.expanded, width, this.latest);
+    const rows = this.activity.rows(this.display, this.expanded, width, this.latest, this.continuation);
     const branch = rows.map((row, i) => this.display.dim(i + 1 === rows.length ? "  ╰─ " : "  │  ") + row);
     return [heading, ...branch].map(line => truncateToWidth(line, width));
   }
