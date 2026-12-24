@@ -1,16 +1,25 @@
-import { Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
-import { Coding } from "../identity.ts";
-import { Instruction } from "../prompts/instruction.ts";
-import { PlanningText } from "../prompts/planning.ts";
-import { Finish, Tools } from "./controls.ts";
+import { OwnerAction, Step, TextPrompt, type Context, type StepContext, type Usage } from "../../../../api.ts";
+
+class FinishDiscussion extends OwnerAction {
+  readonly label = "Finish discussion";
+  run(ctx: StepContext) { ctx.complete(); }
+}
 
 export class Discussion extends Step {
   readonly name = "Discussion";
   readonly description = "Clarify the request with the owner. Only the owner can finish the discussion and advance.";
-  readonly actions = { finish: new Finish("Finish discussion") };
-  readonly routingId = Coding.ref("discussion");
-  readonly guidance = new Instruction("discussion.guidance", PlanningText.discussion);
-  readonly settings = { planningTools: { label: "Planning tools", initial: [...Tools.reading], tools: true as const } };
+  readonly actions = { finish: new FinishDiscussion() };
+  readonly routingId = "full@1/discussion";
+  readonly guidance = new TextPrompt(
+    `Discuss the owner's request, investigate relevant existing functionality, clarify ambiguities and explore possible approaches with the owner. The objective is mutual understanding, not producing formal deliverables or obtaining implementation approval.
+
+Use the scratchpad exclusively to preserve relevant investigation findings, technical references and working observations. Do not use it to draft deliverables or track implementation progress.
+
+Remain in discussion until the owner selects Finish discussion in /foreman.`,
+  ).register("full.discussion.guidance");
+  readonly settings = {
+    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+  };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },
   };
@@ -20,7 +29,10 @@ export class Discussion extends Step {
 
   selection(ctx: Context, original: string[]) {
     const configured = ctx.settings.planningTools as string[];
-    const available = [...original, ...ctx.activeTools].filter(name => Tools.coordination.has(name));
+    const available = [...original, ...ctx.activeTools].filter(name => [
+      "subagent_agents", "subagent_status", "subagent_steer", "subagent_stop", "subagent_wait", "subagent_reply",
+      "subagent", "subagent_workflow", "subagent_resume", "intercom",
+    ].includes(name));
     return Array.from(new Set([...configured, ...available]));
   }
 

@@ -1,9 +1,5 @@
-import { OwnerAction, Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
+import { OwnerAction, Step, TextPrompt, type Context, type StepContext, type Usage } from "../../../../api.ts";
 import type { Questionnaire } from "../artifacts/questionnaire.ts";
-import { Coding } from "../identity.ts";
-import { Instruction } from "../prompts/instruction.ts";
-import { PlanningText } from "../prompts/planning.ts";
-import { ReturnTo, Tools } from "./controls.ts";
 
 class ApproveProposal extends OwnerAction {
   readonly label = "Advance";
@@ -19,14 +15,32 @@ class ApproveProposal extends OwnerAction {
   }
 }
 
+class Amend extends OwnerAction {
+  readonly label = "Amend";
+  run(ctx: StepContext) { ctx.routeTo!("full@1/requirements", true); }
+}
+
 export class ProposalReview extends Step {
   readonly name = "Proposal Review";
   readonly description = "Report the proposal and outstanding concerns. Review and approve individual records with the owner before drafting.";
   readonly routes = true;
-  readonly actions = { advance: new ApproveProposal(), amend: new ReturnTo("requirements", "Amend") };
-  readonly routingId = Coding.ref("proposal-review");
-  readonly guidance = new Instruction("proposal-review.guidance", PlanningText.proposalReview);
-  readonly settings = { planningTools: { label: "Planning tools", initial: [...Tools.reading], tools: true as const } };
+  readonly actions = { advance: new ApproveProposal(), amend: new Amend() };
+  readonly routingId = "full@1/proposal-review";
+  readonly guidance = new TextPrompt(
+    `Read the complete foreman_questionnaire_read. Open the conversation with a report in chat using these two separate headings:
+------ GENERAL ARCHITECTURAL REPORT -----
+Explain HOW each requirement will be fulfilled. Trace decisions and resolutions by ID, what is reused, changed or added, how the mechanisms interact, affected files, behavior and consequences. Be concise and concrete.
+------ MATTERS THAT NEED YOUR ATTENTION -----
+Surface every flagged concern separately by ID, as well as unresolved questions, assumptions, additional behavior, missing necessity or coverage, simpler alternatives and outstanding reassessments. Explain the problem and what needs discussion. Say when there are none. The owner can inspect the Questionnaire in View Current Task.
+
+Discuss the findings before changing them. Investigate challenges and reconsider your conclusions with the owner. Never treat silence or your own proposal as owner acceptance. Record explicit owner answers with their evidence. Amend records using their dedicated tools. Removal automatically unlinks dependents and deletes records with no remaining support. Inspect the result, reconsider shared records and revise their content as needed. Use only actual dependencies.
+Re-evaluate affected records with the owner. Examine new mechanisms and file operations completely. Use the individual examination tools by ID in discussion order to update findings or remove obsolete concerns. Finish revised examinations with foreman_questionnaire_finish_decision or foreman_questionnaire_finish_file. If the existing examination still applies after discussion, you may confirm it without rewriting it.
+Use foreman_questionnaire_set_approval in a separate call per record. PENDING means awaiting approval, REEXAMINATION_REQUIRED means reconsider, and APPROVED records the owner's acceptance. Review invalidated approvals again. All requirements, Open Decisions, mechanisms and file operations need individual approval. Resolve all questions and address outstanding issues, links and coverage before advancement.
+Stay in conversation. Only the owner can select Advance or Amend in F10 or /foreman. Amend revisits requirements with the current records. Advance validates and locks the Questionnaire for drafting, not implementation authorization.`,
+  ).register("full.proposal-review.guidance");
+  readonly settings = {
+    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+  };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },
   };
@@ -36,7 +50,10 @@ export class ProposalReview extends Step {
 
   selection(ctx: Context, original: string[]) {
     const configured = ctx.settings.planningTools as string[];
-    const available = [...original, ...ctx.activeTools].filter(name => Tools.coordination.has(name));
+    const available = [...original, ...ctx.activeTools].filter(name => [
+      "subagent_agents", "subagent_status", "subagent_steer", "subagent_stop", "subagent_wait", "subagent_reply",
+      "subagent", "subagent_workflow", "subagent_resume", "intercom",
+    ].includes(name));
     return Array.from(new Set([...configured, ...available]));
   }
 

@@ -1,22 +1,33 @@
-import { Step, type Context, type StepContext, type ToolContext, type Usage } from "../../../../api.ts";
+import { Step, TextPrompt, type Context, type StepContext, type ToolContext, type Usage } from "../../../../api.ts";
 import type { Questionnaire } from "../artifacts/questionnaire.ts";
 import { Prd } from "../artifacts/prd.ts";
-import { Coding } from "../identity.ts";
-import { Instruction } from "../prompts/instruction.ts";
-import { PlanningText } from "../prompts/planning.ts";
-import { Tools } from "./controls.ts";
 
 export class ProductRequirements extends Step {
   readonly name = "Product requirements";
   readonly description = "Translate the approved Questionnaire into a Markdown PRD with observable behavior and acceptance criteria.";
   readonly artifacts = { prd: Prd };
-  readonly routingId = Coding.ref("prd");
-  readonly guidance = new Instruction("prd.guidance", PlanningText.prd);
-  readonly settings = { planningTools: { label: "Planning tools", initial: [...Tools.reading], tools: true as const } };
+  readonly routingId = "full@1/prd";
+  readonly guidance = new TextPrompt(
+    `Read the complete approved Questionnaire and scratchpad with foreman_questionnaire_read and foreman_scratchpad_read. Use them and the conversation to write one free-form Markdown PRD. Describe observable, testable behavior for a reader unfamiliar with the architecture. Preserve requirement IDs. Derive acceptance criteria without expanding scope. Technical constraints only if the owner required them. Do not invent assumptions, exclusions, restrictions, defaults, validation, security or performance targets, failure behavior or enhancements. Draft with foreman_prd_write. When revisiting, use foreman_prd_edit to replace an exact, unique passage. Then call foreman_advance.
+# Product Requirements Document: [Task title]
+## Overview: purpose, relevant current behavior and expected outcome
+## Scope: inclusions, explicit exclusions and existing behavior to preserve
+## Functional requirements: ID, title, description, expected behavior and acceptance criteria per requirement; condition or trigger and observable response where appropriate
+## User workflows: preconditions, flow and expected result
+## Business rules and constraints: established rules governing product behavior
+## Non-functional requirements: only those explicitly established
+## Acceptance scenarios: reference requirement IDs and use Given/When/Then where helpful
+Preserve section order, heading hierarchy, formatting, terminology and requirement IDs. Be concise and unambiguous. Avoid unnecessary jargon and repetition, omit genuinely inapplicable sections and leave no placeholders.`,
+  ).register("full.prd.guidance");
+  readonly settings = {
+    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+  };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: {},
   };
-  private readonly start = new Instruction("prd.start", PlanningText.start);
+  private readonly start = new TextPrompt(
+    "Carry out the current assignment now. When the work is complete, call foreman_advance.",
+  ).register("full.prd.start");
 
   async enter(ctx: StepContext) { await ctx.controlled().send(this.start); }
   resume(ctx: StepContext) { ctx.free(); }
@@ -31,7 +42,10 @@ export class ProductRequirements extends Step {
 
   selection(ctx: Context, original: string[]) {
     const configured = ctx.settings.planningTools as string[];
-    const available = [...original, ...ctx.activeTools].filter(name => Tools.coordination.has(name));
+    const available = [...original, ...ctx.activeTools].filter(name => [
+      "subagent_agents", "subagent_status", "subagent_steer", "subagent_stop", "subagent_wait", "subagent_reply",
+      "subagent", "subagent_workflow", "subagent_resume", "intercom",
+    ].includes(name));
     return Array.from(new Set([...configured, ...available]));
   }
 

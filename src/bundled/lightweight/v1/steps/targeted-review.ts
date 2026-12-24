@@ -1,11 +1,8 @@
 import { normalize } from "node:path";
-import { OwnerAction, Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
+import { OwnerAction, Step, TextPrompt, type Context, type StepContext, type Usage } from "../../../../api.ts";
 import type { Questionnaire } from "../artifacts/questionnaire.ts";
 import type { ImplementationPlan, Plan } from "../artifacts/plan.ts";
-import { ReviewReport, strategies, type Target } from "../artifacts/review-report.ts";
-import { ReviewText } from "../prompts/review.ts";
-import { Instruction } from "../prompts/instruction.ts";
-import { Tools } from "./controls.ts";
+import type { ReviewReport, Target } from "../artifacts/review-report.ts";
 
 class ContinueReview extends OwnerAction {
   readonly label = "Continue review";
@@ -16,16 +13,24 @@ class ContinueReview extends OwnerAction {
 }
 
 export class TargetedReview extends Step {
-  readonly name = strategies.targeted;
-  readonly description = ReviewText.targeted;
-  readonly guidance = new Instruction("review.targeted.guidance", ReviewText.guidance);
+  readonly name = "Targeted Review";
+  readonly description = "Independently examine only the assigned target. Read beyond supplied links as needed. Submit its assessment, then stop.";
+  readonly guidance = new TextPrompt(
+    `Read the actual implementation against the approved proposal. Assess completeness, fidelity, scope and explicit preservation requirements, not general code quality. No edits, remediation, test runs, linting, builds or static analysis. Passing tests, progress, notes and explanations do not establish fulfillment. An acknowledged deviation is not approval. Use the PRD and acceptance criteria where available and the scratchpad only as non-authoritative context. Do not reconstruct Git history, reopen design justification or suggest unrelated improvements.
+Investigate every assigned target on every run. Use foreman_review_assess_<kind> with the target id and one edit per call: investigation, individual dimension, or one concrete repository-relative evidence entry. Omit evidence if none exists. Keep generated IDs for edits and removals. Reassess previous findings, correcting them individually as needed. Explicitly call foreman_review_finish with kind and id for each target, including unchanged assessments you reaffirm. Correct any reported issues and finish again. Report PASS with null discrepancies, PARTIAL or FAIL with specific discrepancies for each dimension. Do not assign aggregate verdicts.
+Assess each architectural and file contribution separately by contribution_id, including repeated links to the same target. For file scope, record each discovered change, link its supporting operations on that path individually and assess its authorization by change ID. A change without supporting operations cannot pass. Identify unapproved mechanisms, behaviors, assumptions, unrelated changes and excess even when requested work functions. Check for extra validation, restrictions, defaults, fallbacks, side effects, cleanup and defensive infrastructure. Unauthorized additions fail even if functional. Do not invent findings.`,
+  ).register("lightweight.review.targeted.guidance");
   readonly actions = { resume_review: new ContinueReview(this) };
   readonly usage: Usage = {
     questionnaire: { scopes: ["READ"] }, prd: { scopes: ["READ"] }, plan: { scopes: ["READ"] },
     scratchpad: {}, review: { scopes: ["WRITE"] }, "deviation-history": { scopes: ["READ"] },
   };
-  private readonly assignment = new Instruction("review.targeted.assignment", this.description);
-  private readonly followUp = new Instruction("review.targeted.followUp", ReviewText.followUp);
+  private readonly assignment = new TextPrompt(
+    "Independently examine only the assigned target. Read beyond supplied links as needed. Submit its assessment, then stop.",
+  ).register("lightweight.review.targeted.assignment");
+  private readonly followUp = new TextPrompt(
+    "The following assessment work remains unfinished. Continue in this conversation. Complete missing findings and call foreman_review_finish for each assigned target.",
+  ).register("lightweight.review.targeted.followUp");
 
   async enter(ctx: StepContext) {
     const report: ReviewReport = ctx.artifacts.get("review");
@@ -55,10 +60,21 @@ export class TargetedReview extends Step {
       deviations: ctx.artifacts.find("deviation-history")?.content,
       previous: report.previous(ctx.task.position[1], target),
     };
-    const tools = [...Tools.reading, "foreman_review_finish", "foreman_scratchpad_read",
-      "foreman_questionnaire_read", "foreman_plan_read"];
+    const tools = [
+      "read", "grep", "find", "ls", "codemode",
+      "foreman_review_finish", "foreman_scratchpad_read", "foreman_questionnaire_read", "foreman_plan_read",
+    ];
     if (ctx.artifacts.find("prd")) tools.push("foreman_prd_read");
-    tools.push("foreman_review_" + ReviewReport.tool(target.kind));
+    const assessmentTools = {
+      file_implementation: "foreman_review_assess_file_implementation",
+      file_scope: "foreman_review_assess_file_scope",
+      requirement: "foreman_review_assess_requirement",
+      open_decision: "foreman_review_assess_open_decision",
+      architectural_decision: "foreman_review_assess_architectural_decision",
+      plan_step: "foreman_review_assess_plan_step",
+      overall_scope: "foreman_review_assess_overall_scope",
+    };
+    tools.push(assessmentTools[target.kind]);
 
     const conversation = ctx.isolated({ tools });
     try {
@@ -115,7 +131,7 @@ export class TargetedReview extends Step {
     return { ...doc.origins(decisions), decisions, files, plan: { overview: plan.overview, steps } };
   }
 
-  selection() { return Tools.reading; }
+  selection() { return ["read", "grep", "find", "ls", "codemode"]; }
 
   async observe(ctx: Context) {
     for (const name of Object.keys(this.usage)) await ctx.artifacts.find(name)?.read();

@@ -1,22 +1,19 @@
 import { normalize } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
-import { Type, type Static, type TProperties } from "typebox";
+import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
-import { Artifact, ArtifactTool, type ToolContext } from "../../../../api.ts";
-import { Instruction } from "../prompts/instruction.ts";
+import { Artifact, ArtifactTool, TextPrompt, type ToolContext } from "../../../../api.ts";
 import type { Plan } from "./plan.ts";
 import type { Questionnaire } from "./questionnaire.ts";
 
 const criteria = {
   file_implementation: {
     title: "File Implementation",
-    instruction: "Check this file operation, its declared change and each contribution to architectural decisions.",
     dimensions: { operation: "Operation", declared_change: "Declared change" },
   },
   file_scope: {
     title: "File Scope Compliance",
-    instruction: "Inventory changes individually. Link supporting file operation IDs, if any, and assess authorization per change. Assess each scope dimension.",
     dimensions: {
       undeclared_mechanisms: "Undeclared mechanisms", additional_behavior: "Additional behavior",
       unauthorized_assumptions: "Unauthorized assumptions", unrelated_changes: "Unrelated changes",
@@ -25,55 +22,107 @@ const criteria = {
   },
   requirement: {
     title: "Requirements",
-    instruction: "Check fulfillment, observable behavior and fidelity to the original owner's intent.",
     dimensions: { fulfillment: "Fulfillment", observable_behavior: "Observable behavior", owner_intent: "Owner intent" },
   },
   open_decision: {
     title: "Open Decisions",
-    instruction: "Check the approved resolution across applicable execution paths and identify unauthorized reinterpretation.",
     dimensions: { resolution_fidelity: "Resolution fidelity", unauthorized_reinterpretation: "Unauthorized reinterpretation" },
   },
   architectural_decision: {
     title: "Architectural Decisions",
-    instruction: "Check the actual mechanism, operation, effects and each declared contribution against the approved decision.",
     dimensions: { mechanism: "Mechanism", operation: "Operation", effects: "Effects" },
   },
   plan_step: {
     title: "Implementation Steps",
-    instruction: "Check completion, instruction adherence and whether the implementation satisfies the expected verification outcomes, not test execution.",
     dimensions: { completion: "Completion", instruction_adherence: "Instruction adherence", verification: "Verification" },
   },
   overall_scope: {
     title: "Overall Scope Compliance",
-    instruction: "Search the whole implementation for undeclared files, cross-cutting unauthorized behavior and otherwise unattributed scope expansion.",
     dimensions: { undeclared_files: "Undeclared files", cross_cutting_behavior: "Cross-cutting behavior",
       unattributed_scope_expansion: "Unattributed scope expansion" },
   },
 };
 
 export type Kind = keyof typeof criteria;
-export const kinds = Object.keys(criteria) as Kind[];
-export const strategies = { free: "Free Review", sequential: "Sequential Review", targeted: "Targeted Review" };
+const kinds = Object.keys(criteria) as Kind[];
+const strategies = { free: "Free Review", sequential: "Sequential Review", targeted: "Targeted Review" };
 export type Strategy = keyof typeof strategies;
 export interface Target { kind: Kind; id: string }
 
-const fields = <P extends TProperties>(properties: P) => Type.Object(properties, { additionalProperties: false });
+const strict = { additionalProperties: false };
 const empty = Type.Object({});
 const explanation = Type.String({ pattern: "\\S", maxLength: 1000 });
 const id = Type.String({ pattern: "\\S" });
 const reference = Type.String({ pattern: "\\S", maxLength: 500 });
 const assessment = Type.Union([
-  fields({ status: Type.Literal("PASS"), assessment: explanation, discrepancies: Type.Null() }),
-  fields({ status: Type.Enum(["PARTIAL", "FAIL"] as const), assessment: explanation, discrepancies: explanation }),
+  Type.Object({ status: Type.Literal("PASS"), assessment: explanation, discrepancies: Type.Null() }, strict),
+  Type.Object({ status: Type.Enum(["PARTIAL", "FAIL"] as const), assessment: explanation, discrepancies: explanation }, strict),
 ]);
 const evidence = { file: id, reference, observation: explanation };
 const change = { description: explanation, reference };
 type Assessment = Static<typeof assessment>;
 type Verdict = Assessment["status"];
 
-const finish = fields({ id, kind: Type.Enum(kinds) });
-type Request = Static<ReturnType<typeof ReviewReport.schema>>;
-type Edit = Request["edit"];
+const finish = Type.Object({ id, kind: Type.Enum(kinds) }, strict);
+const evidenceEdits = [
+  Type.Object({ investigation: Type.String({ pattern: "\\S", maxLength: 2000 }) }, strict),
+  Type.Object({ add_evidence: Type.Object(evidence, strict) }, strict),
+  Type.Object({ update_evidence: Type.Object({ id, ...evidence }, strict) }, strict),
+  Type.Object({ remove_evidence: id }, strict),
+] as const;
+const assessments = {
+  file_implementation: Type.Object({
+    id, edit: Type.Union([
+      ...evidenceEdits,
+      Type.Object({ dimension: Type.Enum(Object.keys(criteria.file_implementation.dimensions)), assessment }, strict),
+      Type.Object({ contribution_id: id, assessment }, strict),
+    ]),
+  }, strict),
+  file_scope: Type.Object({
+    id, edit: Type.Union([
+      ...evidenceEdits,
+      Type.Object({ dimension: Type.Enum(Object.keys(criteria.file_scope.dimensions)), assessment }, strict),
+      Type.Object({ add_change: Type.Object(change, strict) }, strict),
+      Type.Object({ update_change: Type.Object({ id, ...change }, strict) }, strict),
+      Type.Object({ remove_change: id }, strict),
+      Type.Object({ change_id: id, authorization: assessment }, strict),
+      Type.Object({ change_id: id, link_operation: id }, strict),
+      Type.Object({ change_id: id, unlink_operation: id }, strict),
+    ]),
+  }, strict),
+  requirement: Type.Object({
+    id, edit: Type.Union([
+      ...evidenceEdits,
+      Type.Object({ dimension: Type.Enum(Object.keys(criteria.requirement.dimensions)), assessment }, strict),
+    ]),
+  }, strict),
+  open_decision: Type.Object({
+    id, edit: Type.Union([
+      ...evidenceEdits,
+      Type.Object({ dimension: Type.Enum(Object.keys(criteria.open_decision.dimensions)), assessment }, strict),
+    ]),
+  }, strict),
+  architectural_decision: Type.Object({
+    id, edit: Type.Union([
+      ...evidenceEdits,
+      Type.Object({ dimension: Type.Enum(Object.keys(criteria.architectural_decision.dimensions)), assessment }, strict),
+      Type.Object({ contribution_id: id, assessment }, strict),
+    ]),
+  }, strict),
+  plan_step: Type.Object({
+    id, edit: Type.Union([
+      ...evidenceEdits,
+      Type.Object({ dimension: Type.Enum(Object.keys(criteria.plan_step.dimensions)), assessment }, strict),
+    ]),
+  }, strict),
+  overall_scope: Type.Object({
+    id, edit: Type.Union([
+      ...evidenceEdits,
+      Type.Object({ dimension: Type.Enum(Object.keys(criteria.overall_scope.dimensions)), assessment }, strict),
+    ]),
+  }, strict),
+};
+type Edit = Static<(typeof assessments)[Kind]>["edit"];
 type Change = Extract<Edit, { update_change: unknown }>["update_change"] & {
   file_operation_ids: string[]; authorization?: Assessment;
 };
@@ -103,43 +152,20 @@ export class ReviewReport extends Artifact {
   private data!: Report;
   strategy!: Strategy;
 
-  static validate(tool: ArtifactTool, input: unknown) {
-    if (!Check(tool.parameters, input)) throw new Error("Invalid submission: " + tool.description.static);
-  }
-
   static override tools() {
     return {
       read: new ReadReview(),
-      ...Object.fromEntries(kinds.map(kind => [this.tool(kind), new Assess(kind)])),
+      assess_file_implementation: new AssessFileImplementation(),
+      assess_file_scope: new AssessFileScope(),
+      assess_requirement: new AssessRequirement(),
+      assess_open_decision: new AssessOpenDecision(),
+      assess_architectural_decision: new AssessArchitecturalDecision(),
+      assess_plan_step: new AssessPlanStep(),
+      assess_overall_scope: new AssessOverallScope(),
       finish: new FinishAssessment(),
     };
   }
 
-  static schema(kind: Kind) {
-    const edits = [
-      fields({ investigation: Type.String({ pattern: "\\S", maxLength: 2000 }) }),
-      fields({ add_evidence: fields(evidence) }),
-      fields({ update_evidence: fields({ id, ...evidence }) }),
-      fields({ remove_evidence: id }),
-      fields({ dimension: Type.Enum(Object.keys(criteria[kind].dimensions)), assessment }),
-    ] as const;
-    if (kind === "file_scope") {
-      return fields({ id, edit: Type.Union([...edits,
-        fields({ add_change: fields(change) }),
-        fields({ update_change: fields({ id, ...change }) }),
-        fields({ remove_change: id }),
-        fields({ change_id: id, authorization: assessment }),
-        fields({ change_id: id, link_operation: id }),
-        fields({ change_id: id, unlink_operation: id }),
-      ]) });
-    }
-    if (kind === "file_implementation" || kind === "architectural_decision") {
-      return fields({ id, edit: Type.Union([...edits, fields({ contribution_id: id, assessment })]) });
-    }
-    return fields({ id, edit: Type.Union([...edits]) });
-  }
-
-  static tool(kind: Kind) { return "assess_" + kind; }
   get pending() { return this.data.pending; }
   hasFindings() { return this.data.items.some(item => item.contributions.length > 0); }
   complete() { return this.data.items.length > 0 && this.pending.length === 0; }
@@ -490,34 +516,117 @@ export class ReviewReport extends Artifact {
 class ReadReview extends ArtifactTool<typeof empty> {
   readonly scope = "READ";
   readonly parameters = empty;
-  readonly description = new Instruction("review.read", "Read all review contributions and aggregate verdicts.");
+  readonly description = new TextPrompt("Read all review contributions and aggregate verdicts.").register("lightweight.review.read");
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
-    ReviewReport.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const report: ReviewReport = ctx.artifacts.get("review");
     return report.details();
   }
 }
 
-class Assess extends ArtifactTool<ReturnType<typeof ReviewReport.schema>> {
+class AssessFileImplementation extends ArtifactTool<typeof assessments.file_implementation> {
   override readonly agentOnly = true;
   readonly scope = "WRITE";
-  readonly parameters;
-  readonly description: Instruction;
-  private readonly kind: Kind;
+  readonly parameters = assessments.file_implementation;
+  readonly description = new TextPrompt(
+    "Check this file operation, its declared change and each contribution to architectural decisions. Submit one edit per call using the target ID.",
+  ).register("lightweight.review.assess_file_implementation");
 
-  constructor(kind: Kind) {
-    super();
-    this.kind = kind;
-    this.parameters = ReviewReport.schema(kind);
-    this.description = new Instruction("review." + ReviewReport.tool(kind),
-      criteria[kind].instruction + " Submit one edit per call using the target ID.");
-  }
-
-  run(ctx: ToolContext, input: Request) {
-    ReviewReport.validate(this, input);
+  run(ctx: ToolContext, input: Static<typeof assessments.file_implementation>) {
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const report: ReviewReport = ctx.artifacts.get("review");
-    return report.edit(ctx.task.position[1], { kind: this.kind, id: input.id }, input.edit);
+    return report.edit(ctx.task.position[1], { kind: "file_implementation", id: input.id }, input.edit);
+  }
+}
+
+class AssessFileScope extends ArtifactTool<typeof assessments.file_scope> {
+  override readonly agentOnly = true;
+  readonly scope = "WRITE";
+  readonly parameters = assessments.file_scope;
+  readonly description = new TextPrompt(
+    "Inventory changes individually. Link supporting file operation IDs, if any, and assess authorization per change. Assess each scope dimension. Submit one edit per call using the target ID.",
+  ).register("lightweight.review.assess_file_scope");
+
+  run(ctx: ToolContext, input: Static<typeof assessments.file_scope>) {
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
+    const report: ReviewReport = ctx.artifacts.get("review");
+    return report.edit(ctx.task.position[1], { kind: "file_scope", id: input.id }, input.edit);
+  }
+}
+
+class AssessRequirement extends ArtifactTool<typeof assessments.requirement> {
+  override readonly agentOnly = true;
+  readonly scope = "WRITE";
+  readonly parameters = assessments.requirement;
+  readonly description = new TextPrompt(
+    "Check fulfillment, observable behavior and fidelity to the original owner's intent. Submit one edit per call using the target ID.",
+  ).register("lightweight.review.assess_requirement");
+
+  run(ctx: ToolContext, input: Static<typeof assessments.requirement>) {
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
+    const report: ReviewReport = ctx.artifacts.get("review");
+    return report.edit(ctx.task.position[1], { kind: "requirement", id: input.id }, input.edit);
+  }
+}
+
+class AssessOpenDecision extends ArtifactTool<typeof assessments.open_decision> {
+  override readonly agentOnly = true;
+  readonly scope = "WRITE";
+  readonly parameters = assessments.open_decision;
+  readonly description = new TextPrompt(
+    "Check the approved resolution across applicable execution paths and identify unauthorized reinterpretation. Submit one edit per call using the target ID.",
+  ).register("lightweight.review.assess_open_decision");
+
+  run(ctx: ToolContext, input: Static<typeof assessments.open_decision>) {
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
+    const report: ReviewReport = ctx.artifacts.get("review");
+    return report.edit(ctx.task.position[1], { kind: "open_decision", id: input.id }, input.edit);
+  }
+}
+
+class AssessArchitecturalDecision extends ArtifactTool<typeof assessments.architectural_decision> {
+  override readonly agentOnly = true;
+  readonly scope = "WRITE";
+  readonly parameters = assessments.architectural_decision;
+  readonly description = new TextPrompt(
+    "Check the actual mechanism, operation, effects and each declared contribution against the approved decision. Submit one edit per call using the target ID.",
+  ).register("lightweight.review.assess_architectural_decision");
+
+  run(ctx: ToolContext, input: Static<typeof assessments.architectural_decision>) {
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
+    const report: ReviewReport = ctx.artifacts.get("review");
+    return report.edit(ctx.task.position[1], { kind: "architectural_decision", id: input.id }, input.edit);
+  }
+}
+
+class AssessPlanStep extends ArtifactTool<typeof assessments.plan_step> {
+  override readonly agentOnly = true;
+  readonly scope = "WRITE";
+  readonly parameters = assessments.plan_step;
+  readonly description = new TextPrompt(
+    "Check completion, instruction adherence and whether the implementation satisfies the expected verification outcomes, not test execution. Submit one edit per call using the target ID.",
+  ).register("lightweight.review.assess_plan_step");
+
+  run(ctx: ToolContext, input: Static<typeof assessments.plan_step>) {
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
+    const report: ReviewReport = ctx.artifacts.get("review");
+    return report.edit(ctx.task.position[1], { kind: "plan_step", id: input.id }, input.edit);
+  }
+}
+
+class AssessOverallScope extends ArtifactTool<typeof assessments.overall_scope> {
+  override readonly agentOnly = true;
+  readonly scope = "WRITE";
+  readonly parameters = assessments.overall_scope;
+  readonly description = new TextPrompt(
+    "Search the whole implementation for undeclared files, cross-cutting unauthorized behavior and otherwise unattributed scope expansion. Submit one edit per call using the target ID.",
+  ).register("lightweight.review.assess_overall_scope");
+
+  run(ctx: ToolContext, input: Static<typeof assessments.overall_scope>) {
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
+    const report: ReviewReport = ctx.artifacts.get("review");
+    return report.edit(ctx.task.position[1], { kind: "overall_scope", id: input.id }, input.edit);
   }
 }
 
@@ -525,10 +634,12 @@ class FinishAssessment extends ArtifactTool<typeof finish> {
   override readonly agentOnly = true;
   readonly scope = "WRITE";
   readonly parameters = finish;
-  readonly description = new Instruction("review.finish", "Validate and finish one assessment after all applicable findings have been recorded.");
+  readonly description = new TextPrompt(
+    "Validate and finish one assessment after all applicable findings have been recorded.",
+  ).register("lightweight.review.finish");
 
   run(ctx: ToolContext, target: Target) {
-    ReviewReport.validate(this, target);
+    if (!Check(this.parameters, target)) throw new Error("Invalid submission: " + this.description.static);
     const report: ReviewReport = ctx.artifacts.get("review");
     return report.finish(ctx.task.position[1], target);
   }

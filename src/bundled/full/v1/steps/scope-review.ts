@@ -1,9 +1,5 @@
-import { OwnerAction, Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
+import { OwnerAction, Step, TextPrompt, type Context, type StepContext, type Usage } from "../../../../api.ts";
 import type { Questionnaire } from "../artifacts/questionnaire.ts";
-import { Coding } from "../identity.ts";
-import { Instruction } from "../prompts/instruction.ts";
-import { PlanningText } from "../prompts/planning.ts";
-import { Tools } from "./controls.ts";
 
 class FinishScope extends OwnerAction {
   readonly label = "Finish scope review";
@@ -21,9 +17,15 @@ export class ScopeReview extends Step {
   readonly name = "Scope Review";
   readonly description = "Review requirements and open decisions with the owner. Only the owner can finish this discussion.";
   readonly actions = { finish: new FinishScope() };
-  readonly routingId = Coding.ref("scope-review");
-  readonly guidance = new Instruction("scope-review.guidance", PlanningText.scopeReview);
-  readonly settings = { planningTools: { label: "Planning tools", initial: [...Tools.reading], tools: true as const } };
+  readonly routingId = "full@1/scope-review";
+  readonly guidance = new TextPrompt(
+    `Read foreman_questionnaire_read. Briefly present the recorded requirements and open decisions by ID, including each question's origin, and invite corrections. The owner can inspect the evidence in View Current Task → Questionnaire. Discuss what was actually requested and what remains unclear, not proposed architecture.
+Apply owner corrections directly, one record at a time. Use foreman_questionnaire_record_owner_answer only for explicit answers with evidence. After changing a requirement, check every affected question: correct it, remove it if no longer applicable or reaffirm it with a specific reason. Removing a requirement also removes its questions and unsupported downstream records. Inspect shared survivors and reassess their meaning. Do not invent replacements or treat silence as consent.
+Use foreman_questionnaire_set_approval separately for each requirement and Open Decision the owner accepts. Every one needs APPROVED before leaving. Approval of an unanswered question accepts the question, not a resolution. Changes invalidate affected approvals; review them again. Unanswered questions may remain open. Stay in conversation until the owner selects Finish scope review in F10 or /foreman. This does not authorize implementation.`,
+  ).register("full.scope-review.guidance");
+  readonly settings = {
+    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+  };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },
   };
@@ -33,7 +35,10 @@ export class ScopeReview extends Step {
 
   selection(ctx: Context, original: string[]) {
     const configured = ctx.settings.planningTools as string[];
-    const available = [...original, ...ctx.activeTools].filter(name => Tools.coordination.has(name));
+    const available = [...original, ...ctx.activeTools].filter(name => [
+      "subagent_agents", "subagent_status", "subagent_steer", "subagent_stop", "subagent_wait", "subagent_reply",
+      "subagent", "subagent_workflow", "subagent_resume", "intercom",
+    ].includes(name));
     return Array.from(new Set([...configured, ...available]));
   }
 

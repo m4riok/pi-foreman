@@ -1,18 +1,32 @@
-import { Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
+import { OwnerAction, Step, TextPrompt, type Context, type StepContext, type Usage } from "../../../../api.ts";
 import type { ReviewReport } from "../artifacts/review-report.ts";
-import { ReviewText } from "../prompts/review.ts";
-import { Instruction } from "../prompts/instruction.ts";
-import { Finish, ReturnTo, Tools } from "./controls.ts";
+
+class ReturnToPlanning extends OwnerAction {
+  readonly label = "Return to Planning";
+  run(ctx: StepContext) { ctx.routeTo!("full@1/discussion", true); }
+}
+
+class ReturnToImplementation extends OwnerAction {
+  readonly label = "Return to Implementation";
+  run(ctx: StepContext) { ctx.routeTo!("full@1/implementation", true); }
+}
+
+class FinishReview extends OwnerAction {
+  readonly label = "Advance";
+  run(ctx: StepContext) { ctx.complete(); }
+}
 
 export class ReviewAssessment extends Step {
   readonly name = "Review Assessment";
   readonly description = "Discuss all findings with the owner, who can return to Planning or Implementation, or finish Review.";
   readonly routes = true;
-  readonly guidance = new Instruction("review.assessment", ReviewText.assessment);
+  readonly guidance = new TextPrompt(
+    "Read foreman_review_read. Summarize the findings, failures, partial results and disagreements. Invite the owner to inspect the Review Report in Task View. Discuss their questions without changing the report or starting remediation. Only the owner can select Return to Planning for amendments, Return to Implementation within scope, or Advance in /foreman.",
+  ).register("full.review.assessment");
   readonly actions = {
-    planning: new ReturnTo("discussion", "Return to Planning"),
-    implementation: new ReturnTo("implementation", "Return to Implementation"),
-    advance: new Finish("Advance"),
+    planning: new ReturnToPlanning(),
+    implementation: new ReturnToImplementation(),
+    advance: new FinishReview(),
   };
   readonly usage: Usage = {
     questionnaire: { scopes: ["READ"] }, prd: { scopes: ["READ"] }, plan: { scopes: ["READ"] },
@@ -27,7 +41,7 @@ export class ReviewAssessment extends Step {
 
   resume(ctx: StepContext) { ctx.free(); }
 
-  selection() { return Tools.reading; }
+  selection() { return ["read", "grep", "find", "ls", "codemode"]; }
 
   async observe(ctx: Context) {
     for (const name of Object.keys(this.usage)) await ctx.artifacts.find(name)?.read();

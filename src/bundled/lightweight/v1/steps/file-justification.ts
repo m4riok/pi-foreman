@@ -1,22 +1,34 @@
-import { Step, type Context, type StepContext, type ToolContext, type Usage } from "../../../../api.ts";
+import { Step, TextPrompt, type Context, type StepContext, type ToolContext, type Usage } from "../../../../api.ts";
 import type { Questionnaire } from "../artifacts/questionnaire.ts";
-import { Coding } from "../identity.ts";
-import { Instruction } from "../prompts/instruction.ts";
-import { PlanningText } from "../prompts/planning.ts";
-import { Tools } from "./controls.ts";
 
 export class FileJustification extends Step {
   readonly name = "File justification";
   readonly description = "Assess every declared contribution, then examine placement, proportionality, scope and impact on existing functionality. Flag concerns for owner review.";
-  readonly routingId = Coding.ref("declarations");
-  readonly guidance = new Instruction("declarations.guidance", PlanningText.justification);
-  readonly settings = { planningTools: { label: "Planning tools", initial: [...Tools.reading], tools: true as const } };
+  readonly routingId = "lightweight@1/declarations";
+  readonly guidance = new TextPrompt(
+    "Examine only the assigned item. Finish it explicitly. If another examination remains, end your reply and wait for its assignment. When none remain, call foreman_advance. Do not revise the proposal or start owner consultation.",
+  ).register("lightweight.declarations.guidance");
+  readonly settings = {
+    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+  };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },
   };
-  private readonly start = new Instruction("declarations.start", PlanningText.start);
-  private readonly examination = new Instruction("declarations.examine", PlanningText.declarations);
-  private readonly followUp = new Instruction("declarations.followUp", PlanningText.followUp);
+  private readonly start = new TextPrompt(
+    "Carry out the current assignment now. When the work is complete, call foreman_advance.",
+  ).register("lightweight.declarations.start");
+  private readonly examination = new TextPrompt(
+    `Examine the current file operation against the supplied architectural decisions, their examinations and concerns, Open Decisions and owner evidence. Use foreman_questionnaire_set_file_finding for this file_id, one dimension per call, including a separate attention_required call. Call foreman_questionnaire_finish_file when complete and correct any reported issues before finishing again. Limit each text field to 750 characters and use null for absent findings.
+Contributions: assess each link separately with foreman_questionnaire_assess_file_contribution using its contribution_id (C...), including repeated decision IDs. Check whether the described change really fulfills that specific claim; identify missing work or unsupported relationships in discrepancies. Do not merely repeat the claim.
+Placement: explain how the location and organizational boundary fit the responsibility, cohesion and repository conventions. Do not require a separate file to be indispensable.
+Proportionality: investigate whether the implementation adds more machinery, abstraction or behavior than warranted by these contributions. Explain what you investigated, any excess and any simpler alternative that preserves code quality. Fewer files, lines or components do not by themselves mean simpler code.
+Scope compliance: independently identify changes beyond the linked architecture, including unrelated refactoring.
+Existing functionality: investigate actual consumers, contracts and dependencies. Explain what you checked, who is affected, behavior to preserve and credible potential regressions. Do not speculate about hypothetical callers.
+Both investigations are mandatory even when nothing is found. Summarize concerns for later owner discussion in attention_required, or use null if there are none. Do not reject, revise or interrupt for individual consultation. Examination is not approval.`,
+  ).register("lightweight.declarations.examine");
+  private readonly followUp = new TextPrompt(
+    "The following examination is unfinished. Continue your existing work, correct outstanding issues and call the corresponding finish tool.",
+  ).register("lightweight.declarations.followUp");
 
   async enter(ctx: StepContext) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
@@ -56,7 +68,10 @@ export class FileJustification extends Step {
 
   selection(ctx: Context, original: string[]) {
     const configured = ctx.settings.planningTools as string[];
-    const available = [...original, ...ctx.activeTools].filter(name => Tools.coordination.has(name));
+    const available = [...original, ...ctx.activeTools].filter(name => [
+      "subagent_agents", "subagent_status", "subagent_steer", "subagent_stop", "subagent_wait", "subagent_reply",
+      "subagent", "subagent_workflow", "subagent_resume", "intercom",
+    ].includes(name));
     return Array.from(new Set([...configured, ...available]));
   }
 

@@ -2,8 +2,7 @@ import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Markdown } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
-import { Artifact, ArtifactTool, type Context, type ToolContext } from "../../../../api.ts";
-import { Instruction } from "../prompts/instruction.ts";
+import { Artifact, ArtifactTool, TextPrompt, type Context, type ToolContext } from "../../../../api.ts";
 import type { Questionnaire } from "./questionnaire.ts";
 
 const empty = Type.Object({});
@@ -15,10 +14,6 @@ export class Prd extends Artifact {
   readonly label = "PRD";
   readonly description = "Product requirements, observable behavior and acceptance criteria.";
   content: string | undefined;
-
-  static validate(tool: ArtifactTool, input: unknown) {
-    if (!Check(tool.parameters, input)) throw new Error("Invalid submission: " + tool.description.static);
-  }
 
   static override tools() {
     return { read: new ReadPrd(), write: new DraftPrd(), edit: new EditPrd() };
@@ -54,10 +49,10 @@ export class Prd extends Artifact {
 class ReadPrd extends ArtifactTool<typeof empty> {
   readonly scope = "READ";
   readonly parameters = empty;
-  readonly description = new Instruction("prd.read", "Read the PRD.");
+  readonly description = new TextPrompt("Read the PRD.").register("full.prd.read");
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
-    Prd.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const prd: Prd = ctx.artifacts.get("prd");
     return prd.content ?? "";
   }
@@ -66,14 +61,14 @@ class ReadPrd extends ArtifactTool<typeof empty> {
 class DraftPrd extends ArtifactTool<typeof draft> {
   readonly scope = "WRITE";
   readonly parameters = draft;
-  readonly description = new Instruction("prd.write", "Submit one Markdown PRD.");
+  readonly description = new TextPrompt("Submit one Markdown PRD.").register("full.prd.write");
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.complete();
   }
   run(ctx: ToolContext, input: Static<typeof draft>) {
-    Prd.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const prd: Prd = ctx.artifacts.get("prd");
     return prd.write(input.markdown);
   }
@@ -82,14 +77,14 @@ class DraftPrd extends ArtifactTool<typeof draft> {
 class EditPrd extends ArtifactTool<typeof revision> {
   readonly scope = "WRITE";
   readonly parameters = revision;
-  readonly description = new Instruction("prd.edit", "Replace a unique exact passage in the PRD.");
+  readonly description = new TextPrompt("Replace a unique exact passage in the PRD.").register("full.prd.edit");
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.complete();
   }
   run(ctx: ToolContext, input: Static<typeof revision>) {
-    Prd.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const prd: Prd = ctx.artifacts.get("prd");
     return prd.edit(input);
   }

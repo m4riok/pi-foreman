@@ -2,8 +2,7 @@ import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Text } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
-import { Artifact, ArtifactTool, type Context, type ToolContext } from "../../../../api.ts";
-import { Instruction } from "../prompts/instruction.ts";
+import { Artifact, ArtifactTool, TextPrompt, type Context, type ToolContext } from "../../../../api.ts";
 import type { Questionnaire } from "./questionnaire.ts";
 
 const empty = Type.Object({});
@@ -32,10 +31,6 @@ export class ImplementationPlan extends Artifact {
   readonly label = "Implementation Plan";
   readonly description = "Breaks the work into steps with instructions, verification criteria and links to requirements, Open Decisions, architectural decisions and file operations.";
   private draft: Draft = { progress: {}, planSequence: 0 };
-
-  static validate(tool: ArtifactTool, input: unknown) {
-    if (!Check(tool.parameters, input)) throw new Error("Invalid submission: " + tool.description.static);
-  }
 
   static override tools() {
     return {
@@ -239,10 +234,10 @@ export class ImplementationPlan extends Artifact {
 class ReadPlan extends ArtifactTool<typeof empty> {
   readonly scope = "READ";
   readonly parameters = empty;
-  readonly description = new Instruction("plan.read", "Read the implementation plan and current progress.");
+  readonly description = new TextPrompt("Read the implementation plan and current progress.").register("lightweight.plan.read");
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
-    ImplementationPlan.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.summary();
   }
@@ -251,14 +246,14 @@ class ReadPlan extends ArtifactTool<typeof empty> {
 class SetOverview extends ArtifactTool<typeof overview> {
   readonly scope = "WRITE";
   readonly parameters = overview;
-  readonly description = new Instruction("plan.set_overview", "Set the Markdown implementation strategy overview.");
+  readonly description = new TextPrompt("Set the Markdown implementation strategy overview.").register("lightweight.plan.set_overview");
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.editable;
   }
   run(ctx: ToolContext, input: Static<typeof overview>) {
-    ImplementationPlan.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.overview(input.overview);
   }
@@ -267,14 +262,14 @@ class SetOverview extends ArtifactTool<typeof overview> {
 class EditOverview extends ArtifactTool<typeof passage> {
   readonly scope = "WRITE";
   readonly parameters = passage;
-  readonly description = new Instruction("plan.edit_overview", "Replace a unique exact passage in the Plan overview.");
+  readonly description = new TextPrompt("Replace a unique exact passage in the Plan overview.").register("lightweight.plan.edit_overview");
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.editable;
   }
   run(ctx: ToolContext, input: Static<typeof passage>) {
-    ImplementationPlan.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.reviseOverview(input);
   }
@@ -283,14 +278,16 @@ class EditOverview extends ArtifactTool<typeof passage> {
 class CreateStep extends ArtifactTool<typeof instructions> {
   readonly scope = "WRITE";
   readonly parameters = instructions;
-  readonly description = new Instruction("plan.create_step", "Create an implementation step. Add its Questionnaire references separately.");
+  readonly description = new TextPrompt(
+    "Create an implementation step. Add its Questionnaire references separately.",
+  ).register("lightweight.plan.create_step");
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.editable;
   }
   run(ctx: ToolContext, input: Static<typeof instructions>) {
-    ImplementationPlan.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.create(input);
   }
@@ -299,14 +296,14 @@ class CreateStep extends ArtifactTool<typeof instructions> {
 class EditStep extends ArtifactTool<typeof edit> {
   readonly scope = "WRITE";
   readonly parameters = edit;
-  readonly description = new Instruction("plan.edit_step", "Replace a unique exact passage in one field of a Plan step.");
+  readonly description = new TextPrompt("Replace a unique exact passage in one field of a Plan step.").register("lightweight.plan.edit_step");
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.editable;
   }
   run(ctx: ToolContext, input: Static<typeof edit>) {
-    ImplementationPlan.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.change(input);
   }
@@ -315,14 +312,16 @@ class EditStep extends ArtifactTool<typeof edit> {
 class AddReference extends ArtifactTool<typeof reference> {
   readonly scope = "WRITE";
   readonly parameters = reference;
-  readonly description = new Instruction("plan.add_reference", "Link one requirement, Open Decision, architecture decision or file operation by ID.");
+  readonly description = new TextPrompt(
+    "Link one requirement, Open Decision, architecture decision or file operation by ID.",
+  ).register("lightweight.plan.add_reference");
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.editable;
   }
   run(ctx: ToolContext, input: Static<typeof reference>) {
-    ImplementationPlan.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.link(input, true);
   }
@@ -331,14 +330,14 @@ class AddReference extends ArtifactTool<typeof reference> {
 class RemoveReference extends ArtifactTool<typeof reference> {
   readonly scope = "WRITE";
   readonly parameters = reference;
-  readonly description = new Instruction("plan.remove_reference", "Unlink one Questionnaire ID from a Plan step.");
+  readonly description = new TextPrompt("Unlink one Questionnaire ID from a Plan step.").register("lightweight.plan.remove_reference");
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.editable;
   }
   run(ctx: ToolContext, input: Static<typeof reference>) {
-    ImplementationPlan.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.link(input, false);
   }
@@ -347,14 +346,14 @@ class RemoveReference extends ArtifactTool<typeof reference> {
 class RemoveStep extends ArtifactTool<typeof identify> {
   readonly scope = "WRITE";
   readonly parameters = identify;
-  readonly description = new Instruction("plan.remove_step", "Remove one implementation step.");
+  readonly description = new TextPrompt("Remove one implementation step.").register("lightweight.plan.remove_step");
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.editable;
   }
   run(ctx: ToolContext, input: Static<typeof identify>) {
-    ImplementationPlan.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.remove(input.step_id);
   }
@@ -363,10 +362,12 @@ class RemoveStep extends ArtifactTool<typeof identify> {
 class Progress extends ArtifactTool<typeof completion> {
   readonly scope = "WRITE";
   readonly parameters = completion;
-  readonly description = new Instruction("plan.progress", "Report completion or reopening of an approved implementation step.");
+  readonly description = new TextPrompt(
+    "Report completion or reopening of an approved implementation step.",
+  ).register("lightweight.plan.progress");
 
   run(ctx: ToolContext, input: Static<typeof completion>) {
-    ImplementationPlan.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     return plan.report(input);
   }

@@ -1,26 +1,27 @@
-import { Phase, type Context } from "../../../../api.ts";
+import { Phase, TextPrompt, type Context } from "../../../../api.ts";
 import { Questionnaire } from "../artifacts/questionnaire.ts";
 import { Scratchpad } from "../artifacts/scratchpad.ts";
 import type { ImplementationPlan } from "../artifacts/plan.ts";
 import { ReviewReport } from "../artifacts/review-report.ts";
-import { Instruction } from "../prompts/instruction.ts";
-import { PlanningText } from "../prompts/planning.ts";
 
 export class Planning extends Phase {
   readonly name = "Planning";
   readonly artifacts = { scratchpad: Scratchpad, questionnaire: Questionnaire };
   readonly usage = { scratchpad: {}, questionnaire: {} };
-  readonly guidance = new Instruction("planning.phase",
-    "Follow the instructions of the current step exclusively. Do not anticipate or perform work belonging to other steps. Do not implement until the owner advances to Implementation. " + PlanningText.delegation);
-  readonly repeatPrompt = new Instruction("planning.repeat",
-    "This is an amendment, not a fresh start. Revisit only the records or deliverables assigned to this step. Inspect them before revising anything. If this step calls for revisions, use its dedicated tools and trace actual dependencies. Preserve unaffected IDs and records. Keep implementation paused and tell any implementation workers to pause until the owner advances to Implementation.");
+  readonly guidance = new TextPrompt(
+    "Follow the instructions of the current step exclusively. Do not anticipate or perform work belonging to other steps. Do not implement until the owner advances to Implementation. You coordinate delegated work. Give each worker relevant task context, instructions, approved boundaries and architectural decisions. Report results and progress yourself. Investigate and answer for deviations throughout your delegation tree. Delegate only work permitted in this activity.",
+  ).register("lightweight.planning.phase");
+  readonly repeatPrompt = new TextPrompt(
+    "This is an amendment, not a fresh start. Revisit only the records or deliverables assigned to this step. Inspect them before revising anything. If this step calls for revisions, use its dedicated tools and trace actual dependencies. Preserve unaffected IDs and records. Keep implementation paused and tell any implementation workers to pause until the owner advances to Implementation.",
+  ).register("lightweight.planning.repeat");
 }
 
 export class ImplementationPhase extends Phase {
   readonly name = "Implementation";
   readonly usage = { plan: { scopes: ["READ"] } } as const;
-  readonly repeatPrompt = new Instruction("implementation.repeat",
-    "Reassess the existing implementation against the approved plan. Keep work that already meets its criteria. Do not revise Planning deliverables.");
+  readonly repeatPrompt = new TextPrompt(
+    "Reassess the existing implementation against the approved plan. Keep work that already meets its criteria. Do not revise Planning deliverables.",
+  ).register("lightweight.implementation.repeat");
 
   status(ctx: Context) {
     const plan: ImplementationPlan | undefined = ctx.artifacts.find("plan");
@@ -31,6 +32,7 @@ export class ImplementationPhase extends Phase {
 export class ForemanReview extends Phase {
   readonly name = "Foreman Review";
   readonly artifacts = { review: ReviewReport };
-  readonly guidance = new Instruction("review.phase",
-    "The shared Review Report holds assessments of approved work by entity and dimension. If this step instructs you to contribute, follow its instructions for doing so.");
+  readonly guidance = new TextPrompt(
+    "The shared Review Report holds assessments of approved work by entity and dimension. If this step instructs you to contribute, follow its instructions for doing so.",
+  ).register("lightweight.review.phase");
 }

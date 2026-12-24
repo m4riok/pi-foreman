@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
-import { Artifact, ArtifactTool, type Context, type Page, type ToolContext } from "../../../../api.ts";
+import { Artifact, ArtifactTool, TextPrompt, type Context, type Page, type ToolContext } from "../../../../api.ts";
 import type { Discrepancy } from "../git.ts";
-import { Instruction } from "../prompts/instruction.ts";
 
 const text = Type.String({ pattern: "\\S" });
 
@@ -26,10 +25,6 @@ interface Occurrence extends Discrepancy {
 export class DeviationHistory extends Artifact {
   override readonly exposed = false;
   content: Occurrence[] = [];
-
-  static validate(tool: ArtifactTool, input: unknown) {
-    if (!Check(tool.parameters, input)) throw new Error("Invalid submission: " + tool.description.static);
-  }
 
   static override tools() {
     return { acknowledge: new Respond() };
@@ -92,14 +87,16 @@ export class DeviationHistory extends Artifact {
 class Respond extends ArtifactTool<typeof reply> {
   readonly scope = "WRITE";
   readonly parameters = reply;
-  readonly description = new Instruction("deviation-history.acknowledge", "Record a response to one pending deviation for your delegation tree.");
+  readonly description = new TextPrompt(
+    "Record a response to one pending deviation for your delegation tree.",
+  ).register("full.deviation-history.acknowledge");
 
   override available(ctx: Context) {
     const history: DeviationHistory = ctx.artifacts.get("deviation-history");
     return history.pending.length > 0;
   }
   run(ctx: ToolContext, input: Static<typeof reply>) {
-    DeviationHistory.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const history: DeviationHistory = ctx.artifacts.get("deviation-history");
     return history.respond(input);
   }

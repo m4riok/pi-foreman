@@ -2,9 +2,7 @@ import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Markdown } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
-import { Artifact, ArtifactTool, type ToolContext } from "../../../../api.ts";
-import { Instruction } from "../prompts/instruction.ts";
-import { PlanningText } from "../prompts/planning.ts";
+import { Artifact, ArtifactTool, TextPrompt, type ToolContext } from "../../../../api.ts";
 
 const empty = Type.Object({});
 const text = Type.String({ pattern: "\\S" });
@@ -18,10 +16,6 @@ export class Scratchpad extends Artifact {
   readonly label = "Scratchpad";
   readonly description = "Shared working notes, research and ideas. These notes do not define the approved scope.";
   content = "";
-
-  static validate(tool: ArtifactTool, input: unknown) {
-    if (!Check(tool.parameters, input)) throw new Error("Invalid submission: " + tool.description.static);
-  }
 
   static override tools() {
     return { read: new ReadNotes(), write: new EditNotes() };
@@ -58,10 +52,24 @@ export class Scratchpad extends Artifact {
 class ReadNotes extends ArtifactTool<typeof empty> {
   readonly scope = "READ";
   readonly parameters = empty;
-  readonly description = new Instruction("scratchpad.read", "Read the shared scratchpad.\n\n" + PlanningText.scratch);
+  readonly description = new TextPrompt(
+    `Read the shared scratchpad.
+
+Preserve working knowledge for later participants without repeating investigations. This shared Markdown scratchpad is not authority for requirements, decisions or changes. Use targeted edits.
+# Scratchpad
+## Discovery findings
+## Existing architecture and relevant implementations
+## Technical references and evidence
+## Investigation results
+## Working observations
+## Outstanding investigation
+## Implementation notes
+## Verification findings
+Preserve section order, heading hierarchy, formatting, terminology and requirement IDs. Be concise and unambiguous. Avoid unnecessary jargon and repetition, omit genuinely inapplicable sections and leave no placeholders.`,
+  ).register("full.scratchpad.read");
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
-    Scratchpad.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const scratchpad: Scratchpad = ctx.artifacts.get("scratchpad");
     return scratchpad.content;
   }
@@ -70,10 +78,10 @@ class ReadNotes extends ArtifactTool<typeof empty> {
 class EditNotes extends ArtifactTool<typeof changes> {
   readonly scope = "WRITE";
   readonly parameters = changes;
-  readonly description = new Instruction("scratchpad.write", "Append notes or replace a unique scratchpad passage.");
+  readonly description = new TextPrompt("Append notes or replace a unique scratchpad passage.").register("full.scratchpad.write");
 
   run(ctx: ToolContext, input: Change) {
-    Scratchpad.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const scratchpad: Scratchpad = ctx.artifacts.get("scratchpad");
     return scratchpad.revise(input);
   }

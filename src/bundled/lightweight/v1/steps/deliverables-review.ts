@@ -1,9 +1,5 @@
-import { OwnerAction, Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
+import { OwnerAction, Step, TextPrompt, type Context, type StepContext, type Usage } from "../../../../api.ts";
 import type { ImplementationPlan } from "../artifacts/plan.ts";
-import { Coding } from "../identity.ts";
-import { Instruction } from "../prompts/instruction.ts";
-import { PlanningText } from "../prompts/planning.ts";
-import { ReturnTo, Tools } from "./controls.ts";
 
 class AcceptDeliverables extends OwnerAction {
   readonly label = "Advance";
@@ -19,14 +15,24 @@ class AcceptDeliverables extends OwnerAction {
   }
 }
 
+class Amend extends OwnerAction {
+  readonly label = "Amend";
+  run(ctx: StepContext) { ctx.routeTo!("lightweight@1/plan", true); }
+}
+
 export class DeliverablesReview extends Step {
   readonly name = "Deliverables Review";
   readonly description = "Discuss and amend the implementation plan with the owner before leaving Planning.";
   readonly routes = true;
-  readonly actions = { advance: new AcceptDeliverables(), amend: new ReturnTo("plan", "Amend") };
-  readonly routingId = Coding.ref("deliverables-review");
-  readonly guidance = new Instruction("deliverables-review.guidance", PlanningText.deliverables);
-  readonly settings = { planningTools: { label: "Planning tools", initial: [...Tools.reading], tools: true as const } };
+  readonly actions = { advance: new AcceptDeliverables(), amend: new Amend() };
+  readonly routingId = "lightweight@1/deliverables-review";
+  readonly guidance = new TextPrompt(
+    `Read the implementation plan and approved Questionnaire with foreman_questionnaire_read, foreman_plan_read. Invite the owner in chat to review and discuss the implementation plan. Revise the plan in place as directed, preserving unaffected steps and IDs. The Questionnaire is locked. Do not expand scope or start implementation.
+Only the owner can end this discussion through /foreman: Advance validates the deliverables and goes to the Planning boundary; Amend revisits plan generation with the existing work.`,
+  ).register("lightweight.deliverables-review.guidance");
+  readonly settings = {
+    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+  };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: {}, prd: { scopes: ["READ"] },
   };
@@ -38,7 +44,10 @@ export class DeliverablesReview extends Step {
 
   selection(ctx: Context, original: string[]) {
     const configured = ctx.settings.planningTools as string[];
-    const available = [...original, ...ctx.activeTools].filter(name => Tools.coordination.has(name));
+    const available = [...original, ...ctx.activeTools].filter(name => [
+      "subagent_agents", "subagent_status", "subagent_steer", "subagent_stop", "subagent_wait", "subagent_reply",
+      "subagent", "subagent_workflow", "subagent_resume", "intercom",
+    ].includes(name));
     return Array.from(new Set([...configured, ...available]));
   }
 

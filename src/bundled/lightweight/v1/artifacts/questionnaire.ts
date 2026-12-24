@@ -3,99 +3,107 @@ import { isAbsolute, resolve, win32 } from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
-import { Type, type Static, type TProperties } from "typebox";
+import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
-import { Artifact, ArtifactTool, type Context, type ToolContext } from "../../../../api.ts";
-import { Instruction } from "../prompts/instruction.ts";
+import { Artifact, ArtifactTool, TextPrompt, type Context, type ToolContext } from "../../../../api.ts";
 import type { ImplementationPlan } from "./plan.ts";
 
-const fields = <P extends TProperties>(properties: P) => Type.Object(properties, { additionalProperties: false });
+const strict = { additionalProperties: false };
 const text = Type.String({ pattern: "\\S" });
-const prose = (maxLength: number) => Type.String({ pattern: "\\S", maxLength });
 const requirement_id = Type.String({ pattern: "^R[0-9]{3,}$" });
 const open_decision_id = Type.String({ pattern: "^O[0-9]{3,}$" });
 const decision_id = Type.String({ pattern: "^D[0-9]{3,}$" });
 const file_id = Type.String({ pattern: "^F[0-9]{3,}$" });
 const contribution_id = Type.String({ pattern: "^C[0-9]{3,}$" });
-const excerpt = prose(500);
+const excerpt = Type.String({ pattern: "\\S", maxLength: 500 });
 const source = Type.Union([
-  fields({ quote: excerpt }),
-  fields({ document: Type.String({ pattern: "^\\S(?:[^\\r\\n]*\\S)?$", maxLength: 500 }), passage: excerpt }),
-  fields({ question: excerpt, selection: excerpt }),
+  Type.Object({ quote: excerpt }, strict),
+  Type.Object({ document: Type.String({ pattern: "^\\S(?:[^\\r\\n]*\\S)?$", maxLength: 500 }), passage: excerpt }, strict),
+  Type.Object({ question: excerpt, selection: excerpt }, strict),
 ]);
-const requirement = { statement: prose(250), source };
-const question = { requirement_id, question: prose(200), ambiguity: prose(300) };
-const mechanism = { mechanism: prose(300), operation: prose(750), effects: prose(500) };
+const requirement = { statement: Type.String({ pattern: "\\S", maxLength: 250 }), source };
+const question = {
+  requirement_id,
+  question: Type.String({ pattern: "\\S", maxLength: 200 }),
+  ambiguity: Type.String({ pattern: "\\S", maxLength: 300 }),
+};
+const mechanism = {
+  mechanism: Type.String({ pattern: "\\S", maxLength: 300 }),
+  operation: Type.String({ pattern: "\\S", maxLength: 750 }),
+  effects: Type.String({ pattern: "\\S", maxLength: 500 }),
+};
 const operation = {
   path: text, operation: Type.Enum(["create", "modify", "delete", "rename"] as const),
-  destination: Type.Optional(text), change: prose(1000),
+  destination: Type.Optional(text), change: Type.String({ pattern: "\\S", maxLength: 1000 }),
 };
 const origin = Type.Union([
-  fields({ requirement_id, contribution: prose(400) }),
-  fields({ open_decision_id, contribution: prose(400) }),
+  Type.Object({ requirement_id, contribution: Type.String({ pattern: "\\S", maxLength: 400 }) }, strict),
+  Type.Object({ open_decision_id, contribution: Type.String({ pattern: "\\S", maxLength: 400 }) }, strict),
 ]);
-const implementation = fields({ decision_id, contribution: prose(500) });
-const nullable = Type.Union([Type.Null(), prose(750)]);
-const brief = Type.Union([Type.Null(), prose(500)]);
-const evaluation = fields({ assessment: prose(750) });
-const investigation = prose(750);
+const implementation = Type.Object({ decision_id, contribution: Type.String({ pattern: "\\S", maxLength: 500 }) }, strict);
+const nullable = Type.Union([Type.Null(), Type.String({ pattern: "\\S", maxLength: 750 })]);
+const brief = Type.Union([Type.Null(), Type.String({ pattern: "\\S", maxLength: 500 })]);
+const evaluation = Type.Object({ assessment: Type.String({ pattern: "\\S", maxLength: 750 }) }, strict);
+const investigation = Type.String({ pattern: "\\S", maxLength: 750 });
 
-const architectural = fields({
-  necessity: fields({ omission_consequence: prose(750) }),
-  existing_capabilities: fields({ investigation, available: nullable, limitation: nullable }),
-  simpler_alternative: fields({ investigation, alternative: brief, assessment: nullable }),
-  scope_compliance: fields({ additional_behavior: brief, assumptions: brief }),
+const architectural = Type.Object({
+  necessity: Type.Object({ omission_consequence: Type.String({ pattern: "\\S", maxLength: 750 }) }, strict),
+  existing_capabilities: Type.Object({ investigation, available: nullable, limitation: nullable }, strict),
+  simpler_alternative: Type.Object({ investigation, alternative: brief, assessment: nullable }, strict),
+  scope_compliance: Type.Object({ additional_behavior: brief, assumptions: brief }, strict),
   implementation_coverage: evaluation, undeclared_mechanisms: evaluation, attention_required: nullable,
-});
-const placement = fields({
+}, strict);
+const placement = Type.Object({
   placement: evaluation,
-  proportionality: fields({ investigation, excess: nullable, simpler_alternative: nullable }),
-  scope_compliance: fields({ additional_changes: nullable }),
-  existing_functionality: fields({
+  proportionality: Type.Object({ investigation, excess: nullable, simpler_alternative: nullable }, strict),
+  scope_compliance: Type.Object({ additional_changes: nullable }, strict),
+  existing_functionality: Type.Object({
     investigation, affected_consumers: nullable, behavior_to_preserve: nullable, potential_regressions: nullable,
-  }),
+  }, strict),
   attention_required: nullable,
-});
+}, strict);
 const single = { additionalProperties: false, minProperties: 1, maxProperties: 1 };
-const affected = fields({ decision_id, requirement_id });
-const questionKey = fields({ open_decision_id });
+const affected = Type.Object({ decision_id, requirement_id }, strict);
+const questionKey = Type.Object({ open_decision_id }, strict);
 
 const submissions = {
   read: Type.Object({}),
-  create_requirement: fields(requirement),
-  update_requirement: fields({ requirement_id, ...requirement }),
-  remove_requirement: fields({ requirement_id }),
-  create_open_decision: fields(question),
-  update_open_decision: fields({ open_decision_id, ...question }),
+  create_requirement: Type.Object(requirement, strict),
+  update_requirement: Type.Object({ requirement_id, ...requirement }, strict),
+  remove_requirement: Type.Object({ requirement_id }, strict),
+  create_open_decision: Type.Object(question, strict),
+  update_open_decision: Type.Object({ open_decision_id, ...question }, strict),
   remove_open_decision: questionKey,
-  reaffirm_open_decision: fields({ open_decision_id, reason: prose(300) }),
-  record_owner_answer: fields({ open_decision_id, answer: prose(250), source }),
-  propose_resolution: fields({ open_decision_id, decision_id }),
+  reaffirm_open_decision: Type.Object({ open_decision_id, reason: Type.String({ pattern: "\\S", maxLength: 300 }) }, strict),
+  record_owner_answer: Type.Object({ open_decision_id, answer: Type.String({ pattern: "\\S", maxLength: 250 }), source }, strict),
+  propose_resolution: Type.Object({ open_decision_id, decision_id }, strict),
   request_consultation: questionKey,
   reopen_open_decision: questionKey,
-  create_architectural_decision: fields(mechanism),
-  update_architectural_decision: fields({ decision_id, ...mechanism }),
-  remove_architectural_decision: fields({ decision_id }),
-  create_file_operation: fields(operation),
-  update_file_operation: fields({ file_id, ...operation }),
-  remove_file_operation: fields({ file_id }),
-  add_decision_contribution: fields({ decision_id, link: origin }),
-  update_decision_contribution: fields({ decision_id, contribution_id, link: origin }),
-  remove_decision_contribution: fields({ decision_id, contribution_id }),
-  add_file_contribution: fields({ file_id, link: implementation }),
-  update_file_contribution: fields({ file_id, contribution_id, link: implementation }),
-  remove_file_contribution: fields({ file_id, contribution_id }),
-  set_approval: fields({
+  create_architectural_decision: Type.Object(mechanism, strict),
+  update_architectural_decision: Type.Object({ decision_id, ...mechanism }, strict),
+  remove_architectural_decision: Type.Object({ decision_id }, strict),
+  create_file_operation: Type.Object(operation, strict),
+  update_file_operation: Type.Object({ file_id, ...operation }, strict),
+  remove_file_operation: Type.Object({ file_id }, strict),
+  add_decision_contribution: Type.Object({ decision_id, link: origin }, strict),
+  update_decision_contribution: Type.Object({ decision_id, contribution_id, link: origin }, strict),
+  remove_decision_contribution: Type.Object({ decision_id, contribution_id }, strict),
+  add_file_contribution: Type.Object({ file_id, link: implementation }, strict),
+  update_file_contribution: Type.Object({ file_id, contribution_id, link: implementation }, strict),
+  remove_file_contribution: Type.Object({ file_id, contribution_id }, strict),
+  set_approval: Type.Object({
     id: Type.Union([requirement_id, open_decision_id, decision_id, file_id]),
     approval: Type.Enum(["PENDING", "APPROVED", "REEXAMINATION_REQUIRED"] as const),
-  }),
-  set_decision_finding: fields({ decision_id, finding: Type.Partial(architectural, single) }),
+  }, strict),
+  set_decision_finding: Type.Object({ decision_id, finding: Type.Partial(architectural, single) }, strict),
   add_affected_requirement: affected,
   remove_affected_requirement: affected,
-  finish_decision: fields({ decision_id }),
-  set_file_finding: fields({ file_id, finding: Type.Partial(placement, single) }),
-  assess_file_contribution: fields({ file_id, contribution_id, assessment: prose(750), discrepancies: nullable }),
-  finish_file: fields({ file_id }),
+  finish_decision: Type.Object({ decision_id }, strict),
+  set_file_finding: Type.Object({ file_id, finding: Type.Partial(placement, single) }, strict),
+  assess_file_contribution: Type.Object({
+    file_id, contribution_id, assessment: Type.String({ pattern: "\\S", maxLength: 750 }), discrepancies: nullable,
+  }, strict),
+  finish_file: Type.Object({ file_id }, strict),
 };
 type Submission<K extends keyof typeof submissions> = Static<(typeof submissions)[K]>;
 
@@ -146,10 +154,6 @@ export class Questionnaire extends Artifact {
   readonly description = "Requirements, open questions, architectural decisions and proposed file operations with their justifications.";
   private ledger!: Ledger;
   private readonly affectedIds = new Set<string>();
-
-  static validate(tool: ArtifactTool, input: unknown) {
-    if (!Check(tool.parameters, input)) throw new Error("Invalid submission: " + tool.description.static);
-  }
 
   static override tools() {
     return {
@@ -928,11 +932,10 @@ export class Questionnaire extends Artifact {
 class Read extends ArtifactTool<typeof submissions.read> {
   readonly scope = "READ";
   readonly parameters = submissions.read;
-  readonly description = new Instruction("questionnaire.read",
-    "Read the current questionnaire.");
+  readonly description = new TextPrompt("Read the current questionnaire.").register("lightweight.questionnaire.read");
 
   run(ctx: ToolContext, input: Submission<"read">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.summary();
   }
@@ -941,11 +944,12 @@ class Read extends ArtifactTool<typeof submissions.read> {
 class CreateRequirement extends ArtifactTool<typeof submissions.create_requirement> {
   readonly scope = "WRITE";
   readonly parameters = submissions.create_requirement;
-  readonly description = new Instruction("questionnaire.create_requirement",
-    "Record one explicit commitment with an exact user quote, absolute document path and passage, or owner selection.");
+  readonly description = new TextPrompt(
+    "Record one explicit commitment with an exact user quote, absolute document path and passage, or owner selection.",
+  ).register("lightweight.questionnaire.create_requirement");
 
   run(ctx: ToolContext, input: Submission<"create_requirement">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.requirement(ctx, input);
   }
@@ -954,11 +958,12 @@ class CreateRequirement extends ArtifactTool<typeof submissions.create_requireme
 class UpdateRequirement extends ArtifactTool<typeof submissions.update_requirement> {
   readonly scope = "WRITE";
   readonly parameters = submissions.update_requirement;
-  readonly description = new Instruction("questionnaire.update_requirement",
-    "Correct one existing requirement from owner evidence. Retain its ID. Reassess dependent records.");
+  readonly description = new TextPrompt(
+    "Correct one existing requirement from owner evidence. Retain its ID. Reassess dependent records.",
+  ).register("lightweight.questionnaire.update_requirement");
 
   run(ctx: ToolContext, input: Submission<"update_requirement">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const { requirement_id, ...change } = input;
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.requirement(ctx, change, requirement_id);
@@ -968,11 +973,12 @@ class UpdateRequirement extends ArtifactTool<typeof submissions.update_requireme
 class RemoveRequirement extends ArtifactTool<typeof submissions.remove_requirement> {
   readonly scope = "WRITE";
   readonly parameters = submissions.remove_requirement;
-  readonly description = new Instruction("questionnaire.remove_requirement",
-    "Withdraw one requirement. Foreman removes unsupported dependents; reassess surviving records.");
+  readonly description = new TextPrompt(
+    "Withdraw one requirement. Foreman removes unsupported dependents; reassess surviving records.",
+  ).register("lightweight.questionnaire.remove_requirement");
 
   run(ctx: ToolContext, input: Submission<"remove_requirement">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.withdrawRequirement(input.requirement_id);
   }
@@ -981,11 +987,12 @@ class RemoveRequirement extends ArtifactTool<typeof submissions.remove_requireme
 class CreateOpenDecision extends ArtifactTool<typeof submissions.create_open_decision> {
   readonly scope = "WRITE";
   readonly parameters = submissions.create_open_decision;
-  readonly description = new Instruction("questionnaire.create_open_decision",
-    "Record one question about a material gap in an existing requirement. Explain exactly what is unspecified.");
+  readonly description = new TextPrompt(
+    "Record one question about a material gap in an existing requirement. Explain exactly what is unspecified.",
+  ).register("lightweight.questionnaire.create_open_decision");
 
   run(ctx: ToolContext, input: Submission<"create_open_decision">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.question(input);
   }
@@ -994,11 +1001,12 @@ class CreateOpenDecision extends ArtifactTool<typeof submissions.create_open_dec
 class UpdateOpenDecision extends ArtifactTool<typeof submissions.update_open_decision> {
   readonly scope = "WRITE";
   readonly parameters = submissions.update_open_decision;
-  readonly description = new Instruction("questionnaire.update_open_decision",
-    "Correct a question, ambiguity or origin. Actual edits reopen the question.");
+  readonly description = new TextPrompt(
+    "Correct a question, ambiguity or origin. Actual edits reopen the question.",
+  ).register("lightweight.questionnaire.update_open_decision");
 
   run(ctx: ToolContext, input: Submission<"update_open_decision">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const { open_decision_id, ...change } = input;
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.question(change, open_decision_id);
@@ -1008,11 +1016,12 @@ class UpdateOpenDecision extends ArtifactTool<typeof submissions.update_open_dec
 class RemoveOpenDecision extends ArtifactTool<typeof submissions.remove_open_decision> {
   readonly scope = "WRITE";
   readonly parameters = submissions.remove_open_decision;
-  readonly description = new Instruction("questionnaire.remove_open_decision",
-    "Remove a question that no longer arises from an owner requirement.");
+  readonly description = new TextPrompt(
+    "Remove a question that no longer arises from an owner requirement.",
+  ).register("lightweight.questionnaire.remove_open_decision");
 
   run(ctx: ToolContext, input: Submission<"remove_open_decision">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.withdrawQuestion(input.open_decision_id);
   }
@@ -1021,11 +1030,12 @@ class RemoveOpenDecision extends ArtifactTool<typeof submissions.remove_open_dec
 class ReaffirmOpenDecision extends ArtifactTool<typeof submissions.reaffirm_open_decision> {
   readonly scope = "WRITE";
   readonly parameters = submissions.reaffirm_open_decision;
-  readonly description = new Instruction("questionnaire.reaffirm_open_decision",
-    "Explain why this question and its current resolution still apply after changing the requirement.");
+  readonly description = new TextPrompt(
+    "Explain why this question and its current resolution still apply after changing the requirement.",
+  ).register("lightweight.questionnaire.reaffirm_open_decision");
 
   run(ctx: ToolContext, input: Submission<"reaffirm_open_decision">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.reaffirm(input.open_decision_id, input.reason);
   }
@@ -1034,11 +1044,12 @@ class ReaffirmOpenDecision extends ArtifactTool<typeof submissions.reaffirm_open
 class RecordOwnerAnswer extends ArtifactTool<typeof submissions.record_owner_answer> {
   readonly scope = "WRITE";
   readonly parameters = submissions.record_owner_answer;
-  readonly description = new Instruction("questionnaire.record_owner_answer",
-    "Record one explicit owner answer with an exact user quote, absolute document path and passage, or owner selection. Do not treat a model proposal as an answer.");
+  readonly description = new TextPrompt(
+    "Record one explicit owner answer with an exact user quote, absolute document path and passage, or owner selection. Do not treat a model proposal as an answer.",
+  ).register("lightweight.questionnaire.record_owner_answer");
 
   run(ctx: ToolContext, input: Submission<"record_owner_answer">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.answer(ctx, input);
   }
@@ -1047,11 +1058,12 @@ class RecordOwnerAnswer extends ArtifactTool<typeof submissions.record_owner_ans
 class ProposeResolution extends ArtifactTool<typeof submissions.propose_resolution> {
   readonly scope = "WRITE";
   readonly parameters = submissions.propose_resolution;
-  readonly description = new Instruction("questionnaire.propose_resolution",
-    "Designate an already linked architectural decision as a proposed answer. This does not create links.");
+  readonly description = new TextPrompt(
+    "Designate an already linked architectural decision as a proposed answer. This does not create links.",
+  ).register("lightweight.questionnaire.propose_resolution");
 
   run(ctx: ToolContext, input: Submission<"propose_resolution">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.propose(input.open_decision_id, input.decision_id);
   }
@@ -1060,11 +1072,10 @@ class ProposeResolution extends ArtifactTool<typeof submissions.propose_resoluti
 class RequestConsultation extends ArtifactTool<typeof submissions.request_consultation> {
   readonly scope = "WRITE";
   readonly parameters = submissions.request_consultation;
-  readonly description = new Instruction("questionnaire.request_consultation",
-    "Flag one unresolved question for owner consultation.");
+  readonly description = new TextPrompt("Flag one unresolved question for owner consultation.").register("lightweight.questionnaire.request_consultation");
 
   run(ctx: ToolContext, input: Submission<"request_consultation">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.consult(input.open_decision_id);
   }
@@ -1073,11 +1084,12 @@ class RequestConsultation extends ArtifactTool<typeof submissions.request_consul
 class ReopenOpenDecision extends ArtifactTool<typeof submissions.reopen_open_decision> {
   readonly scope = "WRITE";
   readonly parameters = submissions.reopen_open_decision;
-  readonly description = new Instruction("questionnaire.reopen_open_decision",
-    "Reopen a question whose previous resolution no longer applies.");
+  readonly description = new TextPrompt(
+    "Reopen a question whose previous resolution no longer applies.",
+  ).register("lightweight.questionnaire.reopen_open_decision");
 
   run(ctx: ToolContext, input: Submission<"reopen_open_decision">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.reopen(input.open_decision_id);
   }
@@ -1086,11 +1098,12 @@ class ReopenOpenDecision extends ArtifactTool<typeof submissions.reopen_open_dec
 class CreateArchitecturalDecision extends ArtifactTool<typeof submissions.create_architectural_decision> {
   readonly scope = "WRITE";
   readonly parameters = submissions.create_architectural_decision;
-  readonly description = new Instruction("questionnaire.create_architectural_decision",
-    "Declare a mechanism, operation and effects. Add contributions separately.");
+  readonly description = new TextPrompt(
+    "Declare a mechanism, operation and effects. Add contributions separately.",
+  ).register("lightweight.questionnaire.create_architectural_decision");
 
   run(ctx: ToolContext, input: Submission<"create_architectural_decision">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.mechanism(input);
   }
@@ -1099,11 +1112,12 @@ class CreateArchitecturalDecision extends ArtifactTool<typeof submissions.create
 class UpdateArchitecturalDecision extends ArtifactTool<typeof submissions.update_architectural_decision> {
   readonly scope = "WRITE";
   readonly parameters = submissions.update_architectural_decision;
-  readonly description = new Instruction("questionnaire.update_architectural_decision",
-    "Revise the mechanism, operation and effects by decision ID without changing contributions.");
+  readonly description = new TextPrompt(
+    "Revise the mechanism, operation and effects by decision ID without changing contributions.",
+  ).register("lightweight.questionnaire.update_architectural_decision");
 
   run(ctx: ToolContext, input: Submission<"update_architectural_decision">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const { decision_id, ...change } = input;
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.mechanism(change, decision_id);
@@ -1113,11 +1127,12 @@ class UpdateArchitecturalDecision extends ArtifactTool<typeof submissions.update
 class RemoveArchitecturalDecision extends ArtifactTool<typeof submissions.remove_architectural_decision> {
   readonly scope = "WRITE";
   readonly parameters = submissions.remove_architectural_decision;
-  readonly description = new Instruction("questionnaire.remove_architectural_decision",
-    "Remove an obsolete mechanism by ID. Reassess the files and plan items that depended on it.");
+  readonly description = new TextPrompt(
+    "Remove an obsolete mechanism by ID. Reassess the files and plan items that depended on it.",
+  ).register("lightweight.questionnaire.remove_architectural_decision");
 
   run(ctx: ToolContext, input: Submission<"remove_architectural_decision">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.withdrawDecision(input.decision_id);
   }
@@ -1126,11 +1141,12 @@ class RemoveArchitecturalDecision extends ArtifactTool<typeof submissions.remove
 class CreateFileOperation extends ArtifactTool<typeof submissions.create_file_operation> {
   readonly scope = "WRITE";
   readonly parameters = submissions.create_file_operation;
-  readonly description = new Instruction("questionnaire.create_file_operation",
-    "Declare a file operation and its change. Add contributions separately. Only rename requires a destination.");
+  readonly description = new TextPrompt(
+    "Declare a file operation and its change. Add contributions separately. Only rename requires a destination.",
+  ).register("lightweight.questionnaire.create_file_operation");
 
   run(ctx: ToolContext, input: Submission<"create_file_operation">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.operation(ctx, input);
   }
@@ -1139,11 +1155,12 @@ class CreateFileOperation extends ArtifactTool<typeof submissions.create_file_op
 class UpdateFileOperation extends ArtifactTool<typeof submissions.update_file_operation> {
   readonly scope = "WRITE";
   readonly parameters = submissions.update_file_operation;
-  readonly description = new Instruction("questionnaire.update_file_operation",
-    "Revise a file operation by file_id without changing contributions.");
+  readonly description = new TextPrompt(
+    "Revise a file operation by file_id without changing contributions.",
+  ).register("lightweight.questionnaire.update_file_operation");
 
   run(ctx: ToolContext, input: Submission<"update_file_operation">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const { file_id, ...change } = input;
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.operation(ctx, change, file_id);
@@ -1153,11 +1170,12 @@ class UpdateFileOperation extends ArtifactTool<typeof submissions.update_file_op
 class RemoveFileOperation extends ArtifactTool<typeof submissions.remove_file_operation> {
   readonly scope = "WRITE";
   readonly parameters = submissions.remove_file_operation;
-  readonly description = new Instruction("questionnaire.remove_file_operation",
-    "Remove an obsolete file declaration by file_id. This does not change the filesystem.");
+  readonly description = new TextPrompt(
+    "Remove an obsolete file declaration by file_id. This does not change the filesystem.",
+  ).register("lightweight.questionnaire.remove_file_operation");
 
   run(ctx: ToolContext, input: Submission<"remove_file_operation">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.withdrawFile(input.file_id);
   }
@@ -1166,11 +1184,12 @@ class RemoveFileOperation extends ArtifactTool<typeof submissions.remove_file_op
 class AddDecisionContribution extends ArtifactTool<typeof submissions.add_decision_contribution> {
   readonly scope = "WRITE";
   readonly parameters = submissions.add_decision_contribution;
-  readonly description = new Instruction("questionnaire.add_decision_contribution",
-    "Link a decision to a requirement or Open Decision. Returns a contribution ID.");
+  readonly description = new TextPrompt(
+    "Link a decision to a requirement or Open Decision. Returns a contribution ID.",
+  ).register("lightweight.questionnaire.add_decision_contribution");
 
   run(ctx: ToolContext, input: Submission<"add_decision_contribution">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.connectDecision(input.decision_id, input.link);
   }
@@ -1179,11 +1198,10 @@ class AddDecisionContribution extends ArtifactTool<typeof submissions.add_decisi
 class UpdateDecisionContribution extends ArtifactTool<typeof submissions.update_decision_contribution> {
   readonly scope = "WRITE";
   readonly parameters = submissions.update_decision_contribution;
-  readonly description = new Instruction("questionnaire.update_decision_contribution",
-    "Change one architectural contribution by ID.");
+  readonly description = new TextPrompt("Change one architectural contribution by ID.").register("lightweight.questionnaire.update_decision_contribution");
 
   run(ctx: ToolContext, input: Submission<"update_decision_contribution">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.connectDecision(input.decision_id, input.link, input.contribution_id);
   }
@@ -1192,11 +1210,10 @@ class UpdateDecisionContribution extends ArtifactTool<typeof submissions.update_
 class RemoveDecisionContribution extends ArtifactTool<typeof submissions.remove_decision_contribution> {
   readonly scope = "WRITE";
   readonly parameters = submissions.remove_decision_contribution;
-  readonly description = new Instruction("questionnaire.remove_decision_contribution",
-    "Remove one contribution without deleting its decision.");
+  readonly description = new TextPrompt("Remove one contribution without deleting its decision.").register("lightweight.questionnaire.remove_decision_contribution");
 
   run(ctx: ToolContext, input: Submission<"remove_decision_contribution">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.unlinkDecision(input.decision_id, input.contribution_id);
   }
@@ -1205,11 +1222,12 @@ class RemoveDecisionContribution extends ArtifactTool<typeof submissions.remove_
 class AddFileContribution extends ArtifactTool<typeof submissions.add_file_contribution> {
   readonly scope = "WRITE";
   readonly parameters = submissions.add_file_contribution;
-  readonly description = new Instruction("questionnaire.add_file_contribution",
-    "Link a file operation to one decision. Returns a contribution ID.");
+  readonly description = new TextPrompt(
+    "Link a file operation to one decision. Returns a contribution ID.",
+  ).register("lightweight.questionnaire.add_file_contribution");
 
   run(ctx: ToolContext, input: Submission<"add_file_contribution">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.connectFile(input.file_id, input.link);
   }
@@ -1218,11 +1236,10 @@ class AddFileContribution extends ArtifactTool<typeof submissions.add_file_contr
 class UpdateFileContribution extends ArtifactTool<typeof submissions.update_file_contribution> {
   readonly scope = "WRITE";
   readonly parameters = submissions.update_file_contribution;
-  readonly description = new Instruction("questionnaire.update_file_contribution",
-    "Change one file contribution by ID.");
+  readonly description = new TextPrompt("Change one file contribution by ID.").register("lightweight.questionnaire.update_file_contribution");
 
   run(ctx: ToolContext, input: Submission<"update_file_contribution">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.connectFile(input.file_id, input.link, input.contribution_id);
   }
@@ -1231,11 +1248,12 @@ class UpdateFileContribution extends ArtifactTool<typeof submissions.update_file
 class RemoveFileContribution extends ArtifactTool<typeof submissions.remove_file_contribution> {
   readonly scope = "WRITE";
   readonly parameters = submissions.remove_file_contribution;
-  readonly description = new Instruction("questionnaire.remove_file_contribution",
-    "Remove one file contribution and its assessment, retaining the file operation.");
+  readonly description = new TextPrompt(
+    "Remove one file contribution and its assessment, retaining the file operation.",
+  ).register("lightweight.questionnaire.remove_file_contribution");
 
   run(ctx: ToolContext, input: Submission<"remove_file_contribution">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.unlinkFile(input.file_id, input.contribution_id);
   }
@@ -1244,11 +1262,12 @@ class RemoveFileContribution extends ArtifactTool<typeof submissions.remove_file
 class SetApproval extends ArtifactTool<typeof submissions.set_approval> {
   readonly scope = "WRITE";
   readonly parameters = submissions.set_approval;
-  readonly description = new Instruction("questionnaire.set_approval",
-    "Set individual approval after owner discussion, separately from any edits. APPROVED confirms the existing examination where applicable.");
+  readonly description = new TextPrompt(
+    "Set individual approval after owner discussion, separately from any edits. APPROVED confirms the existing examination where applicable.",
+  ).register("lightweight.questionnaire.set_approval");
 
   run(ctx: ToolContext, input: Submission<"set_approval">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.approve(ctx, input);
   }
@@ -1257,15 +1276,16 @@ class SetApproval extends ArtifactTool<typeof submissions.set_approval> {
 class SetDecisionFinding extends ArtifactTool<typeof submissions.set_decision_finding> {
   readonly scope = "WRITE";
   readonly parameters = submissions.set_decision_finding;
-  readonly description = new Instruction("questionnaire.set_decision_finding",
-    "Record one architectural examination dimension or attention_required. Use null for absent findings.");
+  readonly description = new TextPrompt(
+    "Record one architectural examination dimension or attention_required. Use null for absent findings.",
+  ).register("lightweight.questionnaire.set_decision_finding");
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.canExamine(ctx, "decision");
   }
   run(ctx: ToolContext, input: Submission<"set_decision_finding">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.architecturalFinding(ctx, input);
   }
@@ -1274,15 +1294,16 @@ class SetDecisionFinding extends ArtifactTool<typeof submissions.set_decision_fi
 class AddAffectedRequirement extends ArtifactTool<typeof submissions.add_affected_requirement> {
   readonly scope = "WRITE";
   readonly parameters = submissions.add_affected_requirement;
-  readonly description = new Instruction("questionnaire.add_affected_requirement",
-    "Add one direct or Open Decision origin requirement to the necessity finding.");
+  readonly description = new TextPrompt(
+    "Add one direct or Open Decision origin requirement to the necessity finding.",
+  ).register("lightweight.questionnaire.add_affected_requirement");
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.canExamine(ctx, "decision");
   }
   run(ctx: ToolContext, input: Submission<"add_affected_requirement">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.affected(ctx, input, true);
   }
@@ -1291,15 +1312,14 @@ class AddAffectedRequirement extends ArtifactTool<typeof submissions.add_affecte
 class RemoveAffectedRequirement extends ArtifactTool<typeof submissions.remove_affected_requirement> {
   readonly scope = "WRITE";
   readonly parameters = submissions.remove_affected_requirement;
-  readonly description = new Instruction("questionnaire.remove_affected_requirement",
-    "Remove one affected requirement from the necessity finding.");
+  readonly description = new TextPrompt("Remove one affected requirement from the necessity finding.").register("lightweight.questionnaire.remove_affected_requirement");
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.canExamine(ctx, "decision");
   }
   run(ctx: ToolContext, input: Submission<"remove_affected_requirement">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.affected(ctx, input, false);
   }
@@ -1308,15 +1328,16 @@ class RemoveAffectedRequirement extends ArtifactTool<typeof submissions.remove_a
 class FinishDecision extends ArtifactTool<typeof submissions.finish_decision> {
   readonly scope = "WRITE";
   readonly parameters = submissions.finish_decision;
-  readonly description = new Instruction("questionnaire.finish_decision",
-    "Validate and finish the architectural examination without approving the decision.");
+  readonly description = new TextPrompt(
+    "Validate and finish the architectural examination without approving the decision.",
+  ).register("lightweight.questionnaire.finish_decision");
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.canExamine(ctx, "decision");
   }
   run(ctx: ToolContext, input: Submission<"finish_decision">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.finishDecision(ctx, input.decision_id);
   }
@@ -1325,15 +1346,16 @@ class FinishDecision extends ArtifactTool<typeof submissions.finish_decision> {
 class SetFileFinding extends ArtifactTool<typeof submissions.set_file_finding> {
   readonly scope = "WRITE";
   readonly parameters = submissions.set_file_finding;
-  readonly description = new Instruction("questionnaire.set_file_finding",
-    "Record one file examination dimension or attention_required. Use null for absent findings.");
+  readonly description = new TextPrompt(
+    "Record one file examination dimension or attention_required. Use null for absent findings.",
+  ).register("lightweight.questionnaire.set_file_finding");
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.canExamine(ctx, "file");
   }
   run(ctx: ToolContext, input: Submission<"set_file_finding">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.fileFinding(ctx, input);
   }
@@ -1342,15 +1364,16 @@ class SetFileFinding extends ArtifactTool<typeof submissions.set_file_finding> {
 class AssessFileContribution extends ArtifactTool<typeof submissions.assess_file_contribution> {
   readonly scope = "WRITE";
   readonly parameters = submissions.assess_file_contribution;
-  readonly description = new Instruction("questionnaire.assess_file_contribution",
-    "Assess one contribution by contribution_id. Preserve its assessment ID on revision.");
+  readonly description = new TextPrompt(
+    "Assess one contribution by contribution_id. Preserve its assessment ID on revision.",
+  ).register("lightweight.questionnaire.assess_file_contribution");
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.canExamine(ctx, "file");
   }
   run(ctx: ToolContext, input: Submission<"assess_file_contribution">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.assess(ctx, input);
   }
@@ -1359,15 +1382,16 @@ class AssessFileContribution extends ArtifactTool<typeof submissions.assess_file
 class FinishFile extends ArtifactTool<typeof submissions.finish_file> {
   readonly scope = "WRITE";
   readonly parameters = submissions.finish_file;
-  readonly description = new Instruction("questionnaire.finish_file",
-    "Validate and finish the file examination without approving the file operation.");
+  readonly description = new TextPrompt(
+    "Validate and finish the file examination without approving the file operation.",
+  ).register("lightweight.questionnaire.finish_file");
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.canExamine(ctx, "file");
   }
   run(ctx: ToolContext, input: Submission<"finish_file">) {
-    Questionnaire.validate(this, input);
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     return questionnaire.finishFile(ctx, input.file_id);
   }

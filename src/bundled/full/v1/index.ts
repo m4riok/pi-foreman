@@ -1,5 +1,4 @@
 import { TaskType, type Package, type Registration } from "../../../api.ts";
-import { Coding } from "./identity.ts";
 import { Planning, ImplementationPhase, ForemanReview } from "./phases/coding.ts";
 import { Discussion } from "./steps/discussion.ts";
 import { Requirements } from "./steps/requirements.ts";
@@ -20,61 +19,63 @@ import { TargetedReview } from "./steps/targeted-review.ts";
 import { ReviewAssessment } from "./steps/review-assessment.ts";
 
 class CodingTask extends TaskType<Work> {
-  readonly name = Coding.name;
-  readonly phases = [Coding.planning, Coding.implementation, Coding.review];
+  readonly name = "Full";
+  readonly phases = ["full@1/planning", "full@1/implementation", "full@1/review"];
 }
 
 class Full implements Package {
-  readonly id = Coding.id;
-  readonly name = Coding.name;
-  readonly version = Coding.version;
-  private readonly table = this.id + "_work";
+  readonly id = "full";
+  readonly name = "Full";
+  readonly version = 1;
 
   readonly schema = {
-    create: `DEFINE TABLE ${this.table} SCHEMAFULL;
-      DEFINE FIELD work ON ${this.table} TYPE object FLEXIBLE;
+    create: `DEFINE TABLE full_work SCHEMAFULL;
+      DEFINE FIELD work ON full_work TYPE object FLEXIBLE;
       DEFINE TABLE documents SCHEMALESS;`,
     migrations: {},
   };
   readonly data = {
     initial(): Work { return { baselines: [] }; },
-    read: `SELECT VALUE work FROM ONLY type::record('${this.table}', $task);`,
-    write: `UPSERT type::record('${this.table}', $task) SET work = $data;`,
-    delete: `DELETE type::record('${this.table}', $task);`,
+    read: `SELECT VALUE work FROM ONLY type::record('full_work', $task);`,
+    write: `UPSERT type::record('full_work', $task) SET work = $data;`,
+    delete: `DELETE type::record('full_work', $task);`,
   };
 
   register(api: Registration) {
-    const { type, ref, planning, implementation, review } = Coding;
-    api.type(type, CodingTask);
-    api.phase(planning, Planning);
-    api.phase(implementation, ImplementationPhase);
-    api.phase(review, ForemanReview);
+    api.type("full@1/coding", CodingTask);
+    api.phase("full@1/planning", Planning);
+    api.phase("full@1/implementation", ImplementationPhase);
+    api.phase("full@1/review", ForemanReview);
 
-    api.step(ref("discussion"), Discussion);
-    api.step(ref("requirements"), Requirements);
-    api.step(ref("open-decisions"), OpenDecisions);
-    api.step(ref("scope-review"), ScopeReview);
-    api.step(ref("architecture"), Architecture);
-    api.step(ref("files"), Files);
-    api.step(ref("decisions"), ArchitecturalJustification);
-    api.step(ref("declarations"), FileJustification);
-    api.step(ref("proposal-review"), ProposalReview);
-    api.step(ref("prd"), ProductRequirements);
-    api.step(ref("plan"), DraftPlan);
-    api.step(ref("deliverables-review"), DeliverablesReview);
-    api.step(implementation, Implementation);
-    api.step(ref("free-review"), FreeReview);
-    api.step(ref("sequential-review"), SequentialReview);
-    api.step(ref("targeted-review"), TargetedReview);
-    api.step(ref("review-assessment"), ReviewAssessment);
+    api.step("full@1/discussion", Discussion);
+    api.step("full@1/requirements", Requirements);
+    api.step("full@1/open-decisions", OpenDecisions);
+    api.step("full@1/scope-review", ScopeReview);
+    api.step("full@1/architecture", Architecture);
+    api.step("full@1/files", Files);
+    api.step("full@1/decisions", ArchitecturalJustification);
+    api.step("full@1/declarations", FileJustification);
+    api.step("full@1/proposal-review", ProposalReview);
+    api.step("full@1/prd", ProductRequirements);
+    api.step("full@1/plan", DraftPlan);
+    api.step("full@1/deliverables-review", DeliverablesReview);
+    api.step("full@1/implementation", Implementation);
+    api.step("full@1/free-review", FreeReview);
+    api.step("full@1/sequential-review", SequentialReview);
+    api.step("full@1/targeted-review", TargetedReview);
+    api.step("full@1/review-assessment", ReviewAssessment);
 
     api.workflow({
-      name: this.name, type, id: type,
+      name: "Full", type: "full@1/coding", id: "full@1/coding",
       steps: [
-        ["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files",
-          "decisions", "declarations", "proposal-review", "prd", "plan", "deliverables-review"].map(ref),
-        [implementation],
-        ["sequential-review", "targeted-review", "review-assessment"].map(ref),
+        [
+          "full@1/discussion", "full@1/requirements", "full@1/open-decisions",
+          "full@1/scope-review", "full@1/architecture", "full@1/files",
+          "full@1/decisions", "full@1/declarations", "full@1/proposal-review",
+          "full@1/prd", "full@1/plan", "full@1/deliverables-review",
+        ],
+        ["full@1/implementation"],
+        ["full@1/sequential-review", "full@1/targeted-review", "full@1/review-assessment"],
       ],
     });
   }

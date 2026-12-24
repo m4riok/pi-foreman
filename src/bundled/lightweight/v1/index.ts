@@ -1,5 +1,4 @@
 import { TaskType, type Package, type Registration } from "../../../api.ts";
-import { Coding } from "./identity.ts";
 import { Planning, ImplementationPhase, ForemanReview } from "./phases/coding.ts";
 import { Discussion } from "./steps/discussion.ts";
 import { Requirements } from "./steps/requirements.ts";
@@ -19,60 +18,62 @@ import { TargetedReview } from "./steps/targeted-review.ts";
 import { ReviewAssessment } from "./steps/review-assessment.ts";
 
 class CodingTask extends TaskType<Work> {
-  readonly name = Coding.name;
-  readonly phases = [Coding.planning, Coding.implementation, Coding.review];
+  readonly name = "Lightweight";
+  readonly phases = ["lightweight@1/planning", "lightweight@1/implementation", "lightweight@1/review"];
 }
 
 class Lightweight implements Package {
-  readonly id = Coding.id;
-  readonly name = Coding.name;
-  readonly version = Coding.version;
-  private readonly table = this.id + "_work";
+  readonly id = "lightweight";
+  readonly name = "Lightweight";
+  readonly version = 1;
 
   readonly schema = {
-    create: `DEFINE TABLE ${this.table} SCHEMAFULL;
-      DEFINE FIELD work ON ${this.table} TYPE object FLEXIBLE;
+    create: `DEFINE TABLE lightweight_work SCHEMAFULL;
+      DEFINE FIELD work ON lightweight_work TYPE object FLEXIBLE;
       DEFINE TABLE documents SCHEMALESS;`,
     migrations: {},
   };
   readonly data = {
     initial(): Work { return { baselines: [] }; },
-    read: `SELECT VALUE work FROM ONLY type::record('${this.table}', $task);`,
-    write: `UPSERT type::record('${this.table}', $task) SET work = $data;`,
-    delete: `DELETE type::record('${this.table}', $task);`,
+    read: `SELECT VALUE work FROM ONLY type::record('lightweight_work', $task);`,
+    write: `UPSERT type::record('lightweight_work', $task) SET work = $data;`,
+    delete: `DELETE type::record('lightweight_work', $task);`,
   };
 
   register(api: Registration) {
-    const { type, ref, planning, implementation, review } = Coding;
-    api.type(type, CodingTask);
-    api.phase(planning, Planning);
-    api.phase(implementation, ImplementationPhase);
-    api.phase(review, ForemanReview);
+    api.type("lightweight@1/coding", CodingTask);
+    api.phase("lightweight@1/planning", Planning);
+    api.phase("lightweight@1/implementation", ImplementationPhase);
+    api.phase("lightweight@1/review", ForemanReview);
 
-    api.step(ref("discussion"), Discussion);
-    api.step(ref("requirements"), Requirements);
-    api.step(ref("open-decisions"), OpenDecisions);
-    api.step(ref("scope-review"), ScopeReview);
-    api.step(ref("architecture"), Architecture);
-    api.step(ref("files"), Files);
-    api.step(ref("decisions"), ArchitecturalJustification);
-    api.step(ref("declarations"), FileJustification);
-    api.step(ref("proposal-review"), ProposalReview);
-    api.step(ref("plan"), DraftPlan);
-    api.step(ref("deliverables-review"), DeliverablesReview);
-    api.step(implementation, Implementation);
-    api.step(ref("free-review"), FreeReview);
-    api.step(ref("sequential-review"), SequentialReview);
-    api.step(ref("targeted-review"), TargetedReview);
-    api.step(ref("review-assessment"), ReviewAssessment);
+    api.step("lightweight@1/discussion", Discussion);
+    api.step("lightweight@1/requirements", Requirements);
+    api.step("lightweight@1/open-decisions", OpenDecisions);
+    api.step("lightweight@1/scope-review", ScopeReview);
+    api.step("lightweight@1/architecture", Architecture);
+    api.step("lightweight@1/files", Files);
+    api.step("lightweight@1/decisions", ArchitecturalJustification);
+    api.step("lightweight@1/declarations", FileJustification);
+    api.step("lightweight@1/proposal-review", ProposalReview);
+    api.step("lightweight@1/plan", DraftPlan);
+    api.step("lightweight@1/deliverables-review", DeliverablesReview);
+    api.step("lightweight@1/implementation", Implementation);
+    api.step("lightweight@1/free-review", FreeReview);
+    api.step("lightweight@1/sequential-review", SequentialReview);
+    api.step("lightweight@1/targeted-review", TargetedReview);
+    api.step("lightweight@1/review-assessment", ReviewAssessment);
 
     api.workflow({
-      name: this.name, type, id: type,
+      name: "Lightweight", type: "lightweight@1/coding", id: "lightweight@1/coding",
       steps: [
-        ["discussion", "requirements", "open-decisions", "scope-review", "architecture", "files",
-          "decisions", "declarations", "proposal-review", "plan", "deliverables-review"].map(ref),
-        [implementation],
-        ["free-review", "review-assessment"].map(ref),
+        [
+          "lightweight@1/discussion", "lightweight@1/requirements", "lightweight@1/open-decisions",
+          "lightweight@1/scope-review", "lightweight@1/architecture", "lightweight@1/files",
+          "lightweight@1/decisions", "lightweight@1/declarations", "lightweight@1/proposal-review",
+          "lightweight@1/plan", "lightweight@1/deliverables-review",
+        ],
+        ["lightweight@1/implementation"],
+        ["lightweight@1/free-review", "lightweight@1/review-assessment"],
       ],
     });
   }

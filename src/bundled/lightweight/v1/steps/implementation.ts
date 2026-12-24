@@ -1,21 +1,21 @@
 import { isAbsolute } from "node:path";
-import { OwnerAction, Step, type Context, type Observation, type StepContext, type ToolCall } from "../../../../api.ts";
-import { Coding } from "../identity.ts";
+import { OwnerAction, Step, TextPrompt, type Context, type Observation, type StepContext, type ToolCall } from "../../../../api.ts";
 import { Worktree, type Baseline, type Change } from "../git.ts";
 import { DeviationHistory } from "../artifacts/deviation-history.ts";
 import type { Questionnaire } from "../artifacts/questionnaire.ts";
 import type { ImplementationPlan } from "../artifacts/plan.ts";
 import type { ReviewReport } from "../artifacts/review-report.ts";
-import { Instruction } from "../prompts/instruction.ts";
-import { ImplementationText } from "../prompts/implementation.ts";
-import { ReturnTo, Tools } from "./controls.ts";
 
 export interface Work { baselines: Baseline[] }
 
 class Monitor {
-  private readonly blocked = new Instruction("implementation.blocked", ImplementationText.blockedPrompt);
+  private readonly blocked = new TextPrompt(
+    "Investigate and consult existing workers. Answer for your whole delegation tree with foreman_deviation-history_acknowledge for each ID: ACKNOWLEDGED requires an explanation and intended corrective action; NOT_MINE requires the basis for concluding neither you nor your workers made the change. Implementation, delegation of implementation and implementation completion remain blocked until all responses are recorded. Acknowledgement is not approval or resolution.",
+  ).register("lightweight.implementation.blocked");
   private readonly investigation = new Set([
-    ...Tools.reading, ...Tools.workers, "foreman_deviation-history_acknowledge", "foreman_questionnaire_read",
+    "read", "grep", "find", "ls", "codemode",
+    "subagent_agents", "subagent_status", "subagent_steer", "subagent_stop", "subagent_wait", "subagent_reply",
+    "foreman_deviation-history_acknowledge", "foreman_questionnaire_read",
     "foreman_plan_read", "foreman_prd_read", "foreman_scratchpad_read", "foreman_scratchpad_write", "foreman_review_read",
   ]);
 
@@ -57,7 +57,7 @@ class Monitor {
   deny(ctx: Context, call: ToolCall) {
     if (!this.pending(ctx) || this.investigation.has(call.name)) return;
     if (call.name === "intercom" && !call.input.openProjectPaneIfMissing) return;
-    if (Tools.launches.includes(call.name) && isAbsolute(ctx.toolSource("subagent") ?? "")) return;
+    if (["subagent", "subagent_workflow"].includes(call.name) && isAbsolute(ctx.toolSource("subagent") ?? "")) return;
     return this.message(ctx);
   }
 }
@@ -80,12 +80,24 @@ class FinishImplementation extends OwnerAction<Work> {
   }
 }
 
+class ReturnToPlanning extends OwnerAction {
+  readonly label = "Return to Planning";
+  run(ctx: StepContext) { ctx.routeTo!("lightweight@1/discussion", true); }
+}
+
 export class Implementation extends Step<Work> {
   readonly name = "Implementation";
   readonly description = "Follow the approved plan and report progress by step. The owner can return to Planning or advance after progress, file and deviation checks.";
-  readonly routingId = Coding.implementation;
+  readonly routingId = "lightweight@1/implementation";
   readonly routes = true;
-  readonly guidance = new Instruction("implementation.guidance", ImplementationText.implementation);
+  readonly guidance = new TextPrompt(
+    `Read the approved Questionnaire, Implementation Plan, current progress and PRD when present with foreman_questionnaire_read, foreman_plan_read and foreman_prd_read when available. Follow the Plan. Stay within the approved mechanisms and file operations, preserve existing behavior as specified, and verify each step against its criteria.
+If foreman_review_read is available, retrieve and examine the review findings before resuming work. Findings do not authorize changes beyond the approved scope.
+Report each step by its Plan ID with foreman_plan_progress (done: true after verification, false to reopen), including delegated work. If todo is available, also create and maintain matching todos for user-facing progress. This never replaces foreman_plan_progress.
+If the scope needs revision, explain why and ask the owner to choose Return to Planning. When finished, report the results and verification to the owner. Only the owner can select Advance in /foreman.
+After revisions, pending means reassess, not reimplement. Inspect existing work first, keep valid code, modify only what no longer fits, and add only missing work. Verify against the revised criteria before reporting completion. No edit is needed if the existing implementation already satisfies them. Communicate revisions to workers before resuming.
+You coordinate delegated work. Give each worker relevant task context, instructions, approved boundaries and architectural decisions. Report results and progress yourself. Investigate and answer for deviations throughout your delegation tree. Delegate only work permitted in this activity.`,
+  ).register("lightweight.implementation.guidance");
   readonly artifacts = { "deviation-history": DeviationHistory };
   readonly usage = {
     questionnaire: { scopes: ["READ"] }, plan: {}, prd: { scopes: ["READ"] },
@@ -98,7 +110,7 @@ export class Implementation extends Step<Work> {
   private readonly monitor = new Monitor();
   readonly actions = {
     advance: new FinishImplementation(this.monitor),
-    planning: new ReturnTo("discussion", "Return to Planning"),
+    planning: new ReturnToPlanning(),
   };
 
   enter(ctx: StepContext<Work>) { ctx.free(); }
@@ -109,7 +121,7 @@ export class Implementation extends Step<Work> {
   }
 
   workerTools(ctx: Context<Work>) {
-    if (this.monitor.pending(ctx)) return [...Tools.reading, "subagent"];
+    if (this.monitor.pending(ctx)) return ["read", "grep", "find", "ls", "codemode", "subagent"];
   }
 
   deny(ctx: Context<Work>, call: ToolCall) { return this.monitor.deny(ctx, call); }
