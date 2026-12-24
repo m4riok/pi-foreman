@@ -459,6 +459,75 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
   await amendment();
 }
 
+for (const owner of ["full", "lightweight"]) {
+  test(`${owner}: reaffirmed assessments follow amended contribution destinations`, async t => {
+    const root = await mkdtemp(join(tmpdir(), "foreman-review-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const catalog = await PackageDirectory.catalog(root);
+    const db = new Database(root);
+    await db.access(async conn => {
+      await new PackageManager(catalog).install(conn, catalog.packages.get(owner));
+      const store = new TaskStore(conn, catalog, "project");
+      const workflow = owner + "@1/coding";
+      await store.workflows.activate(workflow, true);
+      const task = await store.create(workflow, "Amendment", "");
+      const artifacts = new TaskArtifacts(catalog, task, db.query).access({ questionnaire: {}, review: {} });
+      const doc = artifacts.get("questionnaire");
+      const report = artifacts.get("review");
+      await doc.read();
+      await report.read();
+      for (const statement of ["First", "Second"]) {
+        await doc.requirement({ userMessages: () => [statement] }, { statement, source: { quote: statement } });
+        await doc.mechanism({ mechanism: statement, operation: "Build", effects: "Output" });
+      }
+      await doc.connectDecision("D001", { requirement_id: "R001", contribution: "First" });
+      await doc.connectDecision("D002", { requirement_id: "R002", contribution: "Second" });
+      await doc.operation({ cwd: root }, { operation: "create", path: "tool.ts", change: "Build" });
+      await doc.connectFile("F001", { decision_id: "D001", contribution: "First" });
+      await doc.connectFile("F001", { decision_id: "D001", contribution: "Other" });
+
+      const reviewers = owner === "full" ? ["sequential", "targeted"] : ["free"];
+      async function review(reaffirm) {
+        for (const strategy of reviewers) {
+          report.strategy = strategy;
+          const ctx = { artifacts, task: { position: ["review", strategy] } };
+          await report.begin({ steps: [] });
+          for (const target of report.pending) {
+            const { id, kind } = target;
+            if (!reaffirm) {
+              const edit = edit => report.tools["assess_" + kind].run(ctx, { id, edit });
+              await edit({ investigation: "Checked" });
+              for (const dimension of dimensions[kind]) await edit({ dimension, assessment: good });
+              const links = kind === "file_implementation" ? ["C004", "C003"]
+                : kind === "architectural_decision" ? [id === "D001" ? "C001" : "C002"] : [];
+              for (const contribution_id of links) await edit({ contribution_id, assessment: good });
+            }
+            await report.tools.finish.run(ctx, target);
+          }
+        }
+        await report.read();
+        return report.content.items.flatMap(item => item.contributions.map(({ occurrence, input }) =>
+          ({ occurrence, contributions: input.contributions })));
+      }
+
+      const expected = structuredClone(await review(false));
+      await doc.connectDecision("D001", { requirement_id: "R002", contribution: "First" }, "C001");
+      await doc.connectFile("F001", { decision_id: "D002", contribution: "First" }, "C003");
+      for (const { contributions } of expected) {
+        for (const assessment of contributions) {
+          if (assessment.contribution_id === "C001") assessment.target = "R002";
+          if (assessment.contribution_id === "C003") assessment.target = "D002";
+        }
+      }
+      assert.deepEqual(await review(true), expected);
+      const labels = report.content.items.flatMap(item => item.dimensions.map(d => d.name));
+      assert(labels.includes("Contribution C001 to R002"));
+      assert(labels.includes("Contribution C003 to D002"));
+      assert(labels.includes("Contribution C004 to D001"));
+    });
+  });
+}
+
 test("archived v1 tasks retain their guidance, artifacts and routing after a package upgrade", async t => {
   const root = await mkdtemp(join(tmpdir(), "foreman-archives-"));
   t.after(() => rm(root, { recursive: true, force: true }));

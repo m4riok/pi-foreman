@@ -208,10 +208,14 @@ export class ReviewReport extends Artifact {
     return item;
   }
 
-  private links({ kind, id }: Target) {
-    if (kind === "file_implementation") return this.require(this.book.files, id).links;
-    if (kind === "architectural_decision") return this.require(this.book.decisions, id).links;
-    return [];
+  private destinations({ kind, id }: Target) {
+    const destinations = new Map<string, string>();
+    if (kind === "file_implementation") {
+      for (const link of this.require(this.book.files, id).links) destinations.set(link.id, link.decision_id);
+    } else if (kind === "architectural_decision") {
+      for (const link of this.require(this.book.decisions, id).links) destinations.set(link.id, this.questionnaire.target(link));
+    }
+    return destinations;
   }
 
   private verifyOperation(path: string, id: string) {
@@ -220,10 +224,9 @@ export class ReviewReport extends Artifact {
   }
 
   private assessLink(target: Target, input: Findings, edit: Extract<Edit, { contribution_id: string }>) {
-    const link = this.links(target).find(c => c.id === edit.contribution_id);
-    if (!link) throw new Error(edit.contribution_id + " is not a contribution of " + target.id);
-    const previous = input.contributions.find(c => c.contribution_id === link.id);
-    const destination = "decision_id" in link ? link.decision_id : this.questionnaire.target(link);
+    const destination = this.destinations(target).get(edit.contribution_id);
+    if (destination === undefined) throw new Error(edit.contribution_id + " is not a contribution of " + target.id);
+    const previous = input.contributions.find(c => c.contribution_id === edit.contribution_id);
     if (previous) {
       previous.assessment = edit.assessment;
       previous.target = destination;
@@ -304,8 +307,8 @@ export class ReviewReport extends Artifact {
     const missing: string[] = [];
     if (!input.investigation) missing.push("investigation");
     for (const key of Object.keys(criteria[target.kind].dimensions)) if (!input.findings[key]) missing.push(key);
-    const claims = this.links(target).map(link => link.id);
-    for (const id of claims) {
+    const destinations = this.destinations(target);
+    for (const id of destinations.keys()) {
       if (!input.contributions.some(c => c.contribution_id === id)) missing.push("assessment for " + id);
     }
     for (const change of input.changes) {
@@ -317,7 +320,10 @@ export class ReviewReport extends Artifact {
       }
     }
     if (missing.length) throw new Error(target.id + ": missing " + missing.join(", "));
-    input.contributions = input.contributions.filter(c => claims.includes(c.contribution_id));
+    input.contributions = input.contributions.flatMap(contribution => {
+      const target = destinations.get(contribution.contribution_id);
+      return target === undefined ? [] : [{ ...contribution, target }];
+    });
   }
 
   async finish(occurrence: string, target: Target) {
