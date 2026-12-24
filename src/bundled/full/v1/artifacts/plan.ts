@@ -52,13 +52,17 @@ export class ImplementationPlan extends Artifact {
     };
   }
 
-  static from(ctx: Context) { return ctx.artifacts.get<ImplementationPlan>("plan"); }
   get content() { return this.draft.plan; }
   get progress() { return this.draft.progress; }
-  private get questionnaire() { return this.artifacts.get<Questionnaire>("questionnaire"); }
   private get writing() { return this.draft.plan ??= { overview: "", steps: [] }; }
-  private get hasPrd() { return !!this.artifacts.find<Prd>("prd")?.complete(); }
-  get editable() { return this.questionnaire.complete() && this.hasPrd; }
+  private get hasPrd() {
+    const prd: Prd | undefined = this.artifacts.find("prd");
+    return !!prd?.complete();
+  }
+  get editable() {
+    const questionnaire: Questionnaire = this.artifacts.get("questionnaire");
+    return questionnaire.complete() && this.hasPrd;
+  }
   get progressLabel() {
     if (!this.content) return "";
     const count = this.content.steps.length;
@@ -141,7 +145,8 @@ export class ImplementationPlan extends Artifact {
     const kind = sections[target[0]];
     const refs = new Set(step[kind]);
     if (add) {
-      const { book } = this.questionnaire;
+      const questionnaire: Questionnaire = this.artifacts.get("questionnaire");
+      const { book } = questionnaire;
       const records = kind === "open_decisions" ? book.openDecisions : book[kind];
       if (!records.some(row => row.id === target)) throw new Error("Unknown record: " + target);
       if (refs.has(target)) throw new Error(step_id + ": already linked to " + target);
@@ -173,7 +178,7 @@ export class ImplementationPlan extends Artifact {
   }
 
   private dependencies(step: Item) {
-    const questionnaire = this.questionnaire;
+    const questionnaire: Questionnaire = this.artifacts.get("questionnaire");
     const files = questionnaire.book.files.filter(f => step.files.includes(f.id) && f.status === "EXAMINED");
     const decisions = questionnaire.decisionsFor(files).filter(d => d.status === "EXAMINED");
     const { requirements, openDecisions } = questionnaire.origins(decisions);
@@ -197,11 +202,12 @@ export class ImplementationPlan extends Artifact {
   }
 
   issues() {
-    const errors = this.questionnaire.deficiencies();
+    const questionnaire: Questionnaire = this.artifacts.get("questionnaire");
+    const errors = questionnaire.deficiencies();
     if (!this.hasPrd) errors.push("Missing PRD");
     if (!this.content) return errors.concat("Missing plan");
     if (!this.content.overview.trim()) errors.push("Missing plan overview");
-    const { requirements, openDecisions, decisions, files } = this.questionnaire.book;
+    const { requirements, openDecisions, decisions, files } = questionnaire.book;
     const needed = { requirements, open_decisions: openDecisions, decisions: decisions.filter(d => d.status === "EXAMINED"),
       files: files.filter(f => f.status === "EXAMINED") };
     const seen = new Set<string>();
@@ -243,7 +249,8 @@ class ReadPlan extends ArtifactTool<typeof empty> {
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
     ImplementationPlan.validate(this, input);
-    return ImplementationPlan.from(ctx).summary();
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.summary();
   }
 }
 
@@ -252,10 +259,14 @@ class SetOverview extends ArtifactTool<typeof overview> {
   readonly parameters = overview;
   readonly description = new Instruction("plan.set_overview", "Set the Markdown implementation strategy overview.");
 
-  override available(ctx: Context) { return ImplementationPlan.from(ctx).editable; }
+  override available(ctx: Context) {
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.editable;
+  }
   run(ctx: ToolContext, input: Static<typeof overview>) {
     ImplementationPlan.validate(this, input);
-    return ImplementationPlan.from(ctx).overview(input.overview);
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.overview(input.overview);
   }
 }
 
@@ -264,10 +275,14 @@ class EditOverview extends ArtifactTool<typeof passage> {
   readonly parameters = passage;
   readonly description = new Instruction("plan.edit_overview", "Replace a unique exact passage in the Plan overview.");
 
-  override available(ctx: Context) { return ImplementationPlan.from(ctx).editable; }
+  override available(ctx: Context) {
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.editable;
+  }
   run(ctx: ToolContext, input: Static<typeof passage>) {
     ImplementationPlan.validate(this, input);
-    return ImplementationPlan.from(ctx).reviseOverview(input);
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.reviseOverview(input);
   }
 }
 
@@ -276,10 +291,14 @@ class CreateStep extends ArtifactTool<typeof instructions> {
   readonly parameters = instructions;
   readonly description = new Instruction("plan.create_step", "Create an implementation step. Add its Questionnaire references separately.");
 
-  override available(ctx: Context) { return ImplementationPlan.from(ctx).editable; }
+  override available(ctx: Context) {
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.editable;
+  }
   run(ctx: ToolContext, input: Static<typeof instructions>) {
     ImplementationPlan.validate(this, input);
-    return ImplementationPlan.from(ctx).create(input);
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.create(input);
   }
 }
 
@@ -288,10 +307,14 @@ class EditStep extends ArtifactTool<typeof edit> {
   readonly parameters = edit;
   readonly description = new Instruction("plan.edit_step", "Replace a unique exact passage in one field of a Plan step.");
 
-  override available(ctx: Context) { return ImplementationPlan.from(ctx).editable; }
+  override available(ctx: Context) {
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.editable;
+  }
   run(ctx: ToolContext, input: Static<typeof edit>) {
     ImplementationPlan.validate(this, input);
-    return ImplementationPlan.from(ctx).change(input);
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.change(input);
   }
 }
 
@@ -300,10 +323,14 @@ class AddReference extends ArtifactTool<typeof reference> {
   readonly parameters = reference;
   readonly description = new Instruction("plan.add_reference", "Link one requirement, Open Decision, architecture decision or file operation by ID.");
 
-  override available(ctx: Context) { return ImplementationPlan.from(ctx).editable; }
+  override available(ctx: Context) {
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.editable;
+  }
   run(ctx: ToolContext, input: Static<typeof reference>) {
     ImplementationPlan.validate(this, input);
-    return ImplementationPlan.from(ctx).link(input, true);
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.link(input, true);
   }
 }
 
@@ -312,10 +339,14 @@ class RemoveReference extends ArtifactTool<typeof reference> {
   readonly parameters = reference;
   readonly description = new Instruction("plan.remove_reference", "Unlink one Questionnaire ID from a Plan step.");
 
-  override available(ctx: Context) { return ImplementationPlan.from(ctx).editable; }
+  override available(ctx: Context) {
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.editable;
+  }
   run(ctx: ToolContext, input: Static<typeof reference>) {
     ImplementationPlan.validate(this, input);
-    return ImplementationPlan.from(ctx).link(input, false);
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.link(input, false);
   }
 }
 
@@ -324,10 +355,14 @@ class RemoveStep extends ArtifactTool<typeof identify> {
   readonly parameters = identify;
   readonly description = new Instruction("plan.remove_step", "Remove one implementation step.");
 
-  override available(ctx: Context) { return ImplementationPlan.from(ctx).editable; }
+  override available(ctx: Context) {
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.editable;
+  }
   run(ctx: ToolContext, input: Static<typeof identify>) {
     ImplementationPlan.validate(this, input);
-    return ImplementationPlan.from(ctx).remove(input.step_id);
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.remove(input.step_id);
   }
 }
 
@@ -338,6 +373,7 @@ class Progress extends ArtifactTool<typeof completion> {
 
   run(ctx: ToolContext, input: Static<typeof completion>) {
     ImplementationPlan.validate(this, input);
-    return ImplementationPlan.from(ctx).report(input);
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    return plan.report(input);
   }
 }

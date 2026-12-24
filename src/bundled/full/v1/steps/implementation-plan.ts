@@ -21,7 +21,8 @@ export class DraftPlan extends Step {
   resume(ctx: StepContext) { ctx.free(); }
 
   advance(ctx: ToolContext) {
-    const issues = ImplementationPlan.from(ctx).issues();
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    const issues = plan.issues();
     if (issues.length) return issues.join("\n");
     ctx.complete();
   }

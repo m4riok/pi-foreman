@@ -35,8 +35,6 @@ export class DeviationHistory extends Artifact {
     return { acknowledge: new Respond() };
   }
 
-  static from(ctx: Context) { return ctx.artifacts.get<DeviationHistory>("deviation-history"); }
-
   async read() {
     const [history] = await this.query<[Occurrence[] | undefined]>(
       "SELECT VALUE body FROM ONLY type::record('documents', [$task, $name])", { task: this.task, name: this.id });
@@ -96,9 +94,13 @@ class Respond extends ArtifactTool<typeof reply> {
   readonly parameters = reply;
   readonly description = new Instruction("deviation-history.acknowledge", "Record a response to one pending deviation for your delegation tree.");
 
-  override available(ctx: Context) { return DeviationHistory.from(ctx).pending.length > 0; }
+  override available(ctx: Context) {
+    const history: DeviationHistory = ctx.artifacts.get("deviation-history");
+    return history.pending.length > 0;
+  }
   run(ctx: ToolContext, input: Static<typeof reply>) {
     DeviationHistory.validate(this, input);
-    return DeviationHistory.from(ctx).respond(input);
+    const history: DeviationHistory = ctx.artifacts.get("deviation-history");
+    return history.respond(input);
   }
 }

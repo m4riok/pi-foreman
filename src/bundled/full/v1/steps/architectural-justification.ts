@@ -1,5 +1,5 @@
 import { Step, type Context, type StepContext, type ToolContext, type Usage } from "../../../../api.ts";
-import { Questionnaire } from "../artifacts/questionnaire.ts";
+import type { Questionnaire } from "../artifacts/questionnaire.ts";
 import { Coding } from "../identity.ts";
 import { Instruction } from "../prompts/instruction.ts";
 import { PlanningText } from "../prompts/planning.ts";
@@ -19,7 +19,7 @@ export class ArchitecturalJustification extends Step {
   private readonly followUp = new Instruction("decisions.followUp", PlanningText.followUp);
 
   async enter(ctx: StepContext) {
-    const questionnaire = Questionnaire.from(ctx);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     const conversation = ctx.controlled();
     let decision = questionnaire.nextDecision;
     if (!decision) {
@@ -41,12 +41,16 @@ export class ArchitecturalJustification extends Step {
   resume(ctx: StepContext) { ctx.free(); }
 
   advance(ctx: ToolContext) {
-    const decision = Questionnaire.from(ctx).nextDecision;
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    const decision = questionnaire.nextDecision;
     if (decision) return decision.id + ": finish the examination before advancing";
     ctx.complete();
   }
 
-  status(ctx: Context) { return Questionnaire.from(ctx).nextDecision?.id ?? ""; }
+  status(ctx: Context) {
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.nextDecision?.id ?? "";
+  }
 
   selection(ctx: Context, original: string[]) {
     const configured = ctx.settings.planningTools as string[];

@@ -23,7 +23,8 @@ export class ImplementationPhase extends Phase {
     "Reassess the existing implementation against the approved plan. Keep work that already meets its criteria. Do not revise Planning deliverables.");
 
   status(ctx: Context) {
-    return ctx.artifacts.find<ImplementationPlan>("plan")?.progressLabel ?? "";
+    const plan: ImplementationPlan | undefined = ctx.artifacts.find("plan");
+    return plan?.progressLabel ?? "";
   }
 }
 

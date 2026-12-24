@@ -1,7 +1,7 @@
 import { normalize } from "node:path";
 import { OwnerAction, Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
-import { Questionnaire } from "../artifacts/questionnaire.ts";
-import { ImplementationPlan, type Plan } from "../artifacts/plan.ts";
+import type { Questionnaire } from "../artifacts/questionnaire.ts";
+import type { ImplementationPlan, Plan } from "../artifacts/plan.ts";
 import { ReviewReport, strategies, type Target } from "../artifacts/review-report.ts";
 import { ReviewText } from "../prompts/review.ts";
 import { Instruction } from "../prompts/instruction.ts";
@@ -28,14 +28,15 @@ export class TargetedReview extends Step {
   private readonly followUp = new Instruction("review.targeted.followUp", ReviewText.followUp);
 
   async enter(ctx: StepContext) {
-    const report = ReviewReport.from(ctx);
+    const report: ReviewReport = ctx.artifacts.get("review");
     await report.begin(this.plan(ctx));
     await this.review(ctx, report);
     ctx.complete();
   }
 
   async resume(ctx: StepContext) {
-    await this.review(ctx, ReviewReport.from(ctx));
+    const report: ReviewReport = ctx.artifacts.get("review");
+    await this.review(ctx, report);
     ctx.complete();
   }
 
@@ -73,7 +74,8 @@ export class TargetedReview extends Step {
   }
 
   private plan(ctx: Context) {
-    const plan = ImplementationPlan.from(ctx).content;
+    const implementationPlan: ImplementationPlan = ctx.artifacts.get("plan");
+    const plan = implementationPlan.content;
     if (!plan) throw new Error("Missing implementation plan");
     return plan;
   }
@@ -94,7 +96,7 @@ export class TargetedReview extends Step {
   }
 
   private material(ctx: Context, target: Target) {
-    const doc = Questionnaire.from(ctx);
+    const doc: Questionnaire = ctx.artifacts.get("questionnaire");
     const plan = this.plan(ctx);
     if (target.kind === "overall_scope") return { ...doc.book, plan };
     const steps = this.steps(target, plan, doc);
@@ -117,6 +119,7 @@ export class TargetedReview extends Step {
 
   async observe(ctx: Context) {
     for (const name of Object.keys(this.usage)) await ctx.artifacts.find(name)?.read();
-    ReviewReport.from(ctx).strategy = "targeted";
+    const report: ReviewReport = ctx.artifacts.get("review");
+    report.strategy = "targeted";
   }
 }

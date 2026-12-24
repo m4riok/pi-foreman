@@ -4,7 +4,7 @@ import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
 import { Artifact, ArtifactTool, type Context, type ToolContext } from "../../../../api.ts";
 import { Instruction } from "../prompts/instruction.ts";
-import { Questionnaire } from "./questionnaire.ts";
+import type { Questionnaire } from "./questionnaire.ts";
 
 const empty = Type.Object({});
 const text = Type.String({ pattern: "\\S" });
@@ -58,7 +58,8 @@ class ReadPrd extends ArtifactTool<typeof empty> {
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
     Prd.validate(this, input);
-    return ctx.artifacts.get<Prd>("prd").content ?? "";
+    const prd: Prd = ctx.artifacts.get("prd");
+    return prd.content ?? "";
   }
 }
 
@@ -67,10 +68,14 @@ class DraftPrd extends ArtifactTool<typeof draft> {
   readonly parameters = draft;
   readonly description = new Instruction("prd.write", "Submit one Markdown PRD.");
 
-  override available(ctx: Context) { return Questionnaire.from(ctx).complete(); }
+  override available(ctx: Context) {
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.complete();
+  }
   run(ctx: ToolContext, input: Static<typeof draft>) {
     Prd.validate(this, input);
-    return ctx.artifacts.get<Prd>("prd").write(input.markdown);
+    const prd: Prd = ctx.artifacts.get("prd");
+    return prd.write(input.markdown);
   }
 }
 
@@ -79,9 +84,13 @@ class EditPrd extends ArtifactTool<typeof revision> {
   readonly parameters = revision;
   readonly description = new Instruction("prd.edit", "Replace a unique exact passage in the PRD.");
 
-  override available(ctx: Context) { return Questionnaire.from(ctx).complete(); }
+  override available(ctx: Context) {
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.complete();
+  }
   run(ctx: ToolContext, input: Static<typeof revision>) {
     Prd.validate(this, input);
-    return ctx.artifacts.get<Prd>("prd").edit(input);
+    const prd: Prd = ctx.artifacts.get("prd");
+    return prd.edit(input);
   }
 }

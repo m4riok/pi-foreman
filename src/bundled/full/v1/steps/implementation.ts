@@ -3,8 +3,8 @@ import { OwnerAction, Step, type Context, type Observation, type StepContext, ty
 import { Coding } from "../identity.ts";
 import { Worktree, type Baseline, type Change } from "../git.ts";
 import { DeviationHistory } from "../artifacts/deviation-history.ts";
-import { Questionnaire } from "../artifacts/questionnaire.ts";
-import { ImplementationPlan } from "../artifacts/plan.ts";
+import type { Questionnaire } from "../artifacts/questionnaire.ts";
+import type { ImplementationPlan } from "../artifacts/plan.ts";
 import type { ReviewReport } from "../artifacts/review-report.ts";
 import { Instruction } from "../prompts/instruction.ts";
 import { ImplementationText } from "../prompts/implementation.ts";
@@ -20,7 +20,11 @@ class Monitor {
   ]);
 
   enabled(ctx: Context) { return ctx.settings.monitor === true && !!ctx.tree; }
-  pending(ctx: Context) { return this.enabled(ctx) && DeviationHistory.from(ctx).pending.length > 0; }
+  pending(ctx: Context) {
+    if (!this.enabled(ctx)) return false;
+    const history: DeviationHistory = ctx.artifacts.get("deviation-history");
+    return history.pending.length > 0;
+  }
 
   async inspect(ctx: Context<Work>, event: Observation | "advance") {
     if (!this.enabled(ctx)) return [];
@@ -32,8 +36,10 @@ class Monitor {
       ctx.state.baselines.push(base);
     }
     if (event !== "tick" && event !== "advance") return [];
-    const result = await git.inspect(base, Questionnaire.from(ctx).book.files);
-    await DeviationHistory.from(ctx).observe(tree, result.deviations);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    const result = await git.inspect(base, questionnaire.book.files);
+    const history: DeviationHistory = ctx.artifacts.get("deviation-history");
+    await history.observe(tree, result.deviations);
     return result.missing;
   }
 
@@ -42,7 +48,8 @@ class Monitor {
   }
 
   message(ctx: Context) {
-    const lines = DeviationHistory.from(ctx).pending.map(item =>
+    const history: DeviationHistory = ctx.artifacts.get("deviation-history");
+    const lines = history.pending.map(item =>
       item.id + ": " + this.describe(item) + ": " + item.discrepancy);
     return [...lines, ctx.render(this.blocked)].join("\n");
   }
@@ -63,7 +70,8 @@ class FinishImplementation extends OwnerAction<Work> {
 
   async run(ctx: StepContext<Work>) {
     const missing = await this.monitor.inspect(ctx, "advance");
-    const incomplete = ImplementationPlan.from(ctx).incomplete();
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    const incomplete = plan.incomplete();
     const errors = missing.map(file => file.id + ": missing " + this.monitor.describe(file));
     if (incomplete.length) errors.unshift("Incomplete steps: " + incomplete.join(", "));
     if (this.monitor.pending(ctx)) errors.push(this.monitor.message(ctx));
@@ -111,15 +119,23 @@ export class Implementation extends Step<Work> {
     const plan = ctx.artifacts.find("plan");
     plan?.disableWriteTools();
     plan?.enableTool("progress");
-    const review = ctx.artifacts.find<ReviewReport>("review");
+    const review: ReviewReport | undefined = ctx.artifacts.find("review");
     if (review?.hasFindings()) review.enableTool("read");
     else review?.disableTool("read");
-    const history = DeviationHistory.from(ctx);
+    const history: DeviationHistory = ctx.artifacts.get("deviation-history");
     if (this.monitor.enabled(ctx)) history.enableWriteTools();
     else history.disableWriteTools();
     await this.monitor.inspect(ctx, event);
   }
 
-  status(ctx: Context<Work>) { return this.monitor.enabled(ctx) ? DeviationHistory.from(ctx).status : ""; }
-  async pages(ctx: Context<Work>) { return [await DeviationHistory.from(ctx).page()]; }
+  status(ctx: Context<Work>) {
+    if (!this.monitor.enabled(ctx)) return "";
+    const history: DeviationHistory = ctx.artifacts.get("deviation-history");
+    return history.status;
+  }
+
+  async pages(ctx: Context<Work>) {
+    const history: DeviationHistory = ctx.artifacts.get("deviation-history");
+    return [await history.page()];
+  }
 }

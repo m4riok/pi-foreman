@@ -3,7 +3,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { Type, type Static, type TProperties } from "typebox";
 import { Check } from "typebox/value";
-import { Artifact, ArtifactTool, type Context, type ToolContext } from "../../../../api.ts";
+import { Artifact, ArtifactTool, type ToolContext } from "../../../../api.ts";
 import { Instruction } from "../prompts/instruction.ts";
 import type { Plan } from "./plan.ts";
 import type { Questionnaire } from "./questionnaire.ts";
@@ -139,11 +139,8 @@ export class ReviewReport extends Artifact {
     return fields({ id, edit: Type.Union([...edits]) });
   }
 
-  static from(ctx: Context) { return ctx.artifacts.get<ReviewReport>("review"); }
   static tool(kind: Kind) { return "assess_" + kind; }
   get pending() { return this.data.pending; }
-  private get questionnaire() { return this.artifacts.get<Questionnaire>("questionnaire"); }
-  private get book() { return this.questionnaire.book; }
   hasFindings() { return this.data.items.some(item => item.contributions.length > 0); }
   complete() { return this.data.items.length > 0 && this.pending.length === 0; }
 
@@ -176,7 +173,8 @@ export class ReviewReport extends Artifact {
   isCurrent(target: Target) { return !!this.pending.length && this.same(target, this.pending[0]); }
 
   async begin(plan: Plan) {
-    const { files, decisions, openDecisions, requirements } = this.book;
+    const questionnaire: Questionnaire = this.artifacts.get("questionnaire");
+    const { files, decisions, openDecisions, requirements } = questionnaire.book;
     const subjects: Record<Kind, string[]> = {
       file_implementation: files.map(f => f.id),
       file_scope: Array.from(new Set(files.map(f => normalize(f.path)))),
@@ -211,15 +209,20 @@ export class ReviewReport extends Artifact {
   private destinations({ kind, id }: Target) {
     const destinations = new Map<string, string>();
     if (kind === "file_implementation") {
-      for (const link of this.require(this.book.files, id).links) destinations.set(link.id, link.decision_id);
+      const questionnaire: Questionnaire = this.artifacts.get("questionnaire");
+      for (const link of this.require(questionnaire.book.files, id).links) destinations.set(link.id, link.decision_id);
     } else if (kind === "architectural_decision") {
-      for (const link of this.require(this.book.decisions, id).links) destinations.set(link.id, this.questionnaire.target(link));
+      const questionnaire: Questionnaire = this.artifacts.get("questionnaire");
+      for (const link of this.require(questionnaire.book.decisions, id).links) {
+        destinations.set(link.id, questionnaire.target(link));
+      }
     }
     return destinations;
   }
 
   private verifyOperation(path: string, id: string) {
-    const file = this.book.files.find(f => f.id === id);
+    const questionnaire: Questionnaire = this.artifacts.get("questionnaire");
+    const file = questionnaire.book.files.find(f => f.id === id);
     if (!file || normalize(file.path) !== path) throw new Error(id + " is not an approved operation for " + path);
   }
 
@@ -265,14 +268,16 @@ export class ReviewReport extends Artifact {
     if ("remove_evidence" in edit) return this.remove(input.evidence, edit.remove_evidence);
     if ("remove_change" in edit) return this.remove(input.changes, edit.remove_change);
     if ("add_evidence" in edit) {
-      this.questionnaire.checkRelativePath(edit.add_evidence.file);
+      const questionnaire: Questionnaire = this.artifacts.get("questionnaire");
+      questionnaire.checkRelativePath(edit.add_evidence.file);
       const id = this.next("E");
       input.evidence.push({ id, ...edit.add_evidence });
       return id;
     }
     if ("update_evidence" in edit) {
       const evidence = edit.update_evidence;
-      this.questionnaire.checkRelativePath(evidence.file);
+      const questionnaire: Questionnaire = this.artifacts.get("questionnaire");
+      questionnaire.checkRelativePath(evidence.file);
       Object.assign(this.require(input.evidence, evidence.id), evidence);
       return evidence.id;
     }
@@ -489,7 +494,8 @@ class ReadReview extends ArtifactTool<typeof empty> {
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
     ReviewReport.validate(this, input);
-    return ReviewReport.from(ctx).details();
+    const report: ReviewReport = ctx.artifacts.get("review");
+    return report.details();
   }
 }
 
@@ -510,7 +516,8 @@ class Assess extends ArtifactTool<ReturnType<typeof ReviewReport.schema>> {
 
   run(ctx: ToolContext, input: Request) {
     ReviewReport.validate(this, input);
-    return ReviewReport.from(ctx).edit(ctx.task.position[1], { kind: this.kind, id: input.id }, input.edit);
+    const report: ReviewReport = ctx.artifacts.get("review");
+    return report.edit(ctx.task.position[1], { kind: this.kind, id: input.id }, input.edit);
   }
 }
 
@@ -522,6 +529,7 @@ class FinishAssessment extends ArtifactTool<typeof finish> {
 
   run(ctx: ToolContext, target: Target) {
     ReviewReport.validate(this, target);
-    return ReviewReport.from(ctx).finish(ctx.task.position[1], target);
+    const report: ReviewReport = ctx.artifacts.get("review");
+    return report.finish(ctx.task.position[1], target);
   }
 }

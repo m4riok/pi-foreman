@@ -1,5 +1,5 @@
 import { Step, type Context, type StepContext, type ToolContext, type Usage } from "../../../../api.ts";
-import { Questionnaire } from "../artifacts/questionnaire.ts";
+import type { Questionnaire } from "../artifacts/questionnaire.ts";
 import { Coding } from "../identity.ts";
 import { Instruction } from "../prompts/instruction.ts";
 import { PlanningText } from "../prompts/planning.ts";
@@ -20,7 +20,8 @@ export class OpenDecisions extends Step {
   resume(ctx: StepContext) { ctx.free(); }
 
   advance(ctx: ToolContext) {
-    const issues = Questionnaire.from(ctx).scopeIssues();
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    const issues = questionnaire.scopeIssues();
     if (issues.length) return issues.join("\n");
     ctx.complete();
   }

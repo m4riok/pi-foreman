@@ -1,5 +1,5 @@
 import { OwnerAction, Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
-import { Questionnaire } from "../artifacts/questionnaire.ts";
+import type { Questionnaire } from "../artifacts/questionnaire.ts";
 import { Coding } from "../identity.ts";
 import { Instruction } from "../prompts/instruction.ts";
 import { PlanningText } from "../prompts/planning.ts";
@@ -10,7 +10,8 @@ class FinishScope extends OwnerAction {
   override readonly announceMessage = true;
 
   async run(ctx: StepContext) {
-    const issues = await Questionnaire.from(ctx).reviewIssues();
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    const issues = await questionnaire.reviewIssues();
     if (issues.length) return "FOREMAN — Cannot advance\n\n" + issues.join("\n");
     ctx.complete();
   }

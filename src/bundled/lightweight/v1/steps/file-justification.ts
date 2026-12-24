@@ -1,5 +1,5 @@
 import { Step, type Context, type StepContext, type ToolContext, type Usage } from "../../../../api.ts";
-import { Questionnaire } from "../artifacts/questionnaire.ts";
+import type { Questionnaire } from "../artifacts/questionnaire.ts";
 import { Coding } from "../identity.ts";
 import { Instruction } from "../prompts/instruction.ts";
 import { PlanningText } from "../prompts/planning.ts";
@@ -19,7 +19,7 @@ export class FileJustification extends Step {
   private readonly followUp = new Instruction("declarations.followUp", PlanningText.followUp);
 
   async enter(ctx: StepContext) {
-    const questionnaire = Questionnaire.from(ctx);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     const conversation = ctx.controlled();
     let file = questionnaire.nextFile;
     if (!file) {
@@ -41,7 +41,7 @@ export class FileJustification extends Step {
   resume(ctx: StepContext) { ctx.free(); }
 
   advance(ctx: ToolContext) {
-    const questionnaire = Questionnaire.from(ctx);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     const decision = questionnaire.nextDecision;
     if (decision) return decision.id + ": architectural examination required before file justification";
     const file = questionnaire.nextFile;
@@ -49,7 +49,10 @@ export class FileJustification extends Step {
     ctx.complete();
   }
 
-  status(ctx: Context) { return Questionnaire.from(ctx).nextFile?.id ?? ""; }
+  status(ctx: Context) {
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.nextFile?.id ?? "";
+  }
 
   selection(ctx: Context, original: string[]) {
     const configured = ctx.settings.planningTools as string[];

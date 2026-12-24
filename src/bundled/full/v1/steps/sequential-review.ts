@@ -1,6 +1,6 @@
 import { OwnerAction, Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
-import { Questionnaire } from "../artifacts/questionnaire.ts";
-import { ImplementationPlan } from "../artifacts/plan.ts";
+import type { Questionnaire } from "../artifacts/questionnaire.ts";
+import type { ImplementationPlan } from "../artifacts/plan.ts";
 import { ReviewReport, kinds, strategies } from "../artifacts/review-report.ts";
 import { ReviewText } from "../prompts/review.ts";
 import { Instruction } from "../prompts/instruction.ts";
@@ -27,22 +27,24 @@ export class SequentialReview extends Step {
   private readonly followUp = new Instruction("review.sequential.followUp", ReviewText.followUp);
 
   async enter(ctx: StepContext) {
-    const report = ReviewReport.from(ctx);
+    const report: ReviewReport = ctx.artifacts.get("review");
     await report.begin(this.plan(ctx));
     await this.review(ctx, report);
     ctx.complete();
   }
 
   async resume(ctx: StepContext) {
-    await this.review(ctx, ReviewReport.from(ctx));
+    const report: ReviewReport = ctx.artifacts.get("review");
+    await this.review(ctx, report);
     ctx.complete();
   }
 
   private async review(ctx: StepContext, report: ReviewReport) {
     if (!report.pending.length) return;
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     const request = {
       assigned: report.pending[0],
-      material: { ...Questionnaire.from(ctx).book, plan: this.plan(ctx) },
+      material: { ...questionnaire.book, plan: this.plan(ctx) },
       prd: ctx.artifacts.find("prd")?.content,
       scratchpad: ctx.artifacts.find("scratchpad")?.content,
       deviations: ctx.artifacts.find("deviation-history")?.content,
@@ -67,7 +69,8 @@ export class SequentialReview extends Step {
   }
 
   private plan(ctx: Context) {
-    const plan = ImplementationPlan.from(ctx).content;
+    const implementationPlan: ImplementationPlan = ctx.artifacts.get("plan");
+    const plan = implementationPlan.content;
     if (!plan) throw new Error("Missing implementation plan");
     return plan;
   }
@@ -76,6 +79,7 @@ export class SequentialReview extends Step {
 
   async observe(ctx: Context) {
     for (const name of Object.keys(this.usage)) await ctx.artifacts.find(name)?.read();
-    ReviewReport.from(ctx).strategy = "sequential";
+    const report: ReviewReport = ctx.artifacts.get("review");
+    report.strategy = "sequential";
   }
 }

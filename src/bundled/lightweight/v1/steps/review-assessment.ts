@@ -1,5 +1,5 @@
 import { Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
-import { ReviewReport } from "../artifacts/review-report.ts";
+import type { ReviewReport } from "../artifacts/review-report.ts";
 import { ReviewText } from "../prompts/review.ts";
 import { Instruction } from "../prompts/instruction.ts";
 import { Finish, ReturnTo, Tools } from "./controls.ts";
@@ -21,7 +21,8 @@ export class ReviewAssessment extends Step {
 
   enter(ctx: StepContext) {
     ctx.free();
-    ctx.interact({ title: "Foreman Review", text: ReviewReport.from(ctx).summary(), choices: {} });
+    const report: ReviewReport = ctx.artifacts.get("review");
+    ctx.interact({ title: "Foreman Review", text: report.summary(), choices: {} });
   }
 
   resume(ctx: StepContext) { ctx.free(); }

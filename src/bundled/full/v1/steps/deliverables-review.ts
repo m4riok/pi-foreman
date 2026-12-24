@@ -1,5 +1,5 @@
 import { OwnerAction, Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
-import { ImplementationPlan } from "../artifacts/plan.ts";
+import type { ImplementationPlan } from "../artifacts/plan.ts";
 import { Coding } from "../identity.ts";
 import { Instruction } from "../prompts/instruction.ts";
 import { PlanningText } from "../prompts/planning.ts";
@@ -10,7 +10,8 @@ class AcceptDeliverables extends OwnerAction {
   override readonly announceMessage = true;
 
   async run(ctx: StepContext) {
-    const issues = await ImplementationPlan.from(ctx).issues();
+    const plan: ImplementationPlan = ctx.artifacts.get("plan");
+    const issues = await plan.issues();
     if (issues.length) {
       return "FOREMAN — Cannot advance\n\n" + issues.join("\n") + "\n\nResolve the outstanding issues or select Amend.";
     }

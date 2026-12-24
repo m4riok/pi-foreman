@@ -62,7 +62,8 @@ class ReadNotes extends ArtifactTool<typeof empty> {
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
     Scratchpad.validate(this, input);
-    return ctx.artifacts.get<Scratchpad>("scratchpad").content;
+    const scratchpad: Scratchpad = ctx.artifacts.get("scratchpad");
+    return scratchpad.content;
   }
 }
 
@@ -73,6 +74,7 @@ class EditNotes extends ArtifactTool<typeof changes> {
 
   run(ctx: ToolContext, input: Change) {
     Scratchpad.validate(this, input);
-    return ctx.artifacts.get<Scratchpad>("scratchpad").revise(input);
+    const scratchpad: Scratchpad = ctx.artifacts.get("scratchpad");
+    return scratchpad.revise(input);
   }
 }

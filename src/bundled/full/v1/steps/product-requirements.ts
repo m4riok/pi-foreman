@@ -1,5 +1,5 @@
 import { Step, type Context, type StepContext, type ToolContext, type Usage } from "../../../../api.ts";
-import { Questionnaire } from "../artifacts/questionnaire.ts";
+import type { Questionnaire } from "../artifacts/questionnaire.ts";
 import { Prd } from "../artifacts/prd.ts";
 import { Coding } from "../identity.ts";
 import { Instruction } from "../prompts/instruction.ts";
@@ -22,8 +22,10 @@ export class ProductRequirements extends Step {
   resume(ctx: StepContext) { ctx.free(); }
 
   advance(ctx: ToolContext) {
-    if (!Questionnaire.from(ctx).complete()) return "Complete and approve the Questionnaire before drafting the PRD.";
-    if (!ctx.artifacts.get<Prd>("prd").complete()) return "Missing PRD";
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    if (!questionnaire.complete()) return "Complete and approve the Questionnaire before drafting the PRD.";
+    const prd: Prd = ctx.artifacts.get("prd");
+    if (!prd.complete()) return "Missing PRD";
     ctx.complete();
   }
 

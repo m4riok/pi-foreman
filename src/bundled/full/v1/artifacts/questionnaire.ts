@@ -188,7 +188,6 @@ export class Questionnaire extends Artifact {
     };
   }
 
-  static from(ctx: Context) { return ctx.artifacts.get<Questionnaire>("questionnaire"); }
   get book() { return this.ledger.book; }
   get content() { return Object.values(this.book).some(list => list.length) ? this.book : undefined; }
   summary() { return JSON.stringify({ questionnaire: this.book }, null, 2); }
@@ -211,7 +210,8 @@ export class Questionnaire extends Artifact {
     await this.query("UPSERT type::record('documents', [$task, $name]) SET body = $body",
       { task: this.task, name: this.id, body: this.ledger });
     if (this.affectedIds.size) {
-      await this.artifacts.find<ImplementationPlan>("plan")?.invalidate(this.affectedIds);
+      const plan: ImplementationPlan | undefined = this.artifacts.find("plan");
+      await plan?.invalidate(this.affectedIds);
       this.affectedIds.clear();
     }
     return result;
@@ -933,7 +933,8 @@ class Read extends ArtifactTool<typeof submissions.read> {
 
   run(ctx: ToolContext, input: Submission<"read">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).summary();
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.summary();
   }
 }
 
@@ -945,7 +946,8 @@ class CreateRequirement extends ArtifactTool<typeof submissions.create_requireme
 
   run(ctx: ToolContext, input: Submission<"create_requirement">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).requirement(ctx, input);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.requirement(ctx, input);
   }
 }
 
@@ -958,7 +960,8 @@ class UpdateRequirement extends ArtifactTool<typeof submissions.update_requireme
   run(ctx: ToolContext, input: Submission<"update_requirement">) {
     Questionnaire.validate(this, input);
     const { requirement_id, ...change } = input;
-    return Questionnaire.from(ctx).requirement(ctx, change, requirement_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.requirement(ctx, change, requirement_id);
   }
 }
 
@@ -970,7 +973,8 @@ class RemoveRequirement extends ArtifactTool<typeof submissions.remove_requireme
 
   run(ctx: ToolContext, input: Submission<"remove_requirement">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).withdrawRequirement(input.requirement_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.withdrawRequirement(input.requirement_id);
   }
 }
 
@@ -982,7 +986,8 @@ class CreateOpenDecision extends ArtifactTool<typeof submissions.create_open_dec
 
   run(ctx: ToolContext, input: Submission<"create_open_decision">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).question(input);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.question(input);
   }
 }
 
@@ -995,7 +1000,8 @@ class UpdateOpenDecision extends ArtifactTool<typeof submissions.update_open_dec
   run(ctx: ToolContext, input: Submission<"update_open_decision">) {
     Questionnaire.validate(this, input);
     const { open_decision_id, ...change } = input;
-    return Questionnaire.from(ctx).question(change, open_decision_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.question(change, open_decision_id);
   }
 }
 
@@ -1007,7 +1013,8 @@ class RemoveOpenDecision extends ArtifactTool<typeof submissions.remove_open_dec
 
   run(ctx: ToolContext, input: Submission<"remove_open_decision">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).withdrawQuestion(input.open_decision_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.withdrawQuestion(input.open_decision_id);
   }
 }
 
@@ -1019,7 +1026,8 @@ class ReaffirmOpenDecision extends ArtifactTool<typeof submissions.reaffirm_open
 
   run(ctx: ToolContext, input: Submission<"reaffirm_open_decision">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).reaffirm(input.open_decision_id, input.reason);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.reaffirm(input.open_decision_id, input.reason);
   }
 }
 
@@ -1031,7 +1039,8 @@ class RecordOwnerAnswer extends ArtifactTool<typeof submissions.record_owner_ans
 
   run(ctx: ToolContext, input: Submission<"record_owner_answer">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).answer(ctx, input);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.answer(ctx, input);
   }
 }
 
@@ -1043,7 +1052,8 @@ class ProposeResolution extends ArtifactTool<typeof submissions.propose_resoluti
 
   run(ctx: ToolContext, input: Submission<"propose_resolution">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).propose(input.open_decision_id, input.decision_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.propose(input.open_decision_id, input.decision_id);
   }
 }
 
@@ -1055,7 +1065,8 @@ class RequestConsultation extends ArtifactTool<typeof submissions.request_consul
 
   run(ctx: ToolContext, input: Submission<"request_consultation">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).consult(input.open_decision_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.consult(input.open_decision_id);
   }
 }
 
@@ -1067,7 +1078,8 @@ class ReopenOpenDecision extends ArtifactTool<typeof submissions.reopen_open_dec
 
   run(ctx: ToolContext, input: Submission<"reopen_open_decision">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).reopen(input.open_decision_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.reopen(input.open_decision_id);
   }
 }
 
@@ -1079,7 +1091,8 @@ class CreateArchitecturalDecision extends ArtifactTool<typeof submissions.create
 
   run(ctx: ToolContext, input: Submission<"create_architectural_decision">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).mechanism(input);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.mechanism(input);
   }
 }
 
@@ -1092,7 +1105,8 @@ class UpdateArchitecturalDecision extends ArtifactTool<typeof submissions.update
   run(ctx: ToolContext, input: Submission<"update_architectural_decision">) {
     Questionnaire.validate(this, input);
     const { decision_id, ...change } = input;
-    return Questionnaire.from(ctx).mechanism(change, decision_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.mechanism(change, decision_id);
   }
 }
 
@@ -1104,7 +1118,8 @@ class RemoveArchitecturalDecision extends ArtifactTool<typeof submissions.remove
 
   run(ctx: ToolContext, input: Submission<"remove_architectural_decision">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).withdrawDecision(input.decision_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.withdrawDecision(input.decision_id);
   }
 }
 
@@ -1116,7 +1131,8 @@ class CreateFileOperation extends ArtifactTool<typeof submissions.create_file_op
 
   run(ctx: ToolContext, input: Submission<"create_file_operation">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).operation(ctx, input);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.operation(ctx, input);
   }
 }
 
@@ -1129,7 +1145,8 @@ class UpdateFileOperation extends ArtifactTool<typeof submissions.update_file_op
   run(ctx: ToolContext, input: Submission<"update_file_operation">) {
     Questionnaire.validate(this, input);
     const { file_id, ...change } = input;
-    return Questionnaire.from(ctx).operation(ctx, change, file_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.operation(ctx, change, file_id);
   }
 }
 
@@ -1141,7 +1158,8 @@ class RemoveFileOperation extends ArtifactTool<typeof submissions.remove_file_op
 
   run(ctx: ToolContext, input: Submission<"remove_file_operation">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).withdrawFile(input.file_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.withdrawFile(input.file_id);
   }
 }
 
@@ -1153,7 +1171,8 @@ class AddDecisionContribution extends ArtifactTool<typeof submissions.add_decisi
 
   run(ctx: ToolContext, input: Submission<"add_decision_contribution">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).connectDecision(input.decision_id, input.link);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.connectDecision(input.decision_id, input.link);
   }
 }
 
@@ -1165,7 +1184,8 @@ class UpdateDecisionContribution extends ArtifactTool<typeof submissions.update_
 
   run(ctx: ToolContext, input: Submission<"update_decision_contribution">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).connectDecision(input.decision_id, input.link, input.contribution_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.connectDecision(input.decision_id, input.link, input.contribution_id);
   }
 }
 
@@ -1177,7 +1197,8 @@ class RemoveDecisionContribution extends ArtifactTool<typeof submissions.remove_
 
   run(ctx: ToolContext, input: Submission<"remove_decision_contribution">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).unlinkDecision(input.decision_id, input.contribution_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.unlinkDecision(input.decision_id, input.contribution_id);
   }
 }
 
@@ -1189,7 +1210,8 @@ class AddFileContribution extends ArtifactTool<typeof submissions.add_file_contr
 
   run(ctx: ToolContext, input: Submission<"add_file_contribution">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).connectFile(input.file_id, input.link);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.connectFile(input.file_id, input.link);
   }
 }
 
@@ -1201,7 +1223,8 @@ class UpdateFileContribution extends ArtifactTool<typeof submissions.update_file
 
   run(ctx: ToolContext, input: Submission<"update_file_contribution">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).connectFile(input.file_id, input.link, input.contribution_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.connectFile(input.file_id, input.link, input.contribution_id);
   }
 }
 
@@ -1213,7 +1236,8 @@ class RemoveFileContribution extends ArtifactTool<typeof submissions.remove_file
 
   run(ctx: ToolContext, input: Submission<"remove_file_contribution">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).unlinkFile(input.file_id, input.contribution_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.unlinkFile(input.file_id, input.contribution_id);
   }
 }
 
@@ -1225,7 +1249,8 @@ class SetApproval extends ArtifactTool<typeof submissions.set_approval> {
 
   run(ctx: ToolContext, input: Submission<"set_approval">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).approve(ctx, input);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.approve(ctx, input);
   }
 }
 
@@ -1235,10 +1260,14 @@ class SetDecisionFinding extends ArtifactTool<typeof submissions.set_decision_fi
   readonly description = new Instruction("questionnaire.set_decision_finding",
     "Record one architectural examination dimension or attention_required. Use null for absent findings.");
 
-  override available(ctx: Context) { return Questionnaire.from(ctx).canExamine(ctx, "decision"); }
+  override available(ctx: Context) {
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.canExamine(ctx, "decision");
+  }
   run(ctx: ToolContext, input: Submission<"set_decision_finding">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).architecturalFinding(ctx, input);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.architecturalFinding(ctx, input);
   }
 }
 
@@ -1248,10 +1277,14 @@ class AddAffectedRequirement extends ArtifactTool<typeof submissions.add_affecte
   readonly description = new Instruction("questionnaire.add_affected_requirement",
     "Add one direct or Open Decision origin requirement to the necessity finding.");
 
-  override available(ctx: Context) { return Questionnaire.from(ctx).canExamine(ctx, "decision"); }
+  override available(ctx: Context) {
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.canExamine(ctx, "decision");
+  }
   run(ctx: ToolContext, input: Submission<"add_affected_requirement">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).affected(ctx, input, true);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.affected(ctx, input, true);
   }
 }
 
@@ -1261,10 +1294,14 @@ class RemoveAffectedRequirement extends ArtifactTool<typeof submissions.remove_a
   readonly description = new Instruction("questionnaire.remove_affected_requirement",
     "Remove one affected requirement from the necessity finding.");
 
-  override available(ctx: Context) { return Questionnaire.from(ctx).canExamine(ctx, "decision"); }
+  override available(ctx: Context) {
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.canExamine(ctx, "decision");
+  }
   run(ctx: ToolContext, input: Submission<"remove_affected_requirement">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).affected(ctx, input, false);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.affected(ctx, input, false);
   }
 }
 
@@ -1274,10 +1311,14 @@ class FinishDecision extends ArtifactTool<typeof submissions.finish_decision> {
   readonly description = new Instruction("questionnaire.finish_decision",
     "Validate and finish the architectural examination without approving the decision.");
 
-  override available(ctx: Context) { return Questionnaire.from(ctx).canExamine(ctx, "decision"); }
+  override available(ctx: Context) {
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.canExamine(ctx, "decision");
+  }
   run(ctx: ToolContext, input: Submission<"finish_decision">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).finishDecision(ctx, input.decision_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.finishDecision(ctx, input.decision_id);
   }
 }
 
@@ -1287,10 +1328,14 @@ class SetFileFinding extends ArtifactTool<typeof submissions.set_file_finding> {
   readonly description = new Instruction("questionnaire.set_file_finding",
     "Record one file examination dimension or attention_required. Use null for absent findings.");
 
-  override available(ctx: Context) { return Questionnaire.from(ctx).canExamine(ctx, "file"); }
+  override available(ctx: Context) {
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.canExamine(ctx, "file");
+  }
   run(ctx: ToolContext, input: Submission<"set_file_finding">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).fileFinding(ctx, input);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.fileFinding(ctx, input);
   }
 }
 
@@ -1300,10 +1345,14 @@ class AssessFileContribution extends ArtifactTool<typeof submissions.assess_file
   readonly description = new Instruction("questionnaire.assess_file_contribution",
     "Assess one contribution by contribution_id. Preserve its assessment ID on revision.");
 
-  override available(ctx: Context) { return Questionnaire.from(ctx).canExamine(ctx, "file"); }
+  override available(ctx: Context) {
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.canExamine(ctx, "file");
+  }
   run(ctx: ToolContext, input: Submission<"assess_file_contribution">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).assess(ctx, input);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.assess(ctx, input);
   }
 }
 
@@ -1313,9 +1362,13 @@ class FinishFile extends ArtifactTool<typeof submissions.finish_file> {
   readonly description = new Instruction("questionnaire.finish_file",
     "Validate and finish the file examination without approving the file operation.");
 
-  override available(ctx: Context) { return Questionnaire.from(ctx).canExamine(ctx, "file"); }
+  override available(ctx: Context) {
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.canExamine(ctx, "file");
+  }
   run(ctx: ToolContext, input: Submission<"finish_file">) {
     Questionnaire.validate(this, input);
-    return Questionnaire.from(ctx).finishFile(ctx, input.file_id);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.finishFile(ctx, input.file_id);
   }
 }
