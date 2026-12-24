@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import { Step, type Context, type Observation, type StepContext, type ToolCall } from "../../../../api.ts";
+import { OwnerAction, Step, type Context, type Observation, type StepContext, type ToolCall } from "../../../../api.ts";
 import { Coding } from "../identity.ts";
 import { Worktree, type Baseline, type Change } from "../git.ts";
 import { DeviationHistory } from "../artifacts/deviation-history.ts";
@@ -8,7 +8,7 @@ import { ImplementationPlan } from "../artifacts/plan.ts";
 import type { ReviewReport } from "../artifacts/review-report.ts";
 import { Instruction } from "../prompts/instruction.ts";
 import { ImplementationText } from "../prompts/implementation.ts";
-import { Advance, ReturnTo, Tools } from "./controls.ts";
+import { ReturnTo, Tools } from "./controls.ts";
 
 export interface Work { baselines: Baseline[] }
 
@@ -55,17 +55,20 @@ class Monitor {
   }
 }
 
-class FinishImplementation extends Advance {
+class FinishImplementation extends OwnerAction<Work> {
+  readonly label = "Advance";
+  override readonly announceMessage = true;
   private readonly monitor: Monitor;
   constructor(monitor: Monitor) { super(); this.monitor = monitor; }
 
-  protected async issues(ctx: StepContext<Work>) {
+  async run(ctx: StepContext<Work>) {
     const missing = await this.monitor.inspect(ctx, "advance");
     const incomplete = ImplementationPlan.from(ctx).incomplete();
     const errors = missing.map(file => file.id + ": missing " + this.monitor.describe(file));
     if (incomplete.length) errors.unshift("Incomplete steps: " + incomplete.join(", "));
     if (this.monitor.pending(ctx)) errors.push(this.monitor.message(ctx));
-    return errors;
+    if (errors.length) return "FOREMAN — Cannot advance\n\n" + errors.join("\n");
+    ctx.complete();
   }
 }
 

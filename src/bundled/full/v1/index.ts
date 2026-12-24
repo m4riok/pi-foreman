@@ -1,11 +1,23 @@
 import { TaskType, type Package, type Registration } from "../../../api.ts";
 import { Coding } from "./identity.ts";
 import { Planning, ImplementationPhase, ForemanReview } from "./phases/coding.ts";
-import { Discussion, Requirements, OpenDecisions, ScopeReview, Architecture, Files, ProposalReview } from "./steps/planning.ts";
-import { ArchitecturalJustification, FileJustification } from "./steps/justification.ts";
-import { ProductRequirements, DraftPlan, DeliverablesReview } from "./steps/deliverables.ts";
+import { Discussion } from "./steps/discussion.ts";
+import { Requirements } from "./steps/requirements.ts";
+import { OpenDecisions } from "./steps/open-decisions.ts";
+import { ScopeReview } from "./steps/scope-review.ts";
+import { Architecture } from "./steps/architecture.ts";
+import { Files } from "./steps/files.ts";
+import { ArchitecturalJustification } from "./steps/architectural-justification.ts";
+import { FileJustification } from "./steps/file-justification.ts";
+import { ProposalReview } from "./steps/proposal-review.ts";
+import { ProductRequirements } from "./steps/product-requirements.ts";
+import { DraftPlan } from "./steps/implementation-plan.ts";
+import { DeliverablesReview } from "./steps/deliverables-review.ts";
 import { Implementation, type Work } from "./steps/implementation.ts";
-import { FreeReview, SequentialReview, TargetedReview, ReviewAssessment } from "./steps/review.ts";
+import { FreeReview } from "./steps/free-review.ts";
+import { SequentialReview } from "./steps/sequential-review.ts";
+import { TargetedReview } from "./steps/targeted-review.ts";
+import { ReviewAssessment } from "./steps/review-assessment.ts";
 
 class CodingTask extends TaskType<Work> {
   readonly name = Coding.name;

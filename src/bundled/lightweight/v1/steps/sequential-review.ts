@@ -1,0 +1,81 @@
+import { OwnerAction, Step, type Context, type StepContext, type Usage } from "../../../../api.ts";
+import { Questionnaire } from "../artifacts/questionnaire.ts";
+import { ImplementationPlan } from "../artifacts/plan.ts";
+import { ReviewReport, kinds, strategies } from "../artifacts/review-report.ts";
+import { ReviewText } from "../prompts/review.ts";
+import { Instruction } from "../prompts/instruction.ts";
+import { Tools } from "./controls.ts";
+
+class ContinueReview extends OwnerAction {
+  readonly label = "Continue review";
+  private readonly step: SequentialReview;
+
+  constructor(step: SequentialReview) { super(); this.step = step; }
+  run(ctx: StepContext) { return this.step.resume(ctx); }
+}
+
+export class SequentialReview extends Step {
+  readonly name = strategies.sequential;
+  readonly description = ReviewText.sequential;
+  readonly guidance = new Instruction("review.sequential.guidance", ReviewText.guidance);
+  readonly actions = { resume_review: new ContinueReview(this) };
+  readonly usage: Usage = {
+    questionnaire: { scopes: ["READ"] }, prd: { scopes: ["READ"] }, plan: { scopes: ["READ"] },
+    scratchpad: {}, review: { scopes: ["WRITE"] }, "deviation-history": { scopes: ["READ"] },
+  };
+  private readonly assignment = new Instruction("review.sequential.assignment", this.description);
+  private readonly followUp = new Instruction("review.sequential.followUp", ReviewText.followUp);
+
+  async enter(ctx: StepContext) {
+    const report = ReviewReport.from(ctx);
+    await report.begin(this.plan(ctx));
+    await this.review(ctx, report);
+    ctx.complete();
+  }
+
+  async resume(ctx: StepContext) {
+    await this.review(ctx, ReviewReport.from(ctx));
+    ctx.complete();
+  }
+
+  private async review(ctx: StepContext, report: ReviewReport) {
+    if (!report.pending.length) return;
+    const request = {
+      assigned: report.pending[0],
+      material: { ...Questionnaire.from(ctx).book, plan: this.plan(ctx) },
+      prd: ctx.artifacts.find("prd")?.content,
+      scratchpad: ctx.artifacts.find("scratchpad")?.content,
+      deviations: ctx.artifacts.find("deviation-history")?.content,
+      previous: report.previous(ctx.task.position[1]),
+    };
+    const tools = [...Tools.reading, "foreman_review_finish", "foreman_scratchpad_read",
+      "foreman_questionnaire_read", "foreman_plan_read"];
+    if (ctx.artifacts.find("prd")) tools.push("foreman_prd_read");
+    for (const kind of kinds) tools.push("foreman_review_" + ReviewReport.tool(kind));
+
+    const conversation = ctx.isolated({ tools });
+    try {
+      this.assignment.dynamic = [ctx.task.title, ctx.task.description, JSON.stringify(request, null, 2)].join("\n\n");
+      await conversation.send(this.assignment);
+      while (report.pending.length) {
+        this.followUp.dynamic = JSON.stringify(report.pending[0], null, 2);
+        await conversation.send(this.followUp);
+      }
+    } finally {
+      await conversation.dispose();
+    }
+  }
+
+  private plan(ctx: Context) {
+    const plan = ImplementationPlan.from(ctx).content;
+    if (!plan) throw new Error("Missing implementation plan");
+    return plan;
+  }
+
+  selection() { return Tools.reading; }
+
+  async observe(ctx: Context) {
+    for (const name of Object.keys(this.usage)) await ctx.artifacts.find(name)?.read();
+    ReviewReport.from(ctx).strategy = "sequential";
+  }
+}

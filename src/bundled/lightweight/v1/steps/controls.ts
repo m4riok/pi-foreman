@@ -21,23 +21,6 @@ export class ReturnTo extends OwnerAction {
   run(ctx: StepContext) { ctx.routeTo!(this.destination, true); }
 }
 
-export abstract class Advance extends OwnerAction {
-  readonly label: string = "Advance";
-  override readonly announceMessage = true;
-  protected readonly correction: string = "";
-  protected abstract issues(ctx: StepContext): string[] | Promise<string[]>;
-
-  async run(ctx: StepContext) {
-    const issues = await this.issues(ctx);
-    if (issues.length) return "FOREMAN — Cannot advance\n\n" + issues.join("\n") + this.correction;
-    ctx.complete();
-  }
-}
-
-export abstract class ApproveDraft extends Advance {
-  protected override readonly correction = "\n\nResolve the outstanding issues or select Amend.";
-}
-
 export class Finish extends OwnerAction {
   readonly label: string;
   constructor(label: string) { super(); this.label = label; }
