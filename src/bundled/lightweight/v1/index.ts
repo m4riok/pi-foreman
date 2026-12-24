@@ -28,7 +28,7 @@ class Lightweight implements Package {
     initial(): Work { return { baselines: [] }; },
     read: `SELECT VALUE work FROM ONLY type::record('${this.table}', $task);`,
     write: `UPSERT type::record('${this.table}', $task) SET work = $data;`,
-    delete: `DELETE type::record('${this.table}', $task); DELETE documents WHERE id[0] = $task;`,
+    delete: `DELETE type::record('${this.table}', $task);`,
   };
 
   register(api: Registration) {

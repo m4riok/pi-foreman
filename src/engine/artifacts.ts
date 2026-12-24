@@ -112,6 +112,10 @@ export class TaskArtifacts {
     }
   }
 
+  async delete() {
+    for (const artifact of this.instances.values()) await artifact.delete();
+  }
+
   resetTools() {
     for (const artifact of this.instances.values()) artifact.resetTools();
   }

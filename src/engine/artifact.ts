@@ -67,6 +67,8 @@ export abstract class Artifact {
   }
 
   abstract read(): Promise<void>;
+  /** Remove this task's persisted artifact data without relying on a prior read(). */
+  abstract delete(): Promise<void>;
   abstract readonly content: string | object | undefined;
 
   enabled(name: string) { return this.availability.includes(name); }

@@ -1,13 +1,15 @@
 import { RecordId, type Surreal } from "surrealdb";
 import type { Package, Workflow } from "../api.ts";
+import { TaskArtifacts } from "../engine/artifacts.ts";
 import type { Catalog } from "../engine/catalog.ts";
 import { WorkflowStore } from "../engine/configurations.ts";
 import type { TaskRecord } from "../engine/task.ts";
 import { Settings } from "../settings.ts";
+import { Database } from "./database.ts";
 import { PackageSchema } from "./schema.ts";
 import { PackageState } from "./task-data.ts";
 
-type Binding = Pick<TaskRecord, "type" | "workflow" | "owners" | "position" | "question"> & { key: string };
+type Binding = Pick<TaskRecord, "type" | "workflow" | "owners" | "position" | "question"> & { key: string; references: string };
 
 /** Compute the effect of removing a provider once per affected workflow. */
 class RevisedWorkflow {
@@ -73,7 +75,7 @@ export class Removal {
   async commit(db: Surreal) {
     const workflows = await new WorkflowStore(db, this.catalog).all();
     for (const entry of workflows.values()) this.includeWorkflow(entry.workflow);
-    const [tasks] = await db.query<[Binding[]]>("SELECT key, type, workflow, owners, position, question FROM task");
+    const [tasks] = await db.query<[Binding[]]>("SELECT key, type, workflow, owners, position, question, references FROM task");
     for (const task of tasks) this.includeTask(task);
 
     const { id: owner, name } = this.pkg;
@@ -83,24 +85,28 @@ export class Removal {
     }));
     const deleted = this.deleted.map(({ key }) => ({ key, record: new RecordId("task", key) }));
     const cleanups = this.deleted.map((task, index) => this.cleanup(task, index));
-    await db.query(`BEGIN TRANSACTION;
-      ${cleanups.join("\n")}
-      DELETE configuration WHERE owner = $owner OR id IN $discarded;
-      FOR $item IN $revisions {
-        UPDATE $item.record SET active = false, definition = $item.definition, notice = $notice;
-      };
-      FOR $move IN $moves {
-        UPDATE $move.record SET position = $move.position, waiting = NONE, repeating = NONE, reenter = true;
-      };
-      UPDATE task SET position = [], repeating = NONE WHERE id IN $ended;
-      UPDATE task SET owners -= $owner WHERE $owner IN owners;
-      UPSERT settings:preferences SET prefs = $prefs;
-      ${new PackageSchema(owner).uninstall(this.pkg)}
-      DELETE $installation;
-      COMMIT TRANSACTION;`, {
-      owner, prefs, deleted, revisions, discarded: this.discarded, moves: this.moves, ended: this.ended,
-      installation: new RecordId("installation", owner),
-      notice: `Deactivated because uninstalling ${name} removed steps. Review the workflow and reactivate it manually.`,
+    await Database.transaction(db, async (tx, query) => {
+      for (const { key: id, references } of this.deleted) {
+        await new TaskArtifacts(this.catalog, { id, references: JSON.parse(references) }, query).delete();
+      }
+      await tx.query(`
+        ${cleanups.join("\n")}
+        DELETE configuration WHERE owner = $owner OR id IN $discarded;
+        FOR $item IN $revisions {
+          UPDATE $item.record SET active = false, definition = $item.definition, notice = $notice;
+        };
+        FOR $move IN $moves {
+          UPDATE $move.record SET position = $move.position, waiting = NONE, repeating = NONE, reenter = true;
+        };
+        UPDATE task SET position = [], repeating = NONE WHERE id IN $ended;
+        UPDATE task SET owners -= $owner WHERE $owner IN owners;
+        UPSERT settings:preferences SET prefs = $prefs;
+        ${new PackageSchema(owner).uninstall(this.pkg)}
+        DELETE $installation;`, {
+        owner, prefs, deleted, revisions, discarded: this.discarded, moves: this.moves, ended: this.ended,
+        installation: new RecordId("installation", owner),
+        notice: `Deactivated because uninstalling ${name} removed steps. Review the workflow and reactivate it manually.`,
+      });
     });
   }
 }

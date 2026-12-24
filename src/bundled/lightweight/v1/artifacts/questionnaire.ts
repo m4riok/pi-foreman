@@ -203,6 +203,10 @@ export class Questionnaire extends Artifact {
     this.affectedIds.clear();
   }
 
+  async delete() {
+    await this.query("DELETE type::record('documents', [$task, $name])", { task: this.task, name: this.id });
+  }
+
   private async commit(result: string) {
     await this.query("UPSERT type::record('documents', [$task, $name]) SET body = $body",
       { task: this.task, name: this.id, body: this.ledger });

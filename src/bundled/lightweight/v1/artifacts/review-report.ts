@@ -153,6 +153,10 @@ export class ReviewReport extends Artifact {
     this.data = report ?? { items: [], pending: [], sequence: { E: 0, A: 0, X: 0 } };
   }
 
+  async delete() {
+    await this.query("DELETE type::record('documents', [$task, $name])", { task: this.task, name: this.id });
+  }
+
   private async persist() {
     await this.query("UPSERT type::record('documents', [$task, $name]) SET body = $body",
       { task: this.task, name: this.id, body: this.data });

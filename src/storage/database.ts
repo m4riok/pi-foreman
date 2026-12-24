@@ -3,7 +3,8 @@ import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { NodeEngine } from "@surrealdb/node";
-import { Surreal, type ConnectionState } from "surrealdb";
+import { Surreal, type ConnectionState, type SurrealQueryable, type SurrealTransaction } from "surrealdb";
+import type { Query } from "../engine/artifacts.ts";
 import { StoreLock } from "./lock.ts";
 import { CoreSchema, PackageSchema } from "./schema.ts";
 
@@ -60,10 +61,23 @@ export class Database {
     });
   }
 
+  private static async scoped<T extends unknown[]>(db: SurrealQueryable, owner: string, sql: string, params?: Record<string, unknown>) {
+    const result = await db.query(new PackageSchema(owner).within(sql), params);
+    return result.slice(1, -1) as T;
+  }
+
   /** A long-lived artifact receives this capability, never the transient client. */
-  readonly query = <T extends unknown[]>(owner: string, sql: string, params?: Record<string, unknown>) =>
-    this.access(async db => {
-      const result = await db.query(new PackageSchema(owner).within(sql), params);
-      return result.slice(1, -1) as T;
-    });
+  readonly query: Query = (owner, sql, params) => this.access(db => Database.scoped(db, owner, sql, params));
+
+  /** Artifact hooks and the core statements that delete their tasks share one transaction. */
+  static async transaction(db: Surreal, operation: (tx: SurrealTransaction, query: Query) => Promise<void>) {
+    const tx = await db.beginTransaction();
+    try {
+      await operation(tx, (owner, sql, params) => Database.scoped(tx, owner, sql, params));
+    } catch (error) {
+      await tx.cancel();
+      throw error;
+    }
+    await tx.commit();
+  }
 }

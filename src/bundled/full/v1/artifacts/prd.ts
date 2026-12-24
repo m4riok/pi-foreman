@@ -29,6 +29,10 @@ export class Prd extends Artifact {
       "SELECT VALUE body FROM ONLY type::record('documents', [$task, $name])", { task: this.task, name: this.id });
   }
 
+  async delete() {
+    await this.query("DELETE type::record('documents', [$task, $name])", { task: this.task, name: this.id });
+  }
+
   async write(markdown: string) {
     if (!markdown.trim()) throw new Error("Missing PRD");
     await this.query("UPSERT type::record('documents', [$task, $name]) SET body = $body",

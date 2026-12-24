@@ -33,6 +33,10 @@ export class Scratchpad extends Artifact {
     this.content = notes ?? "";
   }
 
+  async delete() {
+    await this.query("DELETE type::record('documents', [$task, $name])", { task: this.task, name: this.id });
+  }
+
   async revise(change: Change) {
     const body = change.action === "append" ? this.content + change.text : this.replace(change.match, change.text);
     await this.query("UPSERT type::record('documents', [$task, $name]) SET body = $body",

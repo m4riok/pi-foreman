@@ -1,7 +1,9 @@
 import { RecordId, type Surreal } from "surrealdb";
+import { TaskArtifacts } from "../engine/artifacts.ts";
 import type { Catalog } from "../engine/catalog.ts";
 import { WorkflowStore } from "../engine/configurations.ts";
 import { Task, type Maintenance, type TaskRecord } from "../engine/task.ts";
+import { Database } from "./database.ts";
 import { PackageState } from "./task-data.ts";
 
 interface TaskRow extends Omit<TaskRecord, "id"> {
@@ -120,8 +122,9 @@ export class TaskStore {
     const task = await this.get(id);
     if (action === "DELETE") {
       const cleanup = PackageState.cleanup(this.catalog, task.owners);
-      await this.db.query(`BEGIN TRANSACTION; ${cleanup} DELETE $record; COMMIT TRANSACTION;`, {
-        task: id, record: this.key(id),
+      await Database.transaction(this.db, async (tx, query) => {
+        await new TaskArtifacts(this.catalog, task, query).delete();
+        await tx.query(`${cleanup} DELETE $record;`, { task: id, record: this.key(id) });
       });
       return;
     }
