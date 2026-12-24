@@ -1,0 +1,513 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile, unlink } from "node:fs/promises";
+import { Catalog } from "../src/engine/catalog.ts";
+import { PackageDirectory } from "../src/engine/discovery.ts";
+import { Database } from "../src/storage/database.ts";
+import { TaskStore } from "../src/storage/tasks.ts";
+import { TaskArtifacts } from "../src/engine/artifacts.ts";
+import { PackageManager } from "../src/engine/packages.ts";
+import { Settings } from "../src/settings.ts";
+import { Position } from "../src/engine/position.ts";
+import { TaskInspection } from "../src/engine/inspection.ts";
+import { WorkflowExecution } from "../src/engine/execution.ts";
+import { ToolSelection } from "../src/pi/tools.ts";
+import { test } from "node:test";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { initTheme } from "@earendil-works/pi-coding-agent";
+
+const dimensions = {
+  file_implementation: ["operation", "declared_change"],
+  file_scope: [
+    "undeclared_mechanisms",
+    "additional_behavior",
+    "unauthorized_assumptions",
+    "unrelated_changes",
+    "excessive_implementation",
+  ],
+  requirement: ["fulfillment", "observable_behavior", "owner_intent"],
+  open_decision: ["resolution_fidelity", "unauthorized_reinterpretation"],
+  architectural_decision: ["mechanism", "operation", "effects"],
+  plan_step: ["completion", "instruction_adherence", "verification"],
+  overall_scope: ["undeclared_files", "cross_cutting_behavior", "unattributed_scope_expansion"],
+};
+
+const good = { assessment: "As requested", status: "PASS", discrepancies: null };
+const bad = { assessment: "Outside", status: "FAIL", discrepancies: "Unexpected" };
+const partial = { assessment: "Part", status: "PARTIAL", discrepancies: "Missing" };
+const evidence = { quote: "Build a tool" };
+const requirement = { statement: "Build", source: evidence };
+const decisionFinding = [
+  { necessity: { omission_consequence: "No output" } },
+  { existing_capabilities: { investigation: "I", available: null, limitation: null } },
+  { simpler_alternative: { investigation: "I", alternative: null, assessment: null } },
+  { scope_compliance: { additional_behavior: null, assumptions: null } },
+  { implementation_coverage: { assessment: "A" } },
+  { undeclared_mechanisms: { assessment: "B" } },
+  { attention_required: "Ask owner" },
+];
+const fileFinding = [
+  { placement: { assessment: "yes" } },
+  { proportionality: { investigation: "I", excess: null, simpler_alternative: null } },
+  { scope_compliance: { additional_changes: null } },
+  {
+    existing_functionality: {
+      investigation: "I",
+      affected_consumers: null,
+      behavior_to_preserve: null,
+      potential_regressions: null,
+    },
+  },
+  { attention_required: null },
+];
+
+for (const owner of ["full", "lightweight"])
+  for (const mixed of [false, true]) {
+    test(
+      owner + " v1: " + (mixed ? "imported steps with local phase artifacts" : "standalone workflow"),
+      async (t) => {
+        const root = await mkdtemp(join(tmpdir(), "foreman-bundles-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const catalog = await PackageDirectory.catalog(root);
+        const db = new Database(root);
+        await db.access((conn) => exerciseWorkflow({ root, catalog, db, conn, owner, mixed }));
+      },
+    );
+  }
+
+async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
+  const packages = new PackageManager(catalog);
+  const selection = new ToolSelection({ pi: {} });
+  for (const pkg of catalog.packages.values()) if (mixed || pkg.id === owner) await packages.install(conn, pkg);
+  const settings = await Settings.load(conn, catalog);
+  const store = new TaskStore(conn, catalog, "project");
+  const full = owner === "full",
+    prefix = owner + "@1/",
+    foreign = full ? "lightweight@1/" : "full@1/";
+  const tree = root + "/" + owner + mixed;
+  await mkdir(tree);
+  execFileSync("git", ["init", "-q", tree]);
+  const env = {
+    settings,
+    cwd: tree,
+    tree,
+    query: db.query,
+    activeTools: [],
+    userMessages() {
+      return ["Build  a tool now", "approved"];
+    },
+    toolSource() {
+      return undefined;
+    },
+  };
+  const entry = (await store.workflows.all()).get(prefix + "coding");
+  const flow = mixed ? entry.workflow.copy("combination") : entry.workflow;
+  if (mixed) {
+    // Import routing destinations together with the actions that target them.
+    const imports = new Set([
+      "discussion",
+      "requirements",
+      "architecture",
+      "decisions",
+      "proposal-review",
+      "implementation",
+      "sequential-review",
+      "free-review",
+      "review-assessment",
+    ]);
+    for (const phase of flow.phases)
+      phase.steps = phase.steps.map((entry) => {
+        const key = entry.step.split("/")[1];
+        return imports.has(key) ? flow.occurrence(catalog, foreign + key) : entry;
+      });
+    await store.workflows.save(flow, true);
+  } else await store.workflows.activate(flow.id, true);
+  let task = await store.create(flow.id, "Example", "Build a tool");
+  const joinTask = () =>
+    new Position({ artifacts: new TaskArtifacts(catalog, task, db.query), env, task, catalog }, flow);
+  let p = joinTask();
+  assert.equal(task.references.artifacts.questionnaire.owner, owner);
+  assert.equal(task.references.artifacts.review.owner, owner);
+  assert.equal(task.references.artifacts["deviation-history"].owner, mixed ? foreign.split("@")[0] : owner);
+  let sessions = 0,
+    disposed = 0,
+    decisionSends = 0,
+    reviewFollowUps = 0;
+  const name = () => p.step?.id.split("/")[1];
+  const see = (n) => selection.specifications(p).has(n);
+  const call = async (n, input = {}, isolated = false) => {
+    await p.observe("refresh");
+    assert(selection.specifications(p, isolated).has(n), n + " not available at " + name());
+    const e = new WorkflowExecution(p);
+    await e.tool({ name: n, input });
+    await store.save(task);
+    if (e.destination) p = e.destination;
+    return e.message;
+  };
+  const q = (op, input) => call("foreman_questionnaire_" + op, input);
+  const plan = (op, input) => call("foreman_plan_" + op, input);
+  const approve = (id) => q("set_approval", { id, approval: "APPROVED" });
+  const advance = () => call("foreman_advance");
+  const action = async (key) => {
+    await p.observe("refresh");
+    const e = new WorkflowExecution(p);
+    await e.owner(convo, key, {});
+    await store.save(task);
+    if (e.destination) p = e.destination;
+    return e.message;
+  };
+  const onEntry = async (expected) => {
+    assert.equal(name(), expected);
+    task.entered();
+    await p.observe("entry");
+    await store.save(task);
+    const e = new WorkflowExecution(p);
+    await e.enter(convo);
+    await store.save(task);
+    if (e.destination) p = e.destination;
+  };
+  const convo = {
+    free() {},
+    controlled() {
+      return {
+        async send(prompt) {
+          assert(settings.render(prompt).trim());
+          if (name() === "decisions") assert(prompt.dynamic.includes("D001"));
+          if (name() === "declarations") assert(prompt.dynamic.includes("F001"));
+          if (name() === "decisions" && ++decisionSends === 1) return;
+          if (name() === "decisions") {
+            for (const finding of decisionFinding) await q("set_decision_finding", { decision_id: "D001", finding });
+            await q("add_affected_requirement", { decision_id: "D001", requirement_id: "R001" });
+            assert.match(await q("finish_decision", { decision_id: "D001" }), /ATTENTION/);
+          }
+          if (name() === "declarations") {
+            for (const finding of fileFinding) await q("set_file_finding", { file_id: "F001", finding });
+            await assert.rejects(q("finish_file", { file_id: "F001" }), /missing assessment/);
+            for (const contribution_id of ["C003", "C004"])
+              await q("assess_file_contribution", {
+                file_id: "F001",
+                contribution_id,
+                assessment: "needed",
+                discrepancies: null,
+              });
+            await q("finish_file", { file_id: "F001" });
+          }
+        },
+      };
+    },
+    isolated({ tools }) {
+      const report = p.context.artifacts.get("review");
+      const target = name() === "targeted-review",
+        sequential = name() === "sequential-review";
+      sessions++;
+      assert(!tools.includes("foreman_review_read"));
+      assert.equal(tools.filter((k) => k.startsWith("foreman_review_assess_")).length, target ? 1 : 7);
+      assert(![...selection.specifications(p).keys()].some((n) => n.startsWith("foreman_review_")));
+      let calls = 0;
+      return {
+        async dispose() {
+          disposed++;
+        },
+        async send(prompt) {
+          calls++;
+          assert(calls <= 8);
+          if (sessions === 1 && calls === 2) reviewFollowUps++;
+          assert(settings.render(prompt).trim());
+          if (calls === 1) {
+            const data = JSON.parse(prompt.dynamic.slice(prompt.dynamic.indexOf("{")));
+            if (mixed && sessions === 2) {
+              assert.deepEqual(
+                data.previous.map((item) => item.kind),
+                ["file_implementation", "file_scope"],
+              );
+              assert.equal(data.previous[1].input.investigation, "checked");
+              assert.equal(report.pending[0].kind, "file_scope");
+            } else assert.deepEqual(data.previous, []);
+            if (sessions === 1) return;
+          }
+          const { kind, id } = report.pending[0],
+            tool = "foreman_review_assess_" + kind;
+          assert(tools.includes(tool));
+          const edit = (edit) => call(tool, { id, edit }, true);
+          await edit({ investigation: "checked" });
+          if (mixed && sessions === 1 && kind === "file_scope") throw new Error("Review interrupted");
+          await assert.rejects(call("foreman_review_finish", { kind, id }, true), /missing/);
+          const ev = await edit({ add_evidence: { file: "hello.txt", reference: "L1", observation: "OK" } });
+          await edit({ update_evidence: { id: ev, file: "hello.txt", reference: "L2", observation: "OK" } });
+          for (const dimension of dimensions[kind])
+            await edit({
+              dimension,
+              assessment:
+                target && kind === "overall_scope" ? bad : sequential && kind === "requirement" ? partial : good,
+            });
+          if (kind === "file_implementation" || kind === "architectural_decision") {
+            for (const contribution_id of kind === "file_implementation" ? ["C003", "C004"] : ["C001", "C002"])
+              await edit({ contribution_id, assessment: good });
+          }
+          if (kind === "file_scope") {
+            const change_id = await edit({ add_change: { description: "new file", reference: "L1" } });
+            await edit({ change_id, authorization: good });
+            await assert.rejects(call("foreman_review_finish", { kind, id }, true), /no supporting/);
+            await edit({ change_id, link_operation: "F001" });
+          }
+          await call("foreman_review_finish", { kind, id }, true);
+        },
+      };
+    },
+  };
+
+  async function planning() {
+    await onEntry("discussion");
+    assert(!see("foreman_advance"));
+    assert(!see("foreman_questionnaire_create_requirement"));
+    await call("foreman_scratchpad_write", { action: "append", text: "Research" });
+    await call("foreman_scratchpad_write", { action: "replace", match: "Research", text: "Notes" });
+    await action("finish");
+    await onEntry("requirements");
+    assert.match(await advance(), /requirements/);
+    await assert.rejects(
+      q("create_requirement", { statement: "made up", source: { quote: "now approved" } }),
+      /Quote/,
+    );
+    assert.equal(await q("create_requirement", requirement), "R001");
+    await advance();
+    await onEntry("open-decisions");
+    assert.equal(
+      await q("create_open_decision", {
+        requirement_id: "R001",
+        question: "Which?",
+        ambiguity: "one of two",
+      }),
+      "O001",
+    );
+    await advance();
+    await onEntry("scope-review");
+    assert(!see("foreman_advance"));
+    assert.match(await action("finish"), /Cannot advance/);
+    await q("record_owner_answer", {
+      open_decision_id: "O001",
+      answer: "yes",
+      source: { quote: "approved" },
+    });
+    await approve("R001");
+    await approve("O001");
+    await action("finish");
+    await onEntry("architecture");
+    assert.equal(await q("create_architectural_decision", { mechanism: "m", operation: "o", effects: "e" }), "D001");
+    for (const link of [{ requirement_id: "R001" }, { open_decision_id: "O001" }])
+      await q("add_decision_contribution", { decision_id: "D001", link: { ...link, contribution: "tool" } });
+    await advance();
+    await onEntry("files");
+    await q("create_file_operation", { operation: "create", path: "hello.txt", change: "new" });
+    for (const contribution of ["first", "second"])
+      await q("add_file_contribution", { file_id: "F001", link: { decision_id: "D001", contribution } });
+    await advance();
+    await onEntry("decisions");
+    await advance();
+    await onEntry("declarations");
+    await advance();
+    await onEntry("proposal-review");
+    assert.match(await action("advance"), /Cannot advance/);
+    await approve("D001");
+    await approve("F001");
+    assert.equal(await action("advance"), undefined);
+    assert.equal(decisionSends, 2);
+  }
+
+  async function deliverables() {
+    if (full) {
+      await onEntry("prd");
+      assert(!see("foreman_questionnaire_set_approval"));
+      await call("foreman_prd_write", { markdown: "Requirements" });
+      await call("foreman_prd_edit", { match: "Requirements", text: "Specification" });
+      await advance();
+    }
+    await onEntry("plan");
+    assert(!see("foreman_plan_progress"));
+    assert(!see("foreman_questionnaire_update_requirement"));
+    assert(!see("foreman_prd_edit"));
+    await plan("set_overview", { overview: "Plan" });
+    const step_id = await plan("create_step", {
+      title: "Tool",
+      instructions: "Build",
+      verification: "Try it",
+    });
+    assert.equal(step_id, "S001");
+    assert.match(await advance(), /missing file operation/);
+    for (const reference of ["R001", "O001", "D001", "F001"]) await plan("add_reference", { step_id, reference });
+    await advance();
+    await onEntry("deliverables-review");
+    assert.equal(see("foreman_prd_edit"), full);
+    assert(see("foreman_plan_edit_step"));
+    await plan("edit_step", { step_id, field: "instructions", match: "Build", text: "Build it" });
+    await action("advance");
+    assert.equal(p.navigation.next, "Implementation");
+    await action("advance-phase");
+  }
+
+  async function implementation() {
+    await onEntry("implementation");
+    assert(!see("foreman_plan_edit_step"));
+    assert(!see("foreman_advance"));
+    assert(!see("foreman_review_read"));
+    assert.match(await action("advance"), /Incomplete steps/);
+    await plan("progress", { id: "S001", done: true });
+    await writeFile(tree + "/hello.txt", "OK");
+    await writeFile(tree + "/unapproved", "oops");
+    await p.observe("tick");
+    const h = p.context.artifacts.get("deviation-history");
+    assert.equal(h.pending.length, 1);
+    assert(p.step.value.deny(p.context, { name: "write", input: {} }));
+    assert(!p.step.value.deny(p.context, { name: "intercom", input: { action: "handover" } }));
+    assert(p.step.value.deny(p.context, { name: "intercom", input: { openProjectPaneIfMissing: true } }));
+    await call("foreman_deviation-history_acknowledge", {
+      id: h.pending[0].id,
+      response: "ACKNOWLEDGED",
+      explanation: "mistake",
+      action: "remove",
+    });
+    await unlink(tree + "/unapproved");
+    await action("advance");
+    assert.equal(p.navigation.next, "Foreman Review");
+    await action("advance-phase");
+  }
+
+  async function review() {
+    const first = full ? "sequential-review" : "free-review";
+    if (mixed) {
+      await assert.rejects(onEntry(first), /Review interrupted/);
+      assert.equal(disposed, 1);
+      task = await store.get(task.id);
+      p = joinTask();
+      await action("resume_review");
+    } else await onEntry(first);
+    if (full) await onEntry("targeted-review");
+    assert.equal(disposed, sessions);
+    assert.equal(sessions, (full ? 8 : 1) + Number(mixed));
+    assert.equal(reviewFollowUps, 1);
+    await onEntry("review-assessment");
+    assert(see("foreman_review_read"));
+    const result = JSON.parse(await call("foreman_review_read"));
+    assert.equal(result.items.length, 7);
+    assert.equal(result.verdict, full ? "FAIL" : "PASS");
+    assert.equal(result.items[0].contributions.length, full ? 2 : 1);
+    if (full) assert(result.items.at(-1).dimensions.every((d) => d.disagreement));
+    assert.deepEqual(
+      result.items.map((item) => item.kind),
+      Object.keys(dimensions),
+    );
+    if (full) assert.equal(result.items.find((item) => item.kind === "requirement").verdict, "PARTIAL");
+  }
+
+  async function inspection() {
+    const taskView = await new TaskInspection(catalog, await store.get(task.id), env).contents();
+    assert.equal(taskView.pages.length, 1);
+    assert.equal(taskView.artifacts.length, full ? 5 : 4);
+    assert(taskView.artifacts.every((a) => a.content));
+    assert(taskView.pages[0].content.includes("ACKNOWLEDGED"));
+    initTheme("dark");
+    const theme = { fg: (_, value) => value, bold: (value) => value };
+    const render = (id) =>
+      taskView.artifacts
+        .find((a) => a.id === id)
+        .render(theme)
+        .render(100)
+        .join("\n");
+    assert.match(render("questionnaire"), /R001/);
+    const report = render("review");
+    assert.match(report, /Overall verdict/);
+    assert.match(report, /Contribution C004/);
+    if (full) assert.match(report, /Disagreement/);
+  }
+
+  async function amendment() {
+    await action("implementation");
+    await onEntry("implementation");
+    assert(see("foreman_review_read"));
+    await action("planning");
+    await onEntry("discussion");
+    assert(p.context.repeating);
+    assert(see("foreman_questionnaire_update_requirement"));
+    const question = {
+      open_decision_id: "O001",
+      requirement_id: "R001",
+      question: "Which?",
+      ambiguity: "one of two",
+    };
+    await q("update_open_decision", question);
+    assert.equal(p.context.artifacts.get("questionnaire").book.openDecisions[0].approval, "APPROVED");
+    assert.deepEqual(p.context.artifacts.get("plan").incomplete(), []);
+    await q("update_requirement", { ...requirement, requirement_id: "R001", statement: "Actually build it" });
+    const book = p.context.artifacts.get("questionnaire").book;
+    assert.equal(book.openDecisions[0].needsReview, true);
+    assert.equal(book.decisions[0].approval, "REEXAMINATION_REQUIRED");
+    assert.equal(book.files[0].status, "REEXAMINATION_REQUIRED");
+    assert.deepEqual(p.context.artifacts.get("plan").incomplete(), ["S001"]);
+    await assert.rejects(q("update_open_decision", question), /Reaffirm/);
+    await q("reaffirm_open_decision", { open_decision_id: "O001", reason: "Same alternatives" });
+    assert.equal(p.context.artifacts.get("questionnaire").book.openDecisions[0].reaffirmation, "Same alternatives");
+    await q("remove_requirement", { requirement_id: "R001" });
+    assert.equal(p.context.artifacts.get("questionnaire").content, undefined);
+  }
+
+  await planning();
+  await deliverables();
+  await implementation();
+  await review();
+  await inspection();
+  await amendment();
+}
+
+test("archived v1 tasks retain their guidance, artifacts and routing after a package upgrade", async t => {
+  const root = await mkdtemp(join(tmpdir(), "foreman-archives-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const db = new Database(root);
+  const original = await PackageDirectory.catalog(root);
+  const upgraded = new Catalog();
+  const tasks = new Map();
+  await db.access(async conn => {
+    async function discussion(catalog, task) {
+      const store = new TaskStore(conn, catalog, "project");
+      const { workflow } = (await store.workflows.all()).get(task.workflow);
+      const env = { settings: await Settings.load(conn, catalog), cwd: root, activeTools: [], query: db.query };
+      const artifacts = new TaskArtifacts(catalog, task, db.query);
+      const position = new Position({ catalog, task, env, artifacts }, workflow);
+      await position.observe("refresh");
+      return new WorkflowExecution(position);
+    }
+
+    const install = new PackageManager(original);
+    for (const [id, pkg] of original.packages) {
+      await install.install(conn, pkg);
+      const store = new TaskStore(conn, original, "project");
+      const workflow = id + "@1/coding";
+      await store.workflows.activate(workflow, true);
+      const task = await store.create(workflow, "Archive", "Keep this");
+      tasks.set(id, task.id);
+      const run = await discussion(original, task);
+      await run.tool({ name: "foreman_scratchpad_write", input: { action: "append", text: "From " + id } });
+      await store.save(task);
+
+      // A synthetic successor with no new contributions leaves v1 available only through the archive.
+      const successor = { ...pkg, version: 2, schema: { ...pkg.schema, migrations: { 2: "RETURN true;" } } };
+      const archive = await import(`../src/bundled/${id}/v1/index.ts`);
+      upgraded.discover(successor, [archive.default]);
+    }
+
+    const upgrade = new PackageManager(upgraded);
+    await upgrade.sync(conn);
+    assert.equal(upgraded.upgrades.length, 2);
+    for (const [id, pkg] of upgraded.packages) {
+      await upgrade.install(conn, pkg);
+      const task = await new TaskStore(conn, upgraded, "project").get(tasks.get(id));
+      const run = await discussion(upgraded, task);
+      assert.equal(run.position.step.source, "archive");
+      assert.match(run.position.mainGuidance, /Finish discussion/);
+      await run.tool({ name: "foreman_scratchpad_read", input: {} });
+      assert.equal(run.message, "From " + id);
+      await run.owner({ free() {} }, "finish", {});
+      assert.equal(run.destination.step.id, id + "@1/requirements");
+    }
+  });
+});
