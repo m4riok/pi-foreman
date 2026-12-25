@@ -48,7 +48,7 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
   const trace = [];
   modelRuntime.streamSimple = (m, { messages }) => {
     const call = responses[trace.length];
-    trace.push({ tools: getCurrentTools(messages).map(tool => tool.name), last: messages.at(-1) });
+    trace.push({ messages: structuredClone(messages), tools: getCurrentTools(messages).map(tool => tool.name), last: messages.at(-1) });
     const output = {
       role: "assistant", api: m.api, provider: m.provider, model: m.id, timestamp: Date.now(),
       content: call ? [{ type: "toolCall", id: "call" + trace.length, ...call }] : [{ type: "text", text: "OK" }],
@@ -103,6 +103,11 @@ test("Finish discussion starts Requirements; codemode records owner evidence bef
     assert(trace[0].tools.includes("foreman_questionnaire_create_requirement"));
     assert(!trace[3].tools.includes("foreman_questionnaire_create_requirement"));
     assert(trace[3].tools.includes("foreman_questionnaire_create_open_decision"));
+    const { getCurrentSystemPrompt } = await import("@earendil-works/pi-ai");
+    const requirements = trace[2].messages;
+    const decisions = trace[3].messages;
+    assert(getCurrentSystemPrompt(decisions).includes(start.system));
+    assert.deepEqual(decisions.slice(0, requirements.length), requirements);
     assert.equal(scope.context.artifacts.get("questionnaire").book.requirements[0].id, "R001");
     await host.disable(ctx);
     await host.pick(ctx, scope.task.id);
@@ -194,7 +199,9 @@ for (const boundary of [false, true]) {
       await session.sendCustomMessage({ customType: "test.start", content: "Start", display: false }, { triggerTurn: true });
       assert.match(pending, /Decision accepted.*current agent run finishes/);
       assert.doesNotMatch(pending, /Awaiting decision/);
-      assert.match(JSON.stringify(trace[1].last), /Original tool returned/);
+      const result = trace[1].messages.findLast(message => message.role !== "system");
+      assert.equal(result.role, "toolResult");
+      assert.match(JSON.stringify(result.content), /Original tool returned/);
       const final = await presented.promise;
       assert(final.task.finished);
       assert.deepEqual(events, ["approve", "returned", "settled", "enter", "settled"]);

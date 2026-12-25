@@ -161,7 +161,7 @@ export class PiConversations implements Conversations {
       extensionFactories: [pi => {
         pi.on("before_agent_start", event => {
           tools.refresh(pi);
-          return { systemPrompt: `${event.systemPrompt}\n\n${position.system}` };
+          event.systemPromptOptions.sections.foreman_guidance = position.system;
         });
         pi.on("tool_result", () => tools.refresh(pi));
         pi.on("tool_call", async event => {

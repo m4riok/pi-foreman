@@ -29,7 +29,7 @@ export class Foreman {
     pi.on("model_select", event => session.modelSelected(event.model));
     pi.on("before_agent_start", async (event, ctx) => {
       const position = await session.refresh(ctx);
-      if (position) return { systemPrompt: `${event.systemPrompt}\n\n${position.system}` };
+      if (position) event.systemPromptOptions.sections.foreman_guidance = position.system;
     });
     pi.on("tool_call", async (event, ctx) => {
       const reason = await session.preflight(ctx, { name: event.toolName, input: event.input });
