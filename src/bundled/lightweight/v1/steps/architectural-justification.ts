@@ -3,7 +3,7 @@ import type { Questionnaire } from "../artifacts/questionnaire.ts";
 
 export class ArchitecturalJustification extends Step {
   readonly name = "Architectural justification";
-  readonly description = "Examine each mechanism against owner evidence, existing capabilities, alternatives, scope and file operations. Flag concerns for owner review.";
+  readonly description = "Examine each mechanism against owner evidence, existing capabilities, alternatives, scope and file operations. Distinguish proposal defects from choices requiring owner judgment.";
   readonly routingId = "lightweight@1/decisions";
   readonly guidance = new TextPrompt(
     "Examine only the assigned item. Finish it explicitly. If another examination remains, end your reply and wait for its assignment. When none remain, call foreman_advance. Do not revise the proposal or start owner consultation.",
@@ -22,11 +22,12 @@ export class ArchitecturalJustification extends Step {
 Necessity: describe exactly what would go unfulfilled without this mechanism and why. Add affected requirements individually with foreman_questionnaire_add_affected_requirement, including origins of linked Open Decisions. Use foreman_questionnaire_remove_affected_requirement for obsolete references. If none would be affected, leave the list empty and flag the lack of necessity. Good practice or a problem introduced by the proposal is not an owner requirement.
 Existing capabilities: investigate the relevant platform, framework and repository. Describe what you checked, what is available and any specific limitation. If nothing applies, set available and limitation to null. If the capability suffices, use null for limitation.
 Simpler alternative: investigate whether less machinery could meet the requirement. Describe what you checked. Give the alternative and assess its trade-offs, or set both to null if none was found.
-Both investigations are mandatory even for trivial mechanisms. Reuse earlier research only when you explain how it applies. Never invent findings.
+Complete both investigations at a depth proportionate to the decision. For straightforward reuse, briefly identify the existing contract and why it fits. Investigate further where behavior, dependencies or trade-offs are consequential or uncertain. Reuse relevant findings with a brief explanation instead of repeating the investigation. Never invent findings.
 Scope compliance: identify additional behavior and assumptions beyond the owner's instructions. Use null separately for each absent finding.
 Implementation coverage: assess whether the linked file operations implement the entire mechanism. Identify missing work by file and decision ID.
-Undeclared mechanisms: separately assess what else those files introduce. Account for the other declared decisions sharing them before flagging anything as undeclared.
-Summarize all concerns for later owner discussion in attention_required, or use null if there are none. Do not reject, repair or pause for individual consultation. Examination is not approval.`,
+Undeclared mechanisms: check for distinct capabilities or behavior beyond the decisions sharing those files. Routine implementation details and repeated applications of a declared design are not missing decisions.
+Use attention_required only for a concrete proposal defect or an unresolved choice requiring owner judgment. Distinguish the two: if requirements, owner answers, standing instructions or existing contracts settle the issue, state the necessary correction, not a question. Flag unsupported scope, unnecessary mechanisms and real coverage gaps.
+Keep routine engineering observations in the relevant finding. Do not escalate routine coding or testing details, settled choices the proposal respects, or speculative edge cases. If several records share a problem, reference the underlying issue by ID and note only this decision's specific impact. Use null when no action is needed. Do not reject, repair or pause for individual consultation. Examination is not approval.`,
   ).register("lightweight.decisions.examine");
   private readonly followUp = new TextPrompt(
     "The following examination is unfinished. Continue your existing work, correct outstanding issues and call the corresponding finish tool.",

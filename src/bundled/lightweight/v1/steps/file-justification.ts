@@ -3,7 +3,7 @@ import type { Questionnaire } from "../artifacts/questionnaire.ts";
 
 export class FileJustification extends Step {
   readonly name = "File justification";
-  readonly description = "Assess every declared contribution, then examine placement, proportionality, scope and impact on existing functionality. Flag concerns for owner review.";
+  readonly description = "Assess every declared contribution, then examine placement, proportionality, scope and impact on existing functionality. Identify material corrections and unresolved choices.";
   readonly routingId = "lightweight@1/declarations";
   readonly guidance = new TextPrompt(
     "Examine only the assigned item. Finish it explicitly. If another examination remains, end your reply and wait for its assignment. When none remain, call foreman_advance. Do not revise the proposal or start owner consultation.",
@@ -24,7 +24,8 @@ Placement: explain how the location and organizational boundary fit the responsi
 Proportionality: investigate whether the implementation adds more machinery, abstraction or behavior than warranted by these contributions. Explain what you investigated, any excess and any simpler alternative that preserves code quality. Fewer files, lines or components do not by themselves mean simpler code.
 Scope compliance: independently identify changes beyond the linked architecture, including unrelated refactoring.
 Existing functionality: investigate actual consumers, contracts and dependencies. Explain what you checked, who is affected, behavior to preserve and credible potential regressions. Do not speculate about hypothetical callers.
-Both investigations are mandatory even when nothing is found. Summarize concerns for later owner discussion in attention_required, or use null if there are none. Do not reject, revise or interrupt for individual consultation. Examination is not approval.`,
+Complete both investigations. Keep routine edits brief: cite the relevant evidence and result. Give more detail where shared behavior, dependencies or credible regressions are involved. Do not demand a separate mechanism or a line-by-line implementation plan for ordinary edits.
+Use attention_required only when a file operation needs a concrete correction or an unresolved choice requires owner judgment. State the correction when existing instructions or contracts settle it. Routine coding and testing notes belong in the findings, not the attention summary. If a linked decision already identifies the issue, cite its ID and explain any distinct file impact rather than raising the same question again. Use null when no action is needed. Do not reject, revise or interrupt for individual consultation. Examination is not approval.`,
   ).register("lightweight.declarations.examine");
   private readonly followUp = new TextPrompt(
     "The following examination is unfinished. Continue your existing work, correct outstanding issues and call the corresponding finish tool.",
