@@ -1,4 +1,4 @@
-import { matchesKey, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { matchesKey, wrapTextWithAnsi, type Component, type OverlayOptions } from "@earendil-works/pi-tui";
 import type { Page } from "../api.ts";
 import type { Task, Maintenance } from "../engine/task.ts";
 import type { Display } from "./display.ts";
@@ -88,7 +88,6 @@ class TaskContents implements Component {
 }
 
 export class TaskView extends Popup<Selection | undefined> {
-  protected override get overlayWidth() { return 90; }
   private readonly inventory: TaskList;
   private readonly task: Task;
   private readonly artifacts: Page[];
@@ -98,6 +97,7 @@ export class TaskView extends Popup<Selection | undefined> {
   private viewport!: Viewport;
   private document?: Page;
   private raw = false;
+  private fullScreen = false;
   private reveal = true;
 
   constructor(inventory: TaskList, task: Task, artifacts: Page[], pages: Page[], prior?: Selection) {
@@ -107,6 +107,18 @@ export class TaskView extends Popup<Selection | undefined> {
     this.artifacts = artifacts;
     this.pages = pages;
     this.prior = prior;
+  }
+
+  private get viewingArtifact() { return !!this.document && this.menu.pages === this.menu.artifacts; }
+  protected override get sideBorders() { return !this.fullScreen; }
+
+  protected override get overlayOptions(): OverlayOptions {
+    // Pi keeps this options object for the lifetime of the overlay and reads it on each layout.
+    const view = this;
+    return {
+      get width() { return view.fullScreen ? "100%" as const : 90; },
+      get margin() { return view.fullScreen ? { top: 1, bottom: 1 } : 1; },
+    };
   }
 
   protected override mount() {
@@ -130,9 +142,11 @@ export class TaskView extends Popup<Selection | undefined> {
     if (matchesKey(data, "escape")) {
       if (!this.document) return this.done(undefined);
       this.document = undefined;
+      this.fullScreen = false;
       this.viewport = new Viewport(this.menu);
       this.reveal = true;
     } else if (this.document?.render && matchesKey(data, "r")) this.showPage(this.document, !this.raw);
+    else if (this.viewingArtifact && matchesKey(data, "f")) this.fullScreen = !this.fullScreen;
     else if (this.document || this.page(data)) this.viewport.move(this.direction(data), this.page(data));
     else if (matchesKey(data, "tab")) {
       this.menu.next();
@@ -163,7 +177,8 @@ export class TaskView extends Popup<Selection | undefined> {
     const page = length > height ? `   PgUp/PgDn   ${top + 1}/${length}` : "";
     if (this.document) {
       const mode = this.document.render ? (this.raw ? "   R Rendered" : "   R Raw") : "";
-      return "↑↓ Scroll" + mode + page + "   Esc Back";
+      const size = this.viewingArtifact ? (this.fullScreen ? "   F Restore" : "   F Full screen") : "";
+      return "↑↓ Scroll" + mode + size + page + "   Esc Back";
     }
     let action = "Tab Switch";
     if (this.menu.managing) action += "   ↑↓ Choose   Enter Run";

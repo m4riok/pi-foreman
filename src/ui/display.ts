@@ -41,14 +41,16 @@ export class Display {
     return selected ? this.theme.bold(styled) : styled;
   }
 
-  box(width: number, title: string, body: string[], hint: string) {
+  box(width: number, title: string, body: string[], hint: string, sides: boolean) {
     const inner = Math.max(0, width - 4);
-    const rule = "─".repeat(inner + 2);
-    const divider = this.border("├" + rule + "┤");
+    const rule = "─".repeat(sides ? inner + 2 : width);
+    const line = (left: string, right: string) => this.border(sides ? left + rule + right : rule);
+    const row = (text: string) => sides ? this.row(text, inner) : text;
+    const divider = line("├", "┤");
     const rows = [
-      this.border("╭" + rule + "╮"), this.row(this.accent("👷 Foreman  ›  " + Display.inline(title)), inner),
-      divider, ...body.map(text => this.row(text, inner)), divider,
-      this.row(this.muted(hint), inner), this.border("╰" + rule + "╯"),
+      line("╭", "╮"), row(this.accent("👷 Foreman  ›  " + Display.inline(title))),
+      divider, ...body.map(row), divider,
+      row(this.muted(hint)), line("╰", "╯"),
     ];
     return rows.map(text => truncateToWidth(text, width));
   }
