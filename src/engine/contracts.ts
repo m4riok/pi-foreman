@@ -104,6 +104,8 @@ export interface Context<S = unknown> {
   readonly typeSettings: Values;
   toolSource(name: string): string | undefined;
   userMessages(): Iterable<string>;
+  /** Match text within one assistant reply on the current branch, ignoring whitespace differences. */
+  hasAssistantQuote(quote: string): boolean;
   render(prompt: Prompt): string;
 }
 

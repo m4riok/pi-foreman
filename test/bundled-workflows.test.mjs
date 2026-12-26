@@ -12,6 +12,7 @@ import { Position } from "../src/engine/position.ts";
 import { TaskInspection } from "../src/engine/inspection.ts";
 import { WorkflowExecution } from "../src/engine/execution.ts";
 import { ToolSelection } from "../src/pi/tools.ts";
+import { SessionEnvironment } from "../src/pi/environment.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,19 +89,19 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
   const tree = root + "/" + owner + mixed;
   await mkdir(tree);
   execFileSync("git", ["init", "-q", tree]);
-  const env = {
-    settings,
-    cwd: tree,
-    tree,
-    query: db.query,
-    activeTools: [],
-    userMessages() {
-      return ["Build  a tool now", "approved"];
-    },
-    toolSource() {
-      return undefined;
-    },
+  const sessionManager = {
+    getSessionId: () => "test",
+    getBranch: () => [
+      { type: "message", message: { role: "user", content: "Build  a tool now" } },
+      { type: "message", message: { role: "assistant", content: [{ type: "text", text: "A command-line tool?" }] } },
+      { type: "message", message: { role: "user", content: "Yes" } },
+      { type: "message", message: { role: "assistant", content: [{ type: "text", text: "Use JSON\nfor output?" }] } },
+      { type: "message", message: { role: "user", content: "approved" } },
+    ],
   };
+  const env = new SessionEnvironment(
+    { getActiveTools: () => [], getAllTools: () => [] }, { cwd: tree, sessionManager }, settings, db.query, tree,
+  );
   const entry = (await store.workflows.all()).get(prefix + "coding");
   const flow = mixed ? entry.workflow.copy("combination") : entry.workflow;
   if (mixed) {
@@ -271,6 +272,15 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
       /Quote/,
     );
     assert.equal(await q("create_requirement", requirement), "R001");
+    await assert.rejects(
+      q("update_requirement", { ...requirement, requirement_id: "R001", source: { quote: "Yes", model_quote: "Build a tool" } }),
+      /Model quote not found/,
+    );
+    await q("update_requirement", {
+      requirement_id: "R001",
+      statement: "Build a command-line tool",
+      source: { quote: "Yes", model_quote: "A command-line tool?" },
+    });
     await advance();
     await onEntry("open-decisions");
     assert.equal(
@@ -285,10 +295,18 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     await onEntry("scope-review");
     assert(!see("foreman_advance"));
     assert.match(await action("finish"), /Cannot advance/);
+    const answer = { open_decision_id: "O001", answer: "Use JSON for output" };
+    await assert.rejects(
+      q("record_owner_answer", { ...answer, source: { model_quote: "Use JSON for output?" } }),
+      /Invalid submission/,
+    );
+    await assert.rejects(
+      q("record_owner_answer", { ...answer, source: { quote: "Use JSON", model_quote: "Use JSON for output?" } }),
+      /Quote not found/,
+    );
     await q("record_owner_answer", {
-      open_decision_id: "O001",
-      answer: "yes",
-      source: { quote: "approved" },
+      ...answer,
+      source: { quote: "approved", model_quote: "Use JSON for output?" },
     });
     await approve("R001");
     await approve("O001");
@@ -414,7 +432,10 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
         .render(theme)
         .render(100)
         .join("\n");
-    assert.match(render("questionnaire"), /R001/);
+    const questionnaire = render("questionnaire");
+    assert.match(questionnaire, /R001/);
+    assert.match(questionnaire, /Model quote: A command-line tool\?\s+Owner quote: Yes/);
+    assert.match(questionnaire, /Model quote: Use JSON for output\?\s+Owner quote: approved/);
     const report = render("review");
     assert.match(report, /Overall verdict/);
     assert.match(report, /Contribution C004/);

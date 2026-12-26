@@ -3,11 +3,14 @@ import type { Questionnaire } from "../artifacts/questionnaire.ts";
 
 export class Requirements extends Step {
   readonly name = "Architectural user requirements";
-  readonly description = "Record each explicit owner request separately, with evidence. Preserve ambiguities for Open Decisions.";
+  readonly description = "Record explicit product requirements and constraints separately, with evidence. Preserve ambiguities for Open Decisions.";
   readonly routingId = "full@1/requirements";
   readonly guidance = new TextPrompt(
-    `Read the owner's instructions and foreman_questionnaire_read first. Use foreman_questionnaire_create_requirement once per independently satisfiable owner commitment, including explicit technical constraints. Split independent commitments. Preserve vague wording: "secure passwords" does not specify a length or policy. Do not turn context, suggestions, research, assumed defaults or best practices into requests.
-Use one statement (250 characters maximum). Cite exact words from a single user message on this session branch, the absolute path of an owner-provided document and an exact passage, or the question and explicit owner selection. Foreman checks quotes and passages on creation and correction, ignoring only whitespace differences. A matching quotation is not enough: it must actually instruct you to do this. Foreman assigns the ID. Correct existing records by ID rather than duplicating them. Leave missing specifications for Open Decisions.`,
+    `Read the owner's instructions and foreman_questionnaire_read first. Before recording anything, distinguish instructions about the deliverable from instructions about how you work.
+Record only what the owner explicitly requires of the product, including technical constraints on its implementation. If an instruction governs how you carry out the work rather than what you deliver, follow it without recording it as a product requirement. You may note it in the Scratchpad with foreman_scratchpad_write.
+Use foreman_questionnaire_create_requirement once per independently satisfiable product requirement. Separate positive requirements (what to provide) from negative constraints (what to exclude or leave unchanged), even when they share evidence. Do not infer the opposite of a request or record the same obligation twice.
+Preserve vague wording: "secure passwords" does not specify a length or policy. Do not turn context, suggestions, research, assumed defaults or best practices into requests.
+Use one statement (250 characters maximum). Cite exact words from a single user message on this session branch, the absolute path of an owner-provided document and an exact passage, or the question and explicit owner selection. Choose evidence that explains the requirement without the surrounding conversation. When the owner's words depend on what the model said, include the relevant model_quote alongside the owner quote. Foreman checks quotes and passages on creation and correction, ignoring only whitespace differences. A matching quotation is not enough: the owner must actually have requested or accepted the requirement. Foreman assigns the ID. Correct existing records by ID rather than duplicating them. Leave missing specifications for Open Decisions.`,
   ).register("full.requirements.guidance");
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },

@@ -17,7 +17,7 @@ const file_id = Type.String({ pattern: "^F[0-9]{3,}$" });
 const contribution_id = Type.String({ pattern: "^C[0-9]{3,}$" });
 const excerpt = Type.String({ pattern: "\\S", maxLength: 500 });
 const source = Type.Union([
-  Type.Object({ quote: excerpt }, strict),
+  Type.Object({ quote: excerpt, model_quote: Type.Optional(excerpt) }, strict),
   Type.Object({ document: Type.String({ pattern: "^\\S(?:[^\\r\\n]*\\S)?$", maxLength: 500 }), passage: excerpt }, strict),
   Type.Object({ question: excerpt, selection: excerpt }, strict),
 ]);
@@ -356,6 +356,9 @@ export class Questionnaire extends Artifact {
         throw new Error("Passage not found in " + source.document + ". Cite the exact text of the document.");
       }
       return;
+    }
+    if (source.model_quote !== undefined && !ctx.hasAssistantQuote(source.model_quote)) {
+      throw new Error("Model quote not found in an assistant message on the current session branch. Cite the model's exact words.");
     }
     const exact = this.words(source.quote);
     for (const message of ctx.userMessages()) if (this.words(message).includes(exact)) return;
@@ -835,8 +838,10 @@ export class Questionnaire extends Artifact {
     if ("document" in source) {
       this.renderField(view, "Document", source.document);
       this.renderField(view, "Passage", source.passage);
-    } else if ("quote" in source) this.renderField(view, "Owner quote", source.quote);
-    else {
+    } else if ("quote" in source) {
+      this.renderField(view, "Model quote", source.model_quote);
+      this.renderField(view, "Owner quote", source.quote);
+    } else {
       this.renderField(view, "Question", source.question);
       this.renderField(view, "Owner selected", source.selection);
     }
@@ -941,11 +946,13 @@ class Read extends ArtifactTool<typeof submissions.read> {
   }
 }
 
+const evidenceGuidance = "Cite an exact owner quote, absolute document path and passage, or question and owner selection. Prefer the owner's own substantive wording. If their reply depends on a proposal or question, pair source.quote with source.model_quote, an exact excerpt from the assistant message they answered. Never cite a bare acknowledgement in isolation. Preserve the owner's qualifications and corrections. The model quote provides context, not approval.";
+
 class CreateRequirement extends ArtifactTool<typeof submissions.create_requirement> {
   readonly scope = "WRITE";
   readonly parameters = submissions.create_requirement;
   readonly description = new TextPrompt(
-    "Record one explicit commitment with an exact user quote, absolute document path and passage, or owner selection.",
+    "Record one explicit product requirement or constraint, not a development instruction. " + evidenceGuidance,
   ).register("lightweight.questionnaire.create_requirement");
 
   run(ctx: ToolContext, input: Submission<"create_requirement">) {
@@ -959,7 +966,7 @@ class UpdateRequirement extends ArtifactTool<typeof submissions.update_requireme
   readonly scope = "WRITE";
   readonly parameters = submissions.update_requirement;
   readonly description = new TextPrompt(
-    "Correct one existing requirement from owner evidence. Retain its ID. Reassess dependent records.",
+    "Correct one existing requirement from owner evidence. Retain its ID. Reassess dependent records. " + evidenceGuidance,
   ).register("lightweight.questionnaire.update_requirement");
 
   run(ctx: ToolContext, input: Submission<"update_requirement">) {
@@ -988,7 +995,7 @@ class CreateOpenDecision extends ArtifactTool<typeof submissions.create_open_dec
   readonly scope = "WRITE";
   readonly parameters = submissions.create_open_decision;
   readonly description = new TextPrompt(
-    "Record one question about a material gap in an existing requirement. Explain exactly what is unspecified.",
+    "Record one consequential product design or implementation choice tied to an existing requirement. Explain what is unresolved and how alternatives change the code or core behavior. Exclude routine details and development workflow.",
   ).register("lightweight.questionnaire.create_open_decision");
 
   run(ctx: ToolContext, input: Submission<"create_open_decision">) {
@@ -1045,7 +1052,7 @@ class RecordOwnerAnswer extends ArtifactTool<typeof submissions.record_owner_ans
   readonly scope = "WRITE";
   readonly parameters = submissions.record_owner_answer;
   readonly description = new TextPrompt(
-    "Record one explicit owner answer with an exact user quote, absolute document path and passage, or owner selection. Do not treat a model proposal as an answer.",
+    "Record one explicit owner answer. Do not treat a model proposal as an answer. " + evidenceGuidance,
   ).register("lightweight.questionnaire.record_owner_answer");
 
   run(ctx: ToolContext, input: Submission<"record_owner_answer">) {

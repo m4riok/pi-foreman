@@ -37,11 +37,20 @@ export class SessionEnvironment extends PiHost implements Environment {
     this.query = query;
   }
 
-  *userMessages() {
+  userMessages() { return this.messages("user"); }
+
+  hasAssistantQuote(quote: string) {
+    const words = (value: string) => value.trim().replace(/\s+/g, " ");
+    const exact = words(quote);
+    for (const message of this.messages("assistant")) if (words(message).includes(exact)) return true;
+    return false;
+  }
+
+  private *messages(role: "user" | "assistant") {
     for (const entry of this.history.getBranch()) {
       if (entry.type !== "message") continue;
       const message = entry.message;
-      if (message.role === "user") {
+      if (message.role === role) {
         const parts = message.content;
         if (typeof parts === "string") yield parts;
         else yield parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");

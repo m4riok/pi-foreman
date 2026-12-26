@@ -3,11 +3,16 @@ import type { Questionnaire } from "../artifacts/questionnaire.ts";
 
 export class OpenDecisions extends Step {
   readonly name = "Open Decisions";
-  readonly description = "Identify material gaps in specific requirements. Each question must explain what the owner left unspecified.";
+  readonly description = "Identify consequential product and implementation choices left open by the requirements as a whole.";
   readonly routingId = "lightweight@1/open-decisions";
   readonly guidance = new TextPrompt(
-    `Read foreman_questionnaire_read. For each requirement, identify missing specifications that materially change how it can be fulfilled. Record the questions here; do not ask the owner to answer them in this step. Use foreman_questionnaire_create_open_decision once per genuine gap: give the originating requirement_id, one question (200 characters maximum) and the precise ambiguity (300 maximum). A requirement can have several questions or none.
-Work from the requirement, never from a preferred solution. Do not ask research questions, invent features or add speculative safeguards. A question about password policy can arise from "secure passwords"; it does not authorize any particular policy. Record only answers the owner has already given, with evidence. Leave unanswered questions open for Scope Review.
+    `Read foreman_questionnaire_read and consider the requirements together. Start with the design of the system, not the presentation of a solution you have already imagined. Do not mine each requirement for missing details. Inspect the relevant code and host capabilities. Trace how the requested product would work end to end: what triggers it, how data flows and changes, and how the parts integrate. Distinguish what the owner and existing contracts already settle from what you would have to decide on the owner's behalf.
+Identify unresolved design choices first: how the product represents its data, which components own which behavior, and how they interact. Do not assume those choices are settled and ask only what the user sees. If a question presupposes an unchosen design, examine the underlying choice instead.
+Ask which unresolved choices would materially change the implementation or core product behavior. For each, explain what remains open and what would differ in the resulting code or behavior. Identify the choice without committing to a solution.
+Do not turn routine details into Open Decisions just because the brief is silent. A question belongs here only if the requirements or existing system establish a concrete, consequential trade-off.
+Exclude questions about how you organize, write or track the work, even if a workflow instruction was recorded as a requirement. Keep working notes in the Scratchpad if useful.
+Use foreman_questionnaire_create_open_decision once per genuine gap: give the originating requirement_id, one question (200 characters maximum) and the precise ambiguity (300 maximum). A requirement can have several questions or none.
+Do not ask research questions, invent features or add speculative safeguards. Record only explicit owner answers. Choose evidence that explains the answer on its own. If the owner accepts or modifies a model proposal, include the relevant model_quote alongside their response when needed to show what they agreed to. Leave unanswered questions open for Scope Review.
 For each question marked for reassessment after a requirement change, correct it, remove it if obsolete or reaffirm it with a specific reason.`,
   ).register("lightweight.open-decisions.guidance");
   readonly settings = {

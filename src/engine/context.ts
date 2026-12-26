@@ -13,6 +13,7 @@ export interface Environment {
   activeTools: string[];
   query: Query;
   userMessages(): Iterable<string>;
+  hasAssistantQuote(quote: string): boolean;
   toolSource(name: string): string | undefined;
 }
 
@@ -55,6 +56,7 @@ export class ContributorContext implements Context {
   get repeating() { return this.resources.task.repeating; }
   toolSource(name: string) { return this.resources.env.toolSource(name); }
   userMessages() { return this.resources.env.userMessages(); }
+  hasAssistantQuote(quote: string) { return this.resources.env.hasAssistantQuote(quote); }
 
   render(prompt: Prompt) {
     return this.resources.env.settings.render(prompt);
