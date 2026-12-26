@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -74,6 +74,59 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
   });
   return { session, host, ctx, catalog, trace, settled, presented };
 }
+
+test("ordinary Pi tools inspect saved project tasks and exposed artifacts without joining", async t => {
+  const responses = [];
+  const { session, host, ctx, catalog, trace } = await offlinePi(t, responses);
+  const { workspace } = host;
+  const { TaskStore } = await import("../src/storage/tasks.ts");
+  const call = async (name, args = {}, error = false) => {
+    responses.push({ name, arguments: args }, null);
+    await session.sendCustomMessage({ customType: "test.inspect", content: "Inspect", display: false }, { triggerTurn: true });
+    const result = trace.at(-1).messages.findLast(message => message.role === "toolResult");
+    assert.equal(result.toolName, name);
+    assert.equal(result.isError, error, JSON.stringify(result.content));
+    return result.content[0].text;
+  };
+  try {
+    assert.deepEqual(JSON.parse(await call("foreman_list_tasks")), []);
+    await assert.rejects(access(join(ctx.cwd, ".pi", "foreman-id")), { code: "ENOENT" });
+    const workflow = "lightweight@1/coding";
+    await workspace.storage(db => workspace.packages.install(db, catalog.packages.get("lightweight")));
+    await workspace.workflows(store => store.activate(workflow, true));
+    const other = await workspace.storage(db => new TaskStore(db, catalog, "another-project").create(workflow, "Other", ""));
+    const active = await host.start(ctx, workflow, "Example", "Task details");
+    const task_id = active.task.id;
+    const names = ["foreman_list_tasks", "foreman_inspect_task", "foreman_read_artifact"];
+    for (const name of names) assert(!host.pi.getActiveTools().includes(name));
+    await active.context.artifacts.get("scratchpad").revise({ action: "append", text: "Saved notes" });
+    const questionnaire = active.context.artifacts.get("questionnaire");
+    await questionnaire.requirement(active.context, { statement: "Build a tool", source: { quote: "Build a tool" } });
+    await host.disable(ctx);
+    workspace.reset();
+    for (const name of names) assert(host.pi.getActiveTools().includes(name));
+    const list = JSON.parse(await call("foreman_list_tasks"));
+    assert.deepEqual(list.map(task => task.task_id), [task_id]);
+    assert.equal(list[0].step, "lightweight@1/discussion");
+    assert.equal(list[0].status, "ACTIVE");
+    const info = JSON.parse(await call("foreman_inspect_task", { task_id }));
+    assert.equal(info.description, "Task details");
+    const ids = info.artifacts.map(item => item.artifact_id);
+    assert(ids.includes("scratchpad"));
+    assert(!ids.includes("deviation-history"));
+    assert.equal(await call("foreman_read_artifact", { task_id, artifact_id: "scratchpad" }), "Saved notes");
+    const saved = await call("foreman_read_artifact", { task_id, artifact_id: "questionnaire" });
+    assert.deepEqual(JSON.parse(saved), questionnaire.content);
+    assert.match(await call("foreman_read_artifact", { task_id, artifact_id: "deviation-history" }, true), /Artifact unavailable/);
+    assert.match(await call("foreman_inspect_task", { task_id: other.id }, true), /Task unavailable in this project/);
+    assert.equal(host.selection.id, undefined);
+    const after = await workspace.tasks(ctx, tasks => tasks.get(task_id));
+    assert.deepEqual(after.snapshot(), active.task.snapshot());
+  } finally {
+    host.disconnect();
+    session.dispose();
+  }
+});
 
 test("Finish discussion starts Requirements; codemode records owner evidence before Open Decisions", async t => {
   const code = `await tools.foreman_questionnaire_create_requirement({

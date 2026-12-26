@@ -6,6 +6,7 @@ import { SettingsScreen } from "../ui/dialog.ts";
 import { StatusPanel } from "../ui/status.ts";
 import { TaskNavigator } from "../ui/task-navigator.ts";
 import { WorkflowBrowser } from "../ui/workflow-browser.ts";
+import { InspectionTools } from "./inspection.ts";
 import { Participation } from "./session.ts";
 
 export class Foreman {
@@ -63,6 +64,7 @@ export class Foreman {
   private async start(ctx: ExtensionContext) {
     const { workspace, presentation } = this.session;
     presentation.status.mount(ctx.ui);
+    await new InspectionTools(workspace).register(this.pi);
     await this.session.restore(ctx);
     const { added, upgrades, used } = await workspace.workflows(store => store.updates());
     if (added.length) presentation.notify(ctx, `New workflows: ${added.join(", ")}`, "info");

@@ -13,14 +13,20 @@ export class ProjectIdentity {
     if (checkout.remote) this.remote = new RecordId("project_remote", checkout.remote);
   }
 
-  async resolve(db: Surreal) {
+  private async identify(db: Surreal) {
     const token = await this.readMarker();
     const local = token && await this.lookup(db, new RecordId("project_marker", token));
     const origin = this.remote && await this.lookup(db, this.remote);
     if (local && origin && local !== origin) {
       throw new Error(`Git origin and ${this.marker} identify different Foreman projects`);
     }
-    const project = origin ?? local ?? token ?? randomUUID();
+    return { token, local, origin, project: origin ?? local ?? token };
+  }
+
+  async existing(db: Surreal) { return (await this.identify(db)).project; }
+
+  async resolve(db: Surreal) {
+    const { token, local, origin, project = randomUUID() } = await this.identify(db);
     if (!token) await this.writeMarker(project);
     const registrations = [];
     if (token ? !local : !origin) registrations.push("CREATE $marker SET project = $project;");

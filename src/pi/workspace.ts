@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Surreal } from "surrealdb";
 import { PiHost, SessionEnvironment } from "./environment.ts";
-import { TaskArtifacts } from "../engine/artifacts.ts";
+import { TaskArtifacts, type Query } from "../engine/artifacts.ts";
 import type { Catalog } from "../engine/catalog.ts";
 import { WorkflowStore } from "../engine/configurations.ts";
 import type { Environment } from "../engine/context.ts";
@@ -54,6 +54,16 @@ export class Workspace {
     }
     const project = this.project;
     return this.storage(db => operation(new TaskStore(db, this.catalog, project), db));
+  }
+
+  /** Inspection must not register the checkout or create its project marker. */
+  async inspectTasks<T>(ctx: ExtensionContext, operation: (tasks: TaskStore, query: Query) => Promise<T>) {
+    const identity = this.project ? undefined : new ProjectIdentity(await Checkout.locate(ctx.cwd));
+    return this.storage(async db => {
+      const project = this.project ?? await identity?.existing(db);
+      if (!project) return;
+      return operation(new TaskStore(db, this.catalog, project), this.database.query);
+    });
   }
 
   host(ctx: ExtensionContext) { return new PiHost(this.pi, ctx); }
