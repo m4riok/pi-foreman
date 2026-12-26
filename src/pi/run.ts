@@ -1,6 +1,7 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { WorkflowExecution } from "../engine/execution.ts";
 import type { Position } from "../engine/position.ts";
+import type { Automation } from "./automation.ts";
 import { PiConversations } from "./conversations.ts";
 import type { Participation } from "./session.ts";
 
@@ -11,14 +12,17 @@ export class Run {
   private readonly position: Position;
   private readonly execution: WorkflowExecution;
   private readonly conversations: PiConversations;
+  private readonly automation: Automation;
 
-  constructor(session: Participation, ctx: ExtensionContext, position: Position) {
+  constructor(session: Participation, ctx: ExtensionContext, position: Position, automation: Automation) {
     this.session = session;
+    this.automation = automation;
     this.ctx = ctx;
     this.position = position;
     this.execution = new WorkflowExecution(position);
-    this.conversations = new PiConversations(session, ctx, position, async () => {
+    this.conversations = new PiConversations(session, ctx, position, automation, async () => {
       await this.save();
+      automation.check();
       session.tools.apply(position, session.selection.original);
     });
   }
@@ -43,6 +47,7 @@ export class Run {
     await this.position.observe("entry");
     await this.save();
     await this.session.present(this.ctx, this.position);
+    this.automation.check();
     const content = this.position.mainGuidance;
     if (content) this.session.pi.sendMessage({ customType: "foreman.guidance", content, display: false });
     await this.execution.enter(this.conversations);
@@ -62,11 +67,15 @@ export class Run {
   }
 
   private save() {
-    return this.session.workspace.tasks(this.ctx, store => store.save(this.position.task));
+    return this.session.workspace.tasks(this.ctx, store => {
+      this.automation.check();
+      return store.save(this.position.task);
+    });
   }
 
   private async finish(source: "contributor" | "owner" = "contributor"): Promise<Position> {
     await this.save();
+    this.automation.check();
     const next = this.execution.destination;
     if (next?.step && source === "owner" && !this.ctx.isIdle()) {
       // Pi may be waiting for the tool that opened this decision. Its successor must not await that run.

@@ -4,6 +4,8 @@ import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager
 import type { Conversations, ControlledConversation, ConversationResult, IsolatedConversation, IsolatedOptions,
   Prompt, ToolCall } from "../api.ts";
 import type { Position } from "../engine/position.ts";
+import { Settings } from "../settings.ts";
+import type { Automation } from "./automation.ts";
 import type { ToolSelection } from "./tools.ts";
 
 export interface ConversationHost {
@@ -28,33 +30,26 @@ class SendResult implements ConversationResult {
 }
 
 class MainConversation implements ControlledConversation {
-  private readonly pi: ExtensionAPI;
-  private readonly position: Position;
-  private readonly prepare: () => Promise<void>;
+  private readonly binding: PiConversations;
 
-  constructor(pi: ExtensionAPI, position: Position, prepare: () => Promise<void>) {
-    this.pi = pi;
-    this.position = position;
-    this.prepare = prepare;
-  }
+  constructor(binding: PiConversations) { this.binding = binding; }
 
-  async send(prompt: Prompt) {
-    const content = this.position.context.render(prompt);
-    await this.prepare();
-    const result = new SendResult();
-    const stopRecording = this.pi.on("turn_end", event => result.record(event));
-    let stopWaiting: () => void;
-    const settled = new Promise<void>(resolve => {
-      stopWaiting = this.pi.on("agent_settled", () => resolve());
+  send(prompt: Prompt) {
+    const { pi, ctx } = this.binding;
+    return this.binding.send(prompt, () => ctx.abort(), async (content, result) => {
+      const stopRecording = pi.on("turn_end", event => result.record(event));
+      let stopWaiting: () => void;
+      const settled = new Promise<boolean>(resolve => {
+        stopWaiting = pi.on("agent_settled", event => resolve(event.aborted));
+      });
+      try {
+        pi.sendMessage({ customType: "foreman.assignment", content, display: false }, { triggerTurn: true });
+        return await settled;
+      } finally {
+        stopRecording();
+        stopWaiting!();
+      }
     });
-    try {
-      this.pi.sendMessage({ customType: "foreman.assignment", content, display: false }, { triggerTurn: true });
-      await settled;
-      return result;
-    } finally {
-      stopRecording();
-      stopWaiting!();
-    }
   }
 }
 
@@ -95,30 +90,34 @@ class IsolatedTools {
 }
 
 class IsolatedSession implements IsolatedConversation {
-  private readonly position: Position;
+  private readonly binding: PiConversations;
   private readonly session: Promise<AgentSession>;
-  private readonly prepare: () => Promise<void>;
 
-  constructor(position: Position, session: Promise<AgentSession>, prepare: () => Promise<void>) {
-    this.position = position;
+  constructor(binding: PiConversations, session: Promise<AgentSession>) {
+    this.binding = binding;
     this.session = session;
-    this.prepare = prepare;
   }
 
   async send(prompt: Prompt) {
-    const content = this.position.context.render(prompt);
     const session = await this.session;
-    await this.prepare();
-    const result = new SendResult();
-    const unsubscribe = session.subscribe(event => {
-      if (event.type === "turn_end") result.record(event);
+    const interrupt = () => {
+      void session.abort().catch(error => this.binding.ctx.ui.notify(String(error), "error"));
+    };
+    return this.binding.send(prompt, interrupt, async (content, result) => {
+      let aborted = false;
+      const unsubscribe = session.subscribe(event => {
+        if (event.type === "turn_end") result.record(event);
+        if (event.type === "agent_settled") aborted = event.aborted;
+      });
+      const stopListening = this.binding.automation.interruptIsolated(this.binding.ctx, interrupt);
+      try {
+        await session.sendCustomMessage({ customType: "foreman.assignment", content, display: false }, { triggerTurn: true });
+        return aborted;
+      } finally {
+        stopListening();
+        unsubscribe();
+      }
     });
-    try {
-      await session.sendCustomMessage({ customType: "foreman.assignment", content, display: false }, { triggerTurn: true });
-      return result;
-    } finally {
-      unsubscribe();
-    }
   }
 
   async dispose() { (await this.session).dispose(); }
@@ -127,11 +126,13 @@ class IsolatedSession implements IsolatedConversation {
 /** Each execution gets one immutable binding. Presentation never replaces it. */
 export class PiConversations implements Conversations {
   private readonly host: ConversationHost;
-  private readonly ctx: ExtensionContext;
+  readonly ctx: ExtensionContext;
+  readonly automation: Automation;
   private readonly position: Position;
   private readonly prepare: () => Promise<void>;
 
-  constructor(host: ConversationHost, ctx: ExtensionContext, position: Position, prepare: () => Promise<void>) {
+  constructor(host: ConversationHost, ctx: ExtensionContext, position: Position, automation: Automation, prepare: () => Promise<void>) {
+    this.automation = automation;
     this.host = host;
     this.ctx = ctx;
     this.position = position;
@@ -140,12 +141,25 @@ export class PiConversations implements Conversations {
 
   free() { /* Pi's existing conversation is already open for owner input. */ }
 
-  controlled() {
-    return new MainConversation(this.host.pi, this.position, this.prepare);
+  get pi() { return this.host.pi; }
+
+  async send(prompt: Prompt, interrupt: () => void, attempt: (content: string, result: SendResult) => Promise<boolean>) {
+    const { context } = this.position;
+    const content = context.render(prompt);
+    this.automation.check(this.position);
+    await this.prepare();
+    const result = new SendResult();
+    await this.automation.send(this.position, resuming => {
+      const assignment = resuming ? context.render(Settings.instructions.resumeAutomation) : content;
+      return attempt(assignment, result);
+    }, interrupt);
+    return result;
   }
 
+  controlled() { return new MainConversation(this); }
+
   isolated(options: IsolatedOptions = {}) {
-    return new IsolatedSession(this.position, this.open(options), this.prepare);
+    return new IsolatedSession(this, this.open(options));
   }
 
   private async open(options: IsolatedOptions) {

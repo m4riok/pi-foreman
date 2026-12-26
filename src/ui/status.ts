@@ -52,13 +52,14 @@ class Activity {
     this.progress = details.join(" · ");
   }
 
-  rows(display: Display, expanded: boolean, width: number, latest?: Notice, continuation?: Notice) {
+  rows(display: Display, expanded: boolean, width: number, paused: boolean, latest?: Notice, continuation?: Notice) {
     const { theme, dim } = display;
     const rows = [display.muted(this.trail)];
     if (this.model) rows.push(dim("Model: ") + theme.fg("success", this.model));
     if (this.progress) rows.push(theme.fg("success", this.progress));
     const pending = continuation ?? this.pending;
-    const state = pending ? theme.fg("warning", continuation ? "◆ Progression pending" : "◆ Awaiting decision")
+    const state = paused ? theme.fg("warning", "⏸ Paused  ·  F10 Resume Automation")
+      : pending ? theme.fg("warning", continuation ? "◆ Progression pending" : "◆ Awaiting decision")
       : theme.fg("success", "● Active");
     const details = latest || this.warnings.length || pending || this.description;
     rows.push(state + (details ? dim("  ·  F9 " + (expanded ? "hide" : "details")) : ""));
@@ -78,6 +79,14 @@ export class StatusPanel implements Component {
   private latest?: Notice;
   private continuation?: Notice;
   private expanded = false;
+  private paused = false;
+
+  get overlayOpen() { return this.tui?.hasOverlay() ?? false; }
+
+  setPaused(paused: boolean) {
+    this.paused = paused;
+    this.tui?.requestRender();
+  }
 
   mount(ui: ExtensionUIContext) {
     this.ui = ui;
@@ -123,6 +132,7 @@ export class StatusPanel implements Component {
 
   clear() {
     this.expanded = false;
+    this.paused = false;
     this.activity = undefined;
     this.continuation = undefined;
     this.clearNotice();
@@ -140,7 +150,7 @@ export class StatusPanel implements Component {
     if (!this.activity) return [];
     const { theme } = this.display;
     const heading = this.display.accent("👷 ━━━━  Task: ") + theme.bold(this.activity.title);
-    const rows = this.activity.rows(this.display, this.expanded, width, this.latest, this.continuation);
+    const rows = this.activity.rows(this.display, this.expanded, width, this.paused, this.latest, this.continuation);
     const branch = rows.map((row, i) => this.display.dim(i + 1 === rows.length ? "  ╰─ " : "  │  ") + row);
     return [heading, ...branch].map(line => truncateToWidth(line, width));
   }

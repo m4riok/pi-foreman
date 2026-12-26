@@ -46,8 +46,10 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
     reasoning: false, input: ["text"], cost, contextWindow: 128000, maxTokens: 4000,
   };
   const trace = [];
-  modelRuntime.streamSimple = (m, { messages }) => {
-    const call = responses[trace.length];
+  modelRuntime.hasConfiguredAuth = provider => provider === model.provider;
+  modelRuntime.streamSimple = (m, { messages }, options) => {
+    const response = responses[trace.length];
+    const call = response?.untilAbort ? null : response;
     trace.push({ messages: structuredClone(messages), tools: getCurrentTools(messages).map(tool => tool.name), last: messages.at(-1) });
     const output = {
       role: "assistant", api: m.api, provider: m.provider, model: m.id, timestamp: Date.now(),
@@ -57,6 +59,14 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
     };
     const stream = createAssistantMessageEventStream();
     stream.push({ type: "start", partial: output });
+    if (response?.untilAbort) {
+      options.signal.addEventListener("abort", () => {
+        stream.push({ type: "error", reason: "aborted", error: { ...output, content: [], stopReason: "aborted" } });
+        stream.end();
+      }, { once: true });
+      response.untilAbort();
+      return stream;
+    }
     stream.push({ type: "done", reason: output.stopReason, message: output });
     stream.end();
     return stream;
@@ -73,6 +83,143 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
     if (runs === 2) presented.resolve(position);
   });
   return { session, host, ctx, catalog, trace, settled, presented };
+}
+
+for (const isolated of [false, true]) {
+  test(`${isolated ? "isolated" : "controlled"} automation pauses for chat, resumes in place and stops on exit`, async t => {
+    let input, panel, overlay = false;
+    const theme = { fg: (_, value) => value, bold: value => value, style: value => value };
+    const tui = { terminal: { rows: 35 }, requestRender() {}, hasOverlay: () => overlay };
+    const uiContext = {
+      setWidget(_name, factory) { if (factory) panel = factory(tui, theme); },
+      onTerminalInput(listener) { input = listener; return () => { input = undefined; }; },
+      custom(factory) {
+        return new Promise(resolve => {
+          const menu = factory(tui, theme, {}, resolve);
+          assert.match(menu.render(90).join("\n"), /Resume Automation/);
+          menu.handleInput("\x1b[A");
+          menu.handleInput("\r");
+        });
+      },
+      notify(message) { assert.fail(message); },
+    };
+    const second = Promise.withResolvers(), third = Promise.withResolvers(), disposed = Promise.withResolvers();
+    const { host, ctx, catalog, session, trace } = await offlinePi(t, [
+      null, { untilAbort: second.resolve }, null, null, { untilAbort: third.resolve },
+    ], { uiContext });
+    const { TaskType, Phase, Step, TextPrompt } = await import("../src/api.ts");
+    const completed = [];
+    class Type extends TaskType { name = "Automation"; phases = ["phase"]; }
+    class Stage extends Phase { name = "Phase"; }
+    class Loop extends Step {
+      name = "Loop";
+      guidance = new TextPrompt("Keep step guidance").register("automation.guidance");
+      assignment = new TextPrompt("Work on the next item").register("automation.assignment");
+      selection() { return ["read"]; }
+      async enter(ctx) {
+        const conversation = isolated ? ctx.isolated({ tools: ["read"] }) : ctx.controlled();
+        try {
+          for (let item = 1; item <= 3; item++) {
+            await conversation.send(this.assignment);
+            completed.push(item);
+          }
+          ctx.complete();
+        } finally {
+          if (isolated) await conversation.dispose();
+          disposed.resolve();
+        }
+      }
+      resume(ctx) { ctx.free(); }
+    }
+    const pkg = {
+      id: "automation", name: "Automation", version: 1,
+      register(api) {
+        api.type("type", Type);
+        api.phase("phase", Stage);
+        api.step("loop", Loop);
+        api.workflow({ id: "automation", type: "type", name: "Automation", steps: [["loop"]] });
+      },
+    };
+    try {
+      catalog.discover(pkg, []);
+      await host.workspace.storage(db => host.workspace.packages.install(db, pkg));
+      await host.workspace.workflows(store => store.activate("automation", true));
+      const original = host.pi.getActiveTools();
+      const running = host.start(ctx, "automation", "Task", "");
+      await second.promise;
+      const tools = host.pi.getActiveTools();
+      if (isolated) {
+        overlay = true;
+        assert.equal(input("\x1b"), undefined);
+        overlay = false;
+        assert.deepEqual(input("\x1b"), { consume: true });
+      } else await session.abort();
+      const position = await running;
+      assert(host.paused);
+      assert.match(panel.render(100).join("\n"), /Paused/);
+      assert.equal(input, undefined);
+      await session.prompt("Discuss the current item");
+      assert.deepEqual(completed, [1]);
+      assert.equal(trace.length, 3);
+      assert.match(JSON.stringify(trace[2].messages), /Keep step guidance/);
+      assert.deepEqual(host.pi.getActiveTools(), tools);
+      assert(host.paused);
+      await session.prompt("/foreman");
+      await third.promise;
+      assert(!host.paused);
+      assert.deepEqual(completed, [1, 2]);
+      assert.match(JSON.stringify(trace[3].last), /Resume the interrupted/);
+      await host.disable(ctx);
+      await disposed.promise;
+      assert.deepEqual(completed, [1, 2]);
+      assert.deepEqual(host.pi.getActiveTools(), original);
+      assert.equal(host.selection.id, undefined);
+      assert.equal(input, undefined);
+      const saved = await host.workspace.tasks(ctx, tasks => tasks.get(position.task.id));
+      assert.equal(saved.status, "ACTIVE");
+      assert.deepEqual(saved.position, ["phase", position.entry.id]);
+    } finally {
+      host.disconnect();
+      session.dispose();
+    }
+  });
+}
+
+for (const paused of [false, true]) {
+  test(`exit cancels a ${paused ? "paused" : "queued"} successor after advancement`, async t => {
+    const queued = Promise.withResolvers();
+    const { host, ctx, catalog, session, trace } = await offlinePi(t, [
+      { name: "foreman_questionnaire_create_requirement", arguments: {
+        statement: "Build a tool", source: { quote: "Build a tool" },
+      } },
+      { name: "foreman_advance", arguments: {} },
+      { untilAbort: queued.resolve },
+    ]);
+    try {
+      const { workspace } = host;
+      await workspace.storage(db => workspace.packages.install(db, catalog.packages.get("lightweight")));
+      await workspace.workflows(store => store.activate("lightweight@1/coding", true));
+      const start = await host.start(ctx, "lightweight@1/coding", "Example", "Planning");
+      const running = host.owner(ctx, "finish");
+      await queued.promise;
+      if (paused) {
+        await session.abort();
+        await running;
+        assert(host.paused);
+      }
+      await host.disable(ctx);
+      await running;
+      assert(!host.paused);
+      await session.prompt("Ordinary chat");
+      assert.equal(trace.length, 4);
+      assert(!trace.at(-1).tools.includes("foreman_questionnaire_create_open_decision"));
+      const saved = await workspace.tasks(ctx, tasks => tasks.get(start.task.id));
+      assert.equal(start.workflow.current(saved.position).step, "lightweight@1/open-decisions");
+    } finally {
+      host.disconnect();
+      session.dispose();
+    }
+  });
 }
 
 test("ordinary Pi tools inspect saved project tasks and exposed artifacts without joining", async t => {

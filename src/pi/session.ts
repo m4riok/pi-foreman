@@ -7,6 +7,7 @@ import { Position } from "../engine/position.ts";
 import { Task, type Maintenance } from "../engine/task.ts";
 import { DecisionPanel } from "../ui/decision.ts";
 import { Display } from "../ui/display.ts";
+import { Automation } from "./automation.ts";
 import type { ConversationHost } from "./conversations.ts";
 import { Presentation } from "./presentation.ts";
 import { Run } from "./run.ts";
@@ -22,7 +23,10 @@ export class Participation implements ConversationHost {
   readonly tools: ToolSelection;
   readonly selection: SessionSelection;
   readonly presentation: Presentation;
-  private active?: Pick<Position, "task" | "artifacts">;
+  private active?: Pick<Position, "task" | "artifacts"> & { automation: Automation };
+
+  get paused() { return this.active?.automation.paused ?? false; }
+  resumeAutomation() { this.active?.automation.resume(); }
 
   constructor(pi: ExtensionAPI, catalog: Catalog, home: string) {
     this.pi = pi;
@@ -63,8 +67,10 @@ export class Participation implements ConversationHost {
   }
 
   private begin(ctx: ExtensionContext, position: Position, created: boolean) {
-    this.active = { task: position.task, artifacts: position.artifacts };
-    return new Run(this, ctx, position).begin(created);
+    const automation = new Automation(this.presentation.status);
+    this.active = { task: position.task, artifacts: position.artifacts, automation };
+    const run = new Run(this, ctx, position, automation);
+    return automation.run(ctx, () => run.begin(created), position);
   }
 
   private join(ctx: ExtensionContext, target: string | Task, reopen = false) {
@@ -80,11 +86,19 @@ export class Participation implements ConversationHost {
 
   async arrive(ctx: ExtensionContext, execution: WorkflowExecution): Promise<Position> {
     const next = execution.destination!;
-    if (next.step) return new Run(this, ctx, next).enter();
+    const active = this.active;
+    if (active?.task !== next.task) return next;
+    active.automation.resume();
+    if (next.step) return this.enter(ctx, next, active.automation);
     if (execution.announcement) {
       this.pi.sendMessage({ customType: "foreman.phase", content: execution.announcement, display: true });
     }
     return this.show(ctx, next);
+  }
+
+  private enter(ctx: ExtensionContext, position: Position, automation: Automation) {
+    const run = new Run(this, ctx, position, automation);
+    return automation.run(ctx, () => run.enter(), position);
   }
 
   async show(ctx: ExtensionContext, position: Position) {
@@ -109,12 +123,12 @@ export class Participation implements ConversationHost {
       }
       return position;
     });
-    if (active.task.id !== this.selection.id) return;
+    if (active !== this.active) return;
     if (!current) {
       await this.disable(ctx);
       return;
     }
-    if (current.task.reenter && current.step) return new Run(this, ctx, current).enter();
+    if (current.task.reenter && current.step) return this.enter(ctx, current, active.automation);
     await this.present(ctx, current);
     return current;
   }
@@ -123,9 +137,10 @@ export class Participation implements ConversationHost {
     const active = this.active;
     if (!active) throw new Error("No active Foreman task");
     const position = await this.workspace.tasks(ctx, (tasks, db) => this.workspace.load(tasks, db, ctx, active.task, active.artifacts));
-    if (!position || active.task.id !== this.selection.id) throw new Error("Task is no longer active");
+    if (!position || active !== this.active) throw new Error("Task is no longer active");
     this.presentation.status.clearNotice();
-    return new Run(this, ctx, position).owner(name, input);
+    const run = new Run(this, ctx, position, active.automation);
+    return active.automation.run(ctx, () => run.owner(name, input), "");
   }
 
   async preflight(ctx: ExtensionContext, call: ToolCall, isolated = false) {
@@ -140,7 +155,7 @@ export class Participation implements ConversationHost {
     try {
       const execution = await this.workspace.tasks(ctx, async (tasks, db) => {
         const position = await this.workspace.load(tasks, db, ctx, active.task, active.artifacts);
-        if (!position || active.task.id !== this.selection.id) throw new Error("Task is no longer active");
+        if (!position || active !== this.active) throw new Error("Task is no longer active");
         await position.observe("refresh");
         const reason = this.tools.denial(position, this.selection.original, call, isolated);
         if (reason !== undefined) throw new Error(reason);
@@ -153,6 +168,7 @@ export class Participation implements ConversationHost {
         await tasks.save(position.task);
         return execution;
       });
+      if (active !== this.active) return execution?.message ?? "";
       this.presentation.status.clearNotice();
       if (!execution) return "Related task linked";
       if (!execution.destination) await this.show(ctx, execution.position);
@@ -166,11 +182,7 @@ export class Participation implements ConversationHost {
   }
 
   afterSettlement(ctx: ExtensionContext, execution: WorkflowExecution) {
-    const unsubscribe = this.pi.on("agent_settled", () => {
-      unsubscribe();
-      this.presentation.status.waitForSettlement(false);
-      void this.arrive(ctx, execution).catch(error => this.presentation.notify(ctx, String(error), "error"));
-    });
+    this.active?.automation.afterSettlement(this.pi, ctx, () => this.arrive(ctx, execution));
   }
 
   async stepDefaults(ctx: ExtensionContext, workflow: Workflow, phase: string, occurrence: string) {
@@ -198,8 +210,10 @@ export class Participation implements ConversationHost {
   }
 
   disconnect() {
-    this.presentation.clear();
+    const active = this.active;
     this.active = undefined;
+    active?.automation.stop();
+    this.presentation.clear();
   }
 
   async disable(ctx: ExtensionContext) {

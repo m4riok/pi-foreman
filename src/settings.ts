@@ -21,6 +21,7 @@ export class Settings {
 A workflow consists of ordered phases. Each active phase contains one or more steps. Each step has its own purpose, instructions and available tools.
 
 You are responsible only for the current step. Do not anticipate or perform the responsibilities of subsequent steps. The latest Foreman assignment supersedes earlier Foreman instructions. Retain the knowledge you have acquired.`).register("workflowContext"),
+    resumeAutomation: new TextPrompt("Resume the interrupted Foreman assignment. Continue from the current saved progress without repeating completed work.").register("resumeAutomation"),
     foreman_list_tasks: new TextPrompt("List tasks in the current project with their status and workflow position, without joining them.").register("foreman_list_tasks"),
     foreman_inspect_task: new TextPrompt("Read a current-project task's details and available artifact IDs without joining it. Use a task_id from foreman_list_tasks.").register("foreman_inspect_task"),
     foreman_read_artifact: new TextPrompt("Read the saved content of one exposed task artifact without joining the task. Use task_id and artifact_id from foreman_inspect_task.").register("foreman_read_artifact"),
