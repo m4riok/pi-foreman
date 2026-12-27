@@ -40,6 +40,6 @@ Automated reviews run in the background. You can chat with the model, ask about 
 Open F10 or /foreman and choose Pause Automation or Resume Automation. Foreman will show the review summary when the reviews are complete.`,
   ).register("lightweight.review.entry");
   readonly guidance = new TextPrompt(
-    "The shared Review Report records completed targets and each reviewer's flags separately. Follow the current step's instructions.",
+    "The shared Review Report records completion and each reviewer's flags separately for each Architectural Decision. Follow the current step's instructions.",
   ).register("lightweight.review.phase");
 }

@@ -13,7 +13,7 @@ class ContinueReview extends OwnerAction {
 
 export class FreeReview extends Step {
   readonly name = "Free Review";
-  readonly description = "Investigate the assigned targets in any order. Finishing a target returns the remaining targets.";
+  readonly description = "Review the assigned Architectural Decisions in any order. Group related investigations and reuse established evidence. When several decisions are ready, prefer one codemode script with a separate awaited tools.foreman_review_finish call for each. Keep track of the remaining IDs.";
   readonly guidance = new TextPrompt(reviewChatGuidance).register("full.review.free.chat");
   private readonly reviewerGuidance = new TextPrompt(reviewGuidance).register("full.review.free.guidance");
   readonly actions = { resume_review: new ContinueReview(this) };
@@ -23,7 +23,7 @@ export class FreeReview extends Step {
   };
   private readonly assignment = new TextPrompt(this.description).register("full.review.free.assignment");
   private readonly followUp = new TextPrompt(
-    "The following review work remains unfinished. Continue in this conversation. Examine the assigned targets and call foreman_review_finish for each.",
+    "Continue with the remaining Architectural Decisions listed below. Reuse established evidence and finish each decision individually, preferably together through codemode.",
   ).register("full.review.free.followUp");
 
   async enter(ctx: StepContext) {
@@ -43,7 +43,13 @@ export class FreeReview extends Step {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     const request = {
       assigned: report.pending,
-      material: { ...questionnaire.book, plan: this.plan(ctx) },
+      material: {
+        ...questionnaire.book,
+        decisions: questionnaire.book.decisions.map(d => ({
+          ...d, files: questionnaire.filesFor([d]).map(file => file.id),
+        })),
+        plan: this.plan(ctx),
+      },
       prd: ctx.artifacts.find("prd")?.content,
       scratchpad: ctx.artifacts.find("scratchpad")?.content,
       deviations: ctx.artifacts.find("deviation-history")?.content,

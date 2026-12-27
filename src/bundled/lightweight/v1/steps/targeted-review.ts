@@ -1,8 +1,8 @@
-import { normalize } from "node:path";
 import { OwnerAction, Step, TextPrompt, type Context, type Observation, type StepContext, type Usage } from "../../../../api.ts";
 import type { Questionnaire } from "../artifacts/questionnaire.ts";
-import type { ImplementationPlan, Plan } from "../artifacts/plan.ts";
-import { reviewChatGuidance, reviewGuidance, type ReviewReport, type Target } from "../artifacts/review-report.ts";
+import type { DeviationHistory } from "../artifacts/deviation-history.ts";
+import type { ImplementationPlan } from "../artifacts/plan.ts";
+import { reviewChatGuidance, reviewGuidance, type ReviewReport } from "../artifacts/review-report.ts";
 
 class ContinueReview extends OwnerAction {
   readonly label = "Continue review";
@@ -14,7 +14,7 @@ class ContinueReview extends OwnerAction {
 
 export class TargetedReview extends Step {
   readonly name = "Targeted Review";
-  readonly description = "Independently examine only the assigned target. Call foreman_review_finish for that target, then stop.";
+  readonly description = "Review only the assigned Architectural Decision. Related decisions and files are context, not additional assignments. Call foreman_review_finish for this decision, then stop.";
   readonly guidance = new TextPrompt(reviewChatGuidance).register("lightweight.review.targeted.chat");
   private readonly reviewerGuidance = new TextPrompt(reviewGuidance).register("lightweight.review.targeted.guidance");
   readonly actions = { resume_review: new ContinueReview(this) };
@@ -24,7 +24,7 @@ export class TargetedReview extends Step {
   };
   private readonly assignment = new TextPrompt(this.description).register("lightweight.review.targeted.assignment");
   private readonly followUp = new TextPrompt(
-    "The following review work remains unfinished. Continue in this conversation. Examine the assigned targets and call foreman_review_finish for each.",
+    "The assigned Architectural Decision remains unfinished. Finish only this decision with foreman_review_finish, then stop.",
   ).register("lightweight.review.targeted.followUp");
 
   async enter(ctx: StepContext) {
@@ -45,14 +45,15 @@ export class TargetedReview extends Step {
     }
   }
 
-  private async assess(ctx: StepContext, report: ReviewReport, target: Target) {
+  private async assess(ctx: StepContext, report: ReviewReport, id: string) {
+    const material = this.material(ctx, id);
+    const history: DeviationHistory | undefined = ctx.artifacts.find("deviation-history");
+    const paths = new Set(material.files.flatMap(f => f.destination ? [f.path, f.destination] : [f.path]));
     const request = {
-      assigned: target,
-      material: this.material(ctx, target),
-      prd: ctx.artifacts.find("prd")?.content,
-      scratchpad: ctx.artifacts.find("scratchpad")?.content,
-      deviations: ctx.artifacts.find("deviation-history")?.content,
-      previous: report.previous(ctx.task.position[1], target),
+      assigned: id,
+      material,
+      deviations: history?.content.filter(d => paths.has(d.path) || (d.destination && paths.has(d.destination))),
+      previous: report.previous(ctx.task.position[1], id),
     };
     const tools = [
       "read", "grep", "find", "ls", "codemode",
@@ -66,8 +67,8 @@ export class TargetedReview extends Step {
         ctx.render(this.reviewerGuidance), ctx.task.title, ctx.task.description, JSON.stringify(request, null, 2),
       ].join("\n\n");
       await conversation.send(this.assignment);
-      while (report.isCurrent(target)) {
-        this.followUp.dynamic = JSON.stringify(target, null, 2);
+      while (report.pending[0] === id) {
+        this.followUp.dynamic = id;
         await conversation.send(this.followUp);
       }
     } finally {
@@ -82,33 +83,24 @@ export class TargetedReview extends Step {
     return plan;
   }
 
-  private steps(target: Target, plan: Plan, doc: Questionnaire) {
-    const { kind, id } = target;
-    return plan.steps.filter(step => {
-      switch (kind) {
-        case "file": return doc.book.files.some(f => normalize(f.path) === id && step.files.includes(f.id));
-        case "architectural_decision": return step.decisions.includes(id);
-        case "requirement": return step.requirements.includes(id);
-        case "open_decision": return step.open_decisions.includes(id);
-        case "overall_scope": return true;
-      }
-    });
-  }
-
-  private material(ctx: Context, target: Target) {
+  private material(ctx: Context, id: string) {
     const doc: Questionnaire = ctx.artifacts.get("questionnaire");
-    const plan = this.plan(ctx);
-    if (target.kind === "overall_scope") return { ...doc.book, plan };
-    const steps = this.steps(target, plan, doc);
-    const { kind, id } = target;
-    const direct = doc.book.decisions.filter(d => {
-      if (kind === "requirement") return doc.origins([d]).requirements.some(r => r.id === id);
-      if (kind === "open_decision") return doc.origins([d]).openDecisions.some(q => q.id === id);
-      return kind === "architectural_decision" && d.id === id;
+    const decision = doc.book.decisions.find(d => d.id === id)!;
+    const files = doc.filesFor([decision]);
+    const links = new Set(decision.links.map(link => doc.target(link)));
+    const openDecisions = doc.book.openDecisions.filter(q => links.has(q.id));
+    for (const q of openDecisions) links.add(q.requirement_id);
+    const requirements = doc.book.requirements.filter(r => links.has(r.id));
+
+    // Include both directions of immediate support, not the other decisions' entire scope.
+    const dependencies = doc.book.decisions.flatMap(d => {
+      const contributions = d.links.filter(link => doc.target(link) === id);
+      if (!links.has(d.id) && !contributions.length) return [];
+      return [{ id: d.id, mechanism: d.mechanism, operation: d.operation, contributions }];
     });
-    const files = kind === "file" ? doc.book.files.filter(f => normalize(f.path) === id) : doc.filesFor(direct);
-    const decisions = direct.length ? direct : doc.decisionsFor(files);
-    return { ...doc.origins(decisions), decisions, files, plan: { overview: plan.overview, steps } };
+    const plan = this.plan(ctx);
+    const steps = plan.steps.filter(step => step.decisions.includes(id));
+    return { decision, requirements, openDecisions, dependencies, files, plan: { overview: plan.overview, steps } };
   }
 
   selection() { return ["read", "grep", "find", "ls", "codemode"]; }

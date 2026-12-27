@@ -1,5 +1,5 @@
 import { InMemoryCredentialStore, InMemoryModelsStore } from "@earendil-works/pi-ai";
-import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
+import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
   type AgentSession, type ExtensionAPI, type ExtensionContext, type ToolDefinition, type TurnEndEvent } from "@earendil-works/pi-coding-agent";
 import type { Conversations, ControlledConversation, ConversationResult, IsolatedConversation, IsolatedOptions,
   Prompt, ToolCall } from "../api.ts";
@@ -186,7 +186,7 @@ export class PiConversations implements Conversations {
     const resourceLoader = new DefaultResourceLoader({
       cwd, agentDir: host.home, settingsManager, noExtensions: true, noSkills: true,
       noPromptTemplates: true, noThemes: true, noContextFiles: true,
-      extensionFactories: [pi => {
+      extensionFactories: [...(tools.allowed.includes("codemode") ? [createCodemodeExtension({ models: false })] : []), pi => {
         pi.on("before_agent_start", event => {
           tools.refresh(pi);
           event.systemPromptOptions.sections.foreman_guidance = position.system;

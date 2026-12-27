@@ -237,13 +237,13 @@ test("Review announces once and lets the owner inspect progress and findings dur
     notify(message) { assert.fail(message); },
   };
   const reviewing = Promise.withResolvers();
-  const target = { kind: "overall_scope", id: "overall" };
-  const flags = [{ category: "SCOPE", reason: "Unapproved cache" }];
+  const decision = { id: "D001" };
+  const flags = [{ category: "UNDECLARED_ARCHITECTURE", reason: "Unapproved cache" }];
   const { host, ctx, catalog, session, trace } = await offlinePi(t, [
-    { name: "foreman_review_finish", arguments: { ...target, flags } }, null,
+    { name: "foreman_review_finish", arguments: { ...decision, flags } }, null,
     { untilAbort: reviewing.resolve },
     { name: "foreman_review_status", arguments: {} }, { name: "foreman_review_read", arguments: {} }, null,
-    { name: "foreman_review_finish", arguments: target }, null,
+    { name: "foreman_review_finish", arguments: decision }, null,
   ], { uiContext });
   try {
     const { workspace } = host;
@@ -253,6 +253,9 @@ test("Review announces once and lets the owner inspect progress and findings dur
     const plan = start.artifacts.access({ plan: {} }).get("plan");
     await plan.read();
     await plan.overview("Review fixture");
+    const questionnaire = start.artifacts.access({ questionnaire: {} }).get("questionnaire");
+    await questionnaire.read();
+    await questionnaire.mechanism({ mechanism: "Tool", operation: "Print", effects: "Output" });
     start.task.move(["full@1/implementation"], false);
     await workspace.tasks(ctx, tasks => tasks.save(start.task));
 
@@ -274,7 +277,7 @@ test("Review announces once and lets the owner inspect progress and findings dur
     assert(reviewer.tools.includes("foreman_review_finish"));
     assert(!reviewer.tools.includes("foreman_review_status"));
     assert(!reviewer.tools.includes("foreman_review_read"));
-    assert.match(JSON.stringify(reviewer.messages), /Investigate every assigned target/);
+    assert.match(JSON.stringify(reviewer.messages), /Review only the assigned Architectural Decisions/);
     assert.doesNotMatch(JSON.stringify(reviewer.messages), /foreground conversation partner|Unapproved cache/);
     const display = panel.render(100);
     assert.match(display.join("\n"), /Running Targeted Review/);
@@ -284,11 +287,11 @@ test("Review announces once and lets the owner inspect progress and findings dur
     assert.notEqual(panel.render(100)[0], display[0]);
     await session.prompt("How far along is the review? What has been flagged?");
     assert.match(JSON.stringify(trace[3].messages), /foreground conversation partner/);
-    assert.doesNotMatch(JSON.stringify(trace[3].messages), /Investigate every assigned target/);
+    assert.doesNotMatch(JSON.stringify(trace[3].messages), /Review only the assigned Architectural Decisions/);
     assert(!trace[3].tools.includes("foreman_review_finish"));
     const results = trace.at(-1).messages.filter(m => m.role === "toolResult");
     assert.deepEqual(JSON.parse(results[0].content[0].text), {
-      strategy: "Targeted Review", completed: 0, remaining: 1, total: 1, flags: 0, current: target,
+      strategy: "Targeted Review", completed: 0, remaining: 1, total: 1, flags: 0, current: decision.id,
     });
     assert.deepEqual(JSON.parse(results[1].content[0].text).items[0].contributions[0].flags, flags);
     assert.match(panel.render(100).join("\n"), /Running Targeted Review/);
@@ -306,7 +309,7 @@ test("Review announces once and lets the owner inspect progress and findings dur
   }
 });
 
-test("Pi reload returns the editor to chat while Free Review resumes pending targets", async t => {
+test("Pi reload returns the editor to chat while Free Review resumes pending decisions after nested codemode completions", async t => {
   const initial = Promise.withResolvers(), resumed = Promise.withResolvers();
   const paused = Promise.withResolvers(), assessment = Promise.withResolvers();
   const theme = { fg: (_, value) => value, bold: value => value };
@@ -326,10 +329,13 @@ test("Pi reload returns the editor to chat while Free Review resumes pending tar
     notify(message, level) { assert.equal(level, "info", message); },
   };
   const pi = await offlinePi(t, [
-    { name: "foreman_review_finish", arguments: { kind: "requirement", id: "R001" } },
+    { name: "codemode", arguments: { code: `
+      await tools.foreman_review_finish({id: "D002"});
+      await tools.foreman_review_finish({id: "D001"});
+    ` } },
     { untilAbort: initial.resolve }, { untilAbort: resumed.resolve },
     { name: "foreman_review_status", arguments: {} }, null,
-    { name: "foreman_review_finish", arguments: { kind: "overall_scope", id: "overall" } }, null,
+    { name: "foreman_review_finish", arguments: { id: "D003" } }, null,
   ], { uiContext });
   const { session, catalog, trace } = pi;
   try {
@@ -339,6 +345,9 @@ test("Pi reload returns the editor to chat while Free Review resumes pending tar
     const start = await pi.host.start(pi.ctx, "lightweight@1/coding", "Example", "");
     const questionnaire = start.context.artifacts.get("questionnaire");
     await questionnaire.requirement(start.context, { statement: "Build a tool", source: { quote: "Build a tool" } });
+    for (const mechanism of ["Import", "Transform", "Export"]) {
+      await questionnaire.mechanism({ mechanism, operation: "Process", effects: "Output" });
+    }
     const plan = start.artifacts.access({ plan: {} }).get("plan");
     await plan.read();
     await plan.overview("Review fixture");
@@ -346,6 +355,9 @@ test("Pi reload returns the editor to chat while Free Review resumes pending tar
     await workspace.tasks(pi.ctx, tasks => tasks.save(start.task));
     const running = pi.host.owner(pi.ctx, "advance-phase");
     await initial.promise;
+    assert(trace[0].tools.includes("codemode"));
+    const nested = trace[1].messages.findLast(m => m.role === "toolResult");
+    assert.equal(nested.isError, false, JSON.stringify(nested.content));
     await session.reload();
     await running;
     await resumed.promise;
@@ -354,7 +366,7 @@ test("Pi reload returns the editor to chat while Free Review resumes pending tar
     assert.match(JSON.stringify(trace[3].messages), /foreground conversation partner/);
     const result = trace[4].messages.findLast(m => m.role === "toolResult");
     assert.deepEqual(JSON.parse(result.content[0].text), {
-      strategy: "Free Review", completed: 1, total: 2, remaining: 1, flags: 0,
+      strategy: "Free Review", completed: 2, total: 3, remaining: 1, flags: 0,
     });
     pi.host.pauseAutomation();
     await paused.promise;

@@ -13,7 +13,7 @@ class ContinueReview extends OwnerAction {
 
 export class SequentialReview extends Step {
   readonly name = "Sequential Review";
-  readonly description = "Examine the assigned target and call foreman_review_finish, then follow the next target returned in this context.";
+  readonly description = "Review the assigned Architectural Decision, call foreman_review_finish, then follow the next decision ID returned in this conversation. Reuse established evidence rather than retracing the same implementation.";
   readonly guidance = new TextPrompt(reviewChatGuidance).register("full.review.sequential.chat");
   private readonly reviewerGuidance = new TextPrompt(reviewGuidance).register("full.review.sequential.guidance");
   readonly actions = { resume_review: new ContinueReview(this) };
@@ -23,7 +23,7 @@ export class SequentialReview extends Step {
   };
   private readonly assignment = new TextPrompt(this.description).register("full.review.sequential.assignment");
   private readonly followUp = new TextPrompt(
-    "The following review work remains unfinished. Continue in this conversation. Examine the assigned targets and call foreman_review_finish for each.",
+    "Continue from the Architectural Decision below. Reuse established evidence, finish this decision and follow the next ID returned.",
   ).register("full.review.sequential.followUp");
 
   async enter(ctx: StepContext) {
@@ -43,7 +43,13 @@ export class SequentialReview extends Step {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     const request = {
       assigned: report.pending[0],
-      material: { ...questionnaire.book, plan: this.plan(ctx) },
+      material: {
+        ...questionnaire.book,
+        decisions: questionnaire.book.decisions.map(d => ({
+          ...d, files: questionnaire.filesFor([d]).map(file => file.id),
+        })),
+        plan: this.plan(ctx),
+      },
       prd: ctx.artifacts.find("prd")?.content,
       scratchpad: ctx.artifacts.find("scratchpad")?.content,
       deviations: ctx.artifacts.find("deviation-history")?.content,
@@ -62,7 +68,7 @@ export class SequentialReview extends Step {
       ].join("\n\n");
       await conversation.send(this.assignment);
       while (report.pending.length) {
-        this.followUp.dynamic = JSON.stringify(report.pending[0], null, 2);
+        this.followUp.dynamic = report.pending[0];
         await conversation.send(this.followUp);
       }
     } finally {
