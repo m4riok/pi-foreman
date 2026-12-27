@@ -51,7 +51,15 @@ Stay in conversation. Only the owner can select Advance or Amend in F10 or /fore
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },
   };
 
-  enter(ctx: StepContext) { ctx.free(); }
+  private readonly start = new TextPrompt(
+    "Present the two-part Proposal Review report now. Ask what the owner wants to discuss or approve, then wait.",
+  ).register("full.proposal-review.start");
+
+  async enter(ctx: StepContext) {
+    await ctx.controlled().send(this.start);
+    ctx.free();
+  }
+
   resume(ctx: StepContext) { ctx.free(); }
 
   selection(ctx: Context, original: string[]) {

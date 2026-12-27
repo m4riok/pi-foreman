@@ -149,12 +149,22 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     await store.save(task);
     if (e.destination) p = e.destination;
   };
+  const proposalTurns = [];
   const convo = {
-    free() {},
+    free() {
+      if (name() === "proposal-review") proposalTurns.push("free");
+    },
     controlled() {
       return {
         async send(prompt) {
-          assert(settings.render(prompt).trim());
+          const assignment = settings.render(prompt).trim();
+          assert(assignment);
+          if (name() === "proposal-review") {
+            assert.match(assignment, /Proposal Review report/);
+            assert(see("foreman_questionnaire_read"));
+            assert(!see("foreman_advance"));
+            proposalTurns.push("report");
+          }
           if (name() === "decisions") assert(prompt.dynamic.includes("D001"));
           if (name() === "declarations") assert(prompt.dynamic.includes("F001"));
           if (name() === "decisions" && ++decisionSends === 1) {
@@ -342,6 +352,9 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     assert(!see("foreman_questionnaire_set_decision_flag"));
     await advance();
     await onEntry("proposal-review");
+    assert.deepEqual(proposalTurns, ["report", "free"]);
+    await new WorkflowExecution(p).resume(convo);
+    assert.deepEqual(proposalTurns, ["report", "free", "free"]);
     const { decisions: [decision], files: [file] } = p.context.artifacts.get("questionnaire").book;
     assert.equal(file.status, "EXAMINED");
     assert.equal(file.approval, "PENDING");
