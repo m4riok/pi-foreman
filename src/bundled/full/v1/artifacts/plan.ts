@@ -175,7 +175,7 @@ export class ImplementationPlan extends Artifact {
   private dependencies(step: Item) {
     const questionnaire: Questionnaire = this.artifacts.get("questionnaire");
     const files = questionnaire.book.files.filter(f => step.files.includes(f.id) && f.status === "EXAMINED");
-    const decisions = questionnaire.decisionsFor(files).filter(d => d.status === "EXAMINED");
+    const decisions = questionnaire.upstream(questionnaire.decisionsFor(files)).filter(d => d.status === "EXAMINED");
     const { requirements, openDecisions } = questionnaire.origins(decisions);
     return { requirements, open_decisions: openDecisions, decisions, files };
   }

@@ -481,6 +481,87 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
 }
 
 for (const owner of ["full", "lightweight"]) {
+  test(`${owner}: architectural support links trace to owner scope across edits and removals`, async t => {
+    const root = await mkdtemp(join(tmpdir(), "foreman-support-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const catalog = await PackageDirectory.catalog(root);
+    const db = new Database(root);
+    await db.access(async conn => {
+      await new PackageManager(catalog).install(conn, catalog.packages.get(owner));
+      const store = new TaskStore(conn, catalog, "project");
+      const workflow = owner + "@1/coding";
+      await store.workflows.activate(workflow, true);
+      const task = await store.create(workflow, "Support", "");
+      const artifacts = new TaskArtifacts(catalog, task, db.query).access({ questionnaire: {}, plan: {} });
+      const doc = artifacts.get("questionnaire");
+      const plan = artifacts.get("plan");
+      const ctx = { artifacts, step: owner + "@1/proposal-review", userMessages: () => ["Import feeds", "Export feeds"] };
+      const q = async (name, input) => doc.tools[name].run(ctx, input);
+      const link = (decision_id, target) => q("add_decision_contribution", {
+        decision_id, link: { ...target, contribution: "Supplies feed records" },
+      });
+      await doc.read();
+      for (const statement of ctx.userMessages()) await doc.requirement(ctx, { statement, source: { quote: statement } });
+      await doc.question({ requirement_id: "R001", question: "Which format?", ambiguity: "CSV or XML" });
+      for (const mechanism of ["Import", "Export", "Cache", "Cache storage"]) {
+        await doc.mechanism({ mechanism, operation: "Process feeds", effects: "Data available" });
+      }
+      await link("D001", { open_decision_id: "O001" });
+      await link("D002", { requirement_id: "R002" });
+      await assert.rejects(link("D003", { decision_id: "D003" }), /cannot support itself/);
+      await assert.rejects(link("D003", { decision_id: "D999" }), /Unknown record/);
+      await assert.rejects(link("D003", { decision_id: "D001", requirement_id: "R001" }), /Invalid submission/);
+      const cache = await link("D003", { decision_id: "D004" });
+      assert(doc.architectureIssues().some(issue => issue.includes("D004: add at least one contribution")));
+      await link("D004", { decision_id: "D003" });
+      assert.deepEqual(doc.architectureIssues().map(issue => issue.slice(0, 4)), ["D003", "D004"]);
+      await q("update_decision_contribution", {
+        decision_id: "D003", contribution_id: cache, link: { decision_id: "D001", contribution: "Retains import data" },
+      });
+      await doc.read();
+      assert.deepEqual(doc.architectureIssues(), []);
+      const storage = doc.book.decisions[3];
+      const material = doc.decisionEvidence(storage);
+      assert.deepEqual(material.supported.map(d => d.id), ["D003", "D001"]);
+      assert.deepEqual(material.openDecisions.map(q => q.id), ["O001"]);
+      assert.deepEqual(material.requirements.map(r => r.id), ["R001"]);
+      assert.throws(() => doc.propose("O001", "D004"), /must be active and linked/);
+      assert.throws(() => doc.affected(ctx, { decision_id: "D004", requirement_id: "R002" }, true), /not a requirement/);
+
+      await doc.operation({ cwd: root }, { operation: "create", path: "storage.ts", change: "Store feed" });
+      const contribution_id = await doc.connectFile("F001", { decision_id: "D004", contribution: "Store" });
+      for (const decision_id of ["D001", "D003", "D004"]) {
+        for (const finding of decisionFinding) await doc.architecturalFinding(ctx, { decision_id, finding });
+        await doc.affected(ctx, { decision_id, requirement_id: "R001" }, true);
+        await doc.finishDecision(ctx, decision_id);
+        await doc.approve(ctx, { id: decision_id, approval: "APPROVED" });
+      }
+      for (const finding of fileFinding) await doc.fileFinding(ctx, { file_id: "F001", finding });
+      await doc.assess(ctx, { file_id: "F001", contribution_id, assessment: "Store", discrepancies: null });
+      await doc.finishFile(ctx, "F001");
+      const step_id = await plan.create({ title: "Storage", instructions: "Store", verification: "Read" });
+      for (const reference of ["F001", "D004", "D003", "O001", "R001"]) await plan.link({ step_id, reference }, true);
+      const stepIssues = () => plan.issues().filter(issue => issue.startsWith(step_id + ":"));
+      assert.deepEqual(stepIssues(), [step_id + ": missing decisions reference D001"]);
+      await plan.link({ step_id, reference: "D001" }, true);
+      assert.deepEqual(stepIssues(), []);
+
+      await doc.mechanism({ mechanism: "Import", operation: "Read once", effects: "Data available" }, "D001");
+      assert.equal(storage.approval, "REEXAMINATION_REQUIRED");
+      assert.equal(doc.book.files[0].status, "REEXAMINATION_REQUIRED");
+      await link("D003", { decision_id: "D002" });
+      await doc.withdrawDecision("D001");
+      await doc.read();
+      assert.deepEqual(doc.architectureIssues(), ["O001: no linked architectural decision", "R001: no linked architectural decision"]);
+      assert.deepEqual(doc.book.decisions.map(d => d.id), ["D002", "D003", "D004"]);
+      assert.deepEqual(doc.book.decisions[2].examination.necessity.affected_requirements, []);
+      assert.deepEqual(doc.fileEvidence(doc.book.files[0]).requirements.map(r => r.id), ["R002"]);
+      await doc.withdrawRequirement("R002");
+      assert.deepEqual(doc.book.decisions, []);
+      assert.deepEqual(doc.book.files, []);
+    });
+  });
+
   test(`${owner}: reaffirmed assessments follow amended contribution destinations`, async t => {
     const root = await mkdtemp(join(tmpdir(), "foreman-review-"));
     t.after(() => rm(root, { recursive: true, force: true }));

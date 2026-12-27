@@ -36,9 +36,11 @@ const operation = {
   path: text, operation: Type.Enum(["create", "modify", "delete", "rename"] as const),
   destination: Type.Optional(text), change: Type.String({ pattern: "\\S", maxLength: 1000 }),
 };
+const contribution = Type.String({ pattern: "\\S", maxLength: 400 });
 const origin = Type.Union([
-  Type.Object({ requirement_id, contribution: Type.String({ pattern: "\\S", maxLength: 400 }) }, strict),
-  Type.Object({ open_decision_id, contribution: Type.String({ pattern: "\\S", maxLength: 400 }) }, strict),
+  Type.Object({ requirement_id, contribution }, strict),
+  Type.Object({ open_decision_id, contribution }, strict),
+  Type.Object({ decision_id, contribution }, strict),
 ]);
 const implementation = Type.Object({ decision_id, contribution: Type.String({ pattern: "\\S", maxLength: 500 }) }, strict);
 const nullable = Type.Union([Type.Null(), Type.String({ pattern: "\\S", maxLength: 750 })]);
@@ -232,13 +234,35 @@ export class Questionnaire extends Artifact {
     return item;
   }
 
-  target(link: Basis) { return "open_decision_id" in link ? link.open_decision_id : link.requirement_id; }
+  target(link: Basis) {
+    if ("decision_id" in link) return link.decision_id;
+    return "open_decision_id" in link ? link.open_decision_id : link.requirement_id;
+  }
+
+  // Follow each contribution from the supporting mechanism toward the design it serves.
+  upstream(decisions: Decision[]) {
+    const byId = new Map(this.book.decisions.map(d => [d.id, d]));
+    const reached = new Set(decisions);
+    for (const d of reached) {
+      for (const link of d.links) {
+        if ("decision_id" in link) {
+          const target = byId.get(link.decision_id);
+          if (target) reached.add(target);
+        }
+      }
+    }
+    return [...reached];
+  }
 
   origins(decisions: Decision[]) {
-    const ids = new Set(decisions.flatMap(d => d.links.map(link => this.target(link))));
+    const upstream = this.upstream(decisions);
+    const ids = new Set(upstream.flatMap(d => d.links.map(link => this.target(link))));
     const openDecisions = this.book.openDecisions.filter(q => ids.has(q.id));
     openDecisions.forEach(q => ids.add(q.requirement_id));
-    return { requirements: this.book.requirements.filter(r => ids.has(r.id)), openDecisions };
+    const requirements = this.book.requirements.filter(r => ids.has(r.id));
+    const supported = upstream.filter(d => !decisions.includes(d));
+    return supported.length ? { requirements, openDecisions, supported: supported.map(d => this.declaration(d)) }
+      : { requirements, openDecisions };
   }
 
   decisionsFor(files: Pick<Declaration, "links">[]) {
@@ -251,8 +275,26 @@ export class Questionnaire extends Artifact {
     return this.book.files.filter(f => f.links.some(l => ids.has(l.decision_id)));
   }
 
+  // Walk the same links in reverse. Only decisions reachable from an origin are grounded.
   private dependencies(ids: Set<string>) {
-    return this.book.decisions.filter(d => d.links.some(l => ids.has(this.target(l))));
+    const incoming = new Map<string, Decision[]>();
+    for (const d of this.book.decisions) {
+      for (const link of d.links) {
+        const id = this.target(link);
+        const entries = incoming.get(id);
+        if (entries) entries.push(d);
+        else incoming.set(id, [d]);
+      }
+    }
+    const targets = new Set(ids);
+    const reached = new Set<Decision>();
+    for (const id of targets) {
+      for (const d of incoming.get(id) ?? []) {
+        reached.add(d);
+        targets.add(d.id);
+      }
+    }
+    return [...reached];
   }
 
   private declaration(item: Proposal) {
@@ -298,12 +340,19 @@ export class Questionnaire extends Artifact {
     return rows.filter(r => !r.links.length).map(r => r.id + ": add at least one contribution");
   }
 
+  private groundedDecisions() {
+    const { requirements, openDecisions } = this.book;
+    return new Set(this.dependencies(new Set([...requirements, ...openDecisions].map(r => r.id))));
+  }
+
   architectureIssues() {
     const { decisions, requirements, openDecisions } = this.book;
-    const valid = new Set([...requirements, ...openDecisions].map(r => r.id));
+    const grounded = this.groundedDecisions();
+    const valid = new Set([...requirements, ...openDecisions, ...decisions].map(r => r.id));
     const covered = new Set<string>();
     const issues: string[] = [];
     for (const d of decisions) {
+      if (d.links.length && !grounded.has(d)) issues.push(d.id + ": no path to a requirement or Open Decision");
       for (const link of d.links) {
         const id = this.target(link);
         if (!valid.has(id)) issues.push(`${d.id}: missing link target ${id}. Update or remove the decision.`);
@@ -382,6 +431,13 @@ export class Questionnaire extends Artifact {
     this.affectedIds.add(file.id);
   }
 
+  private mechanismChanged(decision: Decision) {
+    this.decisionChanged(decision, true);
+    for (const support of this.dependencies(new Set([decision.id]))) {
+      if (support !== decision) this.decisionChanged(support);
+    }
+  }
+
   private decisionChanged(decision: Decision, mechanism = false) {
     this.revisit(decision);
     this.affectedIds.add(decision.id);
@@ -453,13 +509,18 @@ export class Questionnaire extends Artifact {
 
   private prune(ids: Set<string>) {
     this.book.openDecisions = this.book.openDecisions.filter(q => !ids.has(q.id));
-    for (const d of this.dependencies(ids)) {
+    const affected = this.dependencies(ids);
+    const grounded = this.groundedDecisions();
+    for (const d of affected) {
+      if (grounded.has(d)) continue;
+      ids.add(d.id);
+      this.dropDecision(d);
+    }
+    for (const d of affected) {
+      if (ids.has(d.id)) continue;
+      const before = d.links.length;
       d.links = d.links.filter(link => !ids.has(this.target(link)));
-      if (d.links.length === 0) {
-        this.dropDecision(d);
-        continue;
-      }
-      this.decisionChanged(d, true);
+      this.decisionChanged(d, before !== d.links.length);
       const necessity = d.examination?.necessity;
       if (!necessity) continue;
       const valid = this.origins([d]).requirements.map(r => r.id);
@@ -528,21 +589,25 @@ export class Questionnaire extends Artifact {
     const { mechanism, operation, effects } = current;
     if (equal(input, { mechanism, operation, effects })) return id;
     Object.assign(current, input);
-    this.decisionChanged(current, true);
+    this.mechanismChanged(current);
     return this.commit(id);
   }
 
   async connectDecision(parent: string, link: Basis, id?: string) {
     const d = this.require(this.book.decisions, parent);
     if ("requirement_id" in link) this.require(this.book.requirements, link.requirement_id);
-    else this.require(this.book.openDecisions, link.open_decision_id);
+    else if ("open_decision_id" in link) this.require(this.book.openDecisions, link.open_decision_id);
+    else {
+      if (parent === link.decision_id) throw new Error(parent + ": a decision cannot support itself");
+      this.require(this.book.decisions, link.decision_id);
+    }
     const replacement = { ...link, id: id ?? this.next("contribution") };
     if (id) {
       const old = this.require(d.links, id);
       if (equal(old, replacement)) return id;
       d.links[d.links.indexOf(old)] = replacement;
     } else d.links.push(replacement);
-    this.decisionChanged(d, true);
+    this.mechanismChanged(d);
     return this.commit(replacement.id);
   }
 
@@ -550,7 +615,7 @@ export class Questionnaire extends Artifact {
     const d = this.require(this.book.decisions, parent);
     this.require(d.links, id);
     d.links = d.links.filter(link => link.id !== id);
-    this.decisionChanged(d, true);
+    this.mechanismChanged(d);
     return this.commit(id);
   }
 
@@ -566,6 +631,7 @@ export class Questionnaire extends Artifact {
 
   withdrawDecision(id: string) {
     this.dropDecision(this.require(this.book.decisions, id));
+    this.prune(new Set([id]));
     return this.commit(id);
   }
 
@@ -1192,7 +1258,7 @@ class AddDecisionContribution extends ArtifactTool<typeof submissions.add_decisi
   readonly scope = "WRITE";
   readonly parameters = submissions.add_decision_contribution;
   readonly description = new TextPrompt(
-    "Link a decision to a requirement or Open Decision. Returns a contribution ID.",
+    "Link a decision to a requirement, an Open Decision or another Architectural Decision it supports. Returns a contribution ID.",
   ).register("lightweight.questionnaire.add_decision_contribution");
 
   run(ctx: ToolContext, input: Submission<"add_decision_contribution">) {
@@ -1302,7 +1368,7 @@ class AddAffectedRequirement extends ArtifactTool<typeof submissions.add_affecte
   readonly scope = "WRITE";
   readonly parameters = submissions.add_affected_requirement;
   readonly description = new TextPrompt(
-    "Add one direct or Open Decision origin requirement to the necessity finding.",
+    "Add one requirement reached directly, through an Open Decision or through supported Architectural Decisions to the necessity finding.",
   ).register("lightweight.questionnaire.add_affected_requirement");
 
   override available(ctx: Context) {

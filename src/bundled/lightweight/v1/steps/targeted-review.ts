@@ -119,7 +119,7 @@ Assess each architectural and file contribution separately by contribution_id, i
     const { kind, id } = target;
     const direct = doc.book.decisions.filter(d => {
       if (kind === "requirement") return doc.origins([d]).requirements.some(r => r.id === id);
-      if (kind === "open_decision") return d.links.some(link => doc.target(link) === id);
+      if (kind === "open_decision") return doc.origins([d]).openDecisions.some(q => q.id === id);
       return kind === "architectural_decision" && d.id === id;
     });
     const files = direct.length ? doc.filesFor(direct) : doc.book.files.filter(f => {
