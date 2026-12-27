@@ -23,7 +23,7 @@ export class Run {
     this.conversations = new PiConversations(session, ctx, position, automation, async () => {
       await this.save();
       automation.check();
-      session.tools.apply(position, session.selection.original);
+      await session.present(ctx, position);
     });
   }
 
@@ -37,7 +37,7 @@ export class Run {
     if (!step || task.waiting) return this.session.show(this.ctx, this.position);
     if (created || task.reenter) return this.enter();
     await this.position.observe("refresh");
-    await this.session.present(this.ctx, this.position);
+    await this.session.present(this.ctx, this.position, "starting");
     await this.execution.resume(this.conversations);
     return this.finish();
   }
@@ -46,7 +46,7 @@ export class Run {
     this.position.task.entered();
     await this.position.observe("entry");
     await this.save();
-    await this.session.present(this.ctx, this.position);
+    await this.session.present(this.ctx, this.position, "starting");
     this.automation.check();
     this.conversations.guideMain();
     await this.execution.enter(this.conversations);

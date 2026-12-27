@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ModelChoice } from "../api.ts";
 import type { Position } from "../engine/position.ts";
 import type { StatusPanel } from "../ui/status.ts";
 
@@ -18,6 +19,9 @@ export class Automation {
   private interrupt?: Interrupt;
   private release?: () => void;
   private unsubscribe?: () => void;
+
+  // The isolated conversation outlives individual sends, including pauses.
+  backgroundModel?: ModelChoice;
 
   constructor(status: StatusPanel) { this.status = status; }
 

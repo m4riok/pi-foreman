@@ -120,9 +120,10 @@ export class Participation implements ConversationHost {
     return position;
   }
 
-  async present(ctx: ExtensionContext, position: Position) {
+  async present(ctx: ExtensionContext, position: Position, stage?: "starting") {
     if (position.task.status === "COMPLETE") return this.disable(ctx);
-    if (position.task.id === this.selection.id) await this.presentation.show(ctx, position);
+    if (position.task.id !== this.selection.id) return;
+    await this.presentation.show(ctx, position, stage ?? this.active?.automation.backgroundModel);
   }
 
   async refresh(ctx: ExtensionContext, event: Observation = "refresh"): Promise<Position | undefined> {

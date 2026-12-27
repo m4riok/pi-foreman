@@ -6,11 +6,13 @@ import type { Conversations, ControlledConversation, ConversationResult, Isolate
 import type { Position } from "../engine/position.ts";
 import { Settings } from "../settings.ts";
 import type { Automation, Interrupt } from "./automation.ts";
+import type { SessionSelection } from "./selection.ts";
 import type { ToolSelection } from "./tools.ts";
 
 export interface ConversationHost {
   pi: ExtensionAPI;
   tools: ToolSelection;
+  selection: SessionSelection;
   home: string;
   preflight(ctx: ExtensionContext, call: ToolCall, isolated: boolean): Promise<string | undefined>;
   invoke(ctx: ExtensionContext, call: ToolCall, isolated: boolean): Promise<string>;
@@ -118,14 +120,17 @@ class IsolatedSession implements IsolatedConversation {
     });
   }
 
-  async dispose() { (await this.session).dispose(); }
+  async dispose() {
+    this.binding.automation.backgroundModel = undefined;
+    (await this.session).dispose();
+  }
 }
 
 /** Each execution gets one immutable binding. Presentation never replaces it. */
 export class PiConversations implements Conversations {
   private readonly host: ConversationHost;
   readonly ctx: ExtensionContext;
-  private readonly automation: Automation;
+  readonly automation: Automation;
   private readonly position: Position;
   private readonly prepare: () => Promise<void>;
   private guided = false;
@@ -173,8 +178,9 @@ export class PiConversations implements Conversations {
   private async open(options: IsolatedOptions) {
     const { host, ctx, position } = this;
     const guidance = position.guidance(options);
-    const { cwd, model, thinkingLevel, modelRegistry } = ctx;
-    if (!model) throw new Error("An isolated conversation requires a selected Pi model");
+    const { cwd, modelRegistry } = ctx;
+    const { model, thinkingLevel } = await host.selection.isolated(ctx, position.model);
+    this.automation.backgroundModel = { provider: model.provider, id: model.id, thinking: thinkingLevel };
     const tools = new IsolatedTools(host, ctx, position, options.tools);
     const settingsManager = SettingsManager.inMemory();
     const resourceLoader = new DefaultResourceLoader({
@@ -201,6 +207,7 @@ export class PiConversations implements Conversations {
       cwd, agentDir: host.home, model, thinkingLevel, modelRuntime, resourceLoader,
       sessionManager: SessionManager.inMemory(cwd), settingsManager, customTools: tools.definitions, tools: tools.allowed,
     });
+    this.automation.backgroundModel.thinking = session.thinkingLevel;
     await session.bindExtensions({});
     session.agent.streamFunction = (selected, input, options) => modelRegistry.streamSimple(selected, input, options);
     if (guidance) await session.sendCustomMessage({ customType: "foreman.guidance", content: guidance, display: false });

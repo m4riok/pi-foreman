@@ -50,7 +50,8 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
   modelRuntime.streamSimple = (m, { messages }, options) => {
     const response = responses[trace.length];
     const call = response?.untilAbort ? null : response;
-    trace.push({ messages: structuredClone(messages), tools: getCurrentTools(messages).map(tool => tool.name), last: messages.at(-1) });
+    trace.push({ model: m.id, thinking: options.reasoning ?? "off", messages: structuredClone(messages),
+      tools: getCurrentTools(messages).map(tool => tool.name), last: messages.at(-1) });
     const output = {
       role: "assistant", api: m.api, provider: m.provider, model: m.id, timestamp: Date.now(),
       content: call ? [{ type: "toolCall", id: "call" + trace.length, ...call }] : [{ type: "text", text: "OK" }],
@@ -147,7 +148,15 @@ for (const isolated of [false, true]) {
     try {
       catalog.discover(pkg, []);
       await host.workspace.storage(db => host.workspace.packages.install(db, pkg));
-      await host.workspace.workflows(store => store.activate("automation", true));
+      const originalModel = session.model;
+      const worker = { ...originalModel, id: "worker", reasoning: true };
+      const chat = { ...originalModel, id: "chat", reasoning: true };
+      session.modelRuntime.getModel = (provider, id) => [originalModel, worker, chat].find(m => m.provider === provider && m.id === id);
+      session.modelRuntime.checkAuth = async provider => provider === originalModel.provider;
+      await host.workspace.workflows(async store => {
+        await store.setModel("automation", { provider: worker.provider, id: worker.id, thinking: "high" });
+        await store.activate("automation", true);
+      });
       const original = host.pi.getActiveTools();
       const running = host.start(ctx, "automation", "Task", "");
       await second.promise;
@@ -155,7 +164,18 @@ for (const isolated of [false, true]) {
       assert.match(panel.render(100).join("\n"), /● Running Loop/);
       assert.doesNotMatch(panel.render(100)[0], /━━━━/);
       assert.equal(host.canPause, isolated);
+      assert.equal(trace[1].model, "worker");
+      assert.equal(trace[1].thinking, "high");
+      assert.match(panel.render(100).join("\n"), /Model: test\/worker · high/);
+      assert.equal(session.model.id, isolated ? originalModel.id : worker.id);
+      assert.equal(session.thinkingLevel, isolated ? "off" : "high");
       if (isolated) {
+        await session.setModel(chat);
+        session.setThinkingLevel("low");
+        await host.preflight(ctx, { name: "read", input: {} }, true);
+        assert.equal(session.model.id, "chat");
+        assert.equal(session.thinkingLevel, "low");
+        assert.match(panel.render(100).join("\n"), /Model: test\/worker · high/);
         await session.prompt("/foreman"); // Esc closes the palette without interrupting the send.
         assert(!host.paused);
         assert.match(panel.render(100).join("\n"), /Running Loop/);
@@ -167,7 +187,10 @@ for (const isolated of [false, true]) {
       assert.match(panel.render(100).join("\n"), /Paused/);
       assert.match(panel.render(100)[0], /━━━━/);
       assert(!host.canPause);
+      session.setThinkingLevel("medium");
       await session.prompt("Discuss the current item");
+      assert.equal(trace[2].model, isolated ? "chat" : "worker");
+      assert.equal(trace[2].thinking, isolated ? "medium" : "high");
       assert.deepEqual(completed, [1]);
       assert.equal(trace.length, 3);
       assert.match(JSON.stringify(trace[2].messages), /Keep step guidance/);
@@ -180,7 +203,11 @@ for (const isolated of [false, true]) {
       assert.doesNotMatch(panel.render(100)[0], /━━━━/);
       assert.deepEqual(completed, [1, 2]);
       assert.match(JSON.stringify(trace[3].last), /Resume the interrupted/);
+      assert.equal(trace[3].model, "worker");
+      assert.equal(trace[3].thinking, "high");
       await host.disable(ctx);
+      assert.equal(session.model.id, isolated ? "chat" : originalModel.id);
+      assert.equal(session.thinkingLevel, isolated ? "medium" : "off");
       await disposed.promise;
       assert.deepEqual(panel.render(100), []);
       assert.deepEqual(completed, [1, 2]);

@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ModelChoice } from "../api.ts";
 import type { Position } from "../engine/position.ts";
 import { StatusPanel, type Level } from "../ui/status.ts";
 import { Delegation } from "./delegation.ts";
@@ -26,16 +27,18 @@ export class Presentation {
     this.tick = tick;
   }
 
-  async show(ctx: ExtensionContext, position: Position) {
+  async show(ctx: ExtensionContext, position: Position, target?: "starting" | ModelChoice) {
     const { original } = this.selection;
     this.delegation.apply(position, this.workspace.host(ctx), original);
     this.tools.apply(position, original);
-    await this.selection.apply(ctx, position.model);
+    // Step entry precedes the choice of a foreground or isolated conversation.
+    if (!target) await this.selection.apply(ctx, position.model);
     this.monitor(ctx, position.step?.value.intervalMs?.(position.context));
     const { initializing, question } = position.task;
     const phase = position.phase?.value.name ?? (initializing || question ? "Initialization" : "Workflow finished");
-    const override = position.model && { ...position.model, thinking: this.pi.getThinkingLevel() };
-    this.status.show(position, phase, override);
+    const model = target === "starting" ? undefined
+      : target ?? (position.model && { ...position.model, thinking: this.pi.getThinkingLevel() });
+    this.status.show(position, phase, model);
   }
 
   notify(ctx: ExtensionContext, text: string, level: Level) {

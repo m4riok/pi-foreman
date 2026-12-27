@@ -54,12 +54,27 @@ export class SessionSelection {
     if (!override) this.save({ task: this.id, original: this.original });
   }
 
-  private async switchModel(ctx: ExtensionContext, target: ModelChoice) {
-    if (ctx.model?.provider === target.provider && ctx.model.id === target.id) return;
+  async isolated(ctx: ExtensionContext, override?: ModelChoice) {
+    // Release any preceding foreground override before inheriting Pi's defaults.
+    await this.apply(ctx);
+    const model = override ? this.resolve(ctx, override) : ctx.model;
+    if (!model) throw new Error("An isolated conversation requires a selected Pi model");
+    return { model, thinkingLevel: override?.thinking ?? this.pi.getThinkingLevel() };
+  }
+
+  private resolve(ctx: ExtensionContext, target: ModelChoice) {
+    if (ctx.model?.provider === target.provider && ctx.model.id === target.id) return ctx.model;
     const model = ctx.modelRegistry.find(target.provider, target.id);
+    if (!model) throw new Error(`Model unavailable: ${target.provider}/${target.id}`);
+    return model;
+  }
+
+  private async switchModel(ctx: ExtensionContext, target: ModelChoice) {
+    const model = this.resolve(ctx, target);
+    if (model === ctx.model) return;
     this.applying = true;
     try {
-      if (model && await this.pi.setModel(model)) return;
+      if (await this.pi.setModel(model)) return;
       throw new Error(`Model unavailable: ${target.provider}/${target.id}`);
     } finally {
       this.applying = false;
