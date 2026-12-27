@@ -11,7 +11,7 @@ export interface Work { baselines: Baseline[] }
 class Monitor {
   private readonly blocked = new TextPrompt(
     "Investigate and consult existing workers. Answer for your whole delegation tree with foreman_deviation-history_acknowledge for each ID: ACKNOWLEDGED requires an explanation and intended corrective action; NOT_MINE requires the basis for concluding neither you nor your workers made the change. Implementation, delegation of implementation and implementation completion remain blocked until all responses are recorded. Acknowledgement is not approval or resolution.",
-  ).register("lightweight.implementation.blocked");
+  ).register({ key: "lightweight.implementation.blocked", name: "Blocked Operation", group: "Implementation" });
   private readonly investigation = new Set([
     "read", "grep", "find", "ls", "codemode",
     "subagent_agents", "subagent_status", "subagent_steer", "subagent_stop", "subagent_wait", "subagent_reply",
@@ -97,7 +97,7 @@ Report each step by its Plan ID with foreman_plan_progress (done: true after ver
 If the scope needs revision, explain why and ask the owner to choose Return to Planning. When finished, report the results and verification to the owner. Only the owner can select Advance in /foreman.
 After revisions, pending means reassess, not reimplement. Inspect existing work first, keep valid code, modify only what no longer fits, and add only missing work. Verify against the revised criteria before reporting completion. No edit is needed if the existing implementation already satisfies them. Communicate revisions to workers before resuming.
 You coordinate delegated work. Give each worker relevant task context, instructions, approved boundaries and architectural decisions. Report results and progress yourself. Investigate and answer for deviations throughout your delegation tree. Delegate only work permitted in this activity.`,
-  ).register("lightweight.implementation.guidance");
+  ).register({ key: "lightweight.implementation.guidance", name: "Implementation Guidance", group: "Implementation" });
   readonly artifacts = { "deviation-history": DeviationHistory };
   readonly usage = {
     questionnaire: { scopes: ["READ"] }, plan: {}, prd: { scopes: ["READ"] },
@@ -115,7 +115,7 @@ You coordinate delegated work. Give each worker relevant task context, instructi
 
   private readonly start = new TextPrompt(
     "Proceed with implementation according to the approved plan. Verify and record progress for each step, then report the results to the owner.",
-  ).register("lightweight.implementation.start");
+  ).register({ key: "lightweight.implementation.start", name: "Implementation Start", group: "Implementation" });
 
   async enter(ctx: StepContext<Work>) {
     if (!ctx.repeating) await ctx.controlled().send(this.start);

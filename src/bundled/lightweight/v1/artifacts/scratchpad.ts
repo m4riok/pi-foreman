@@ -66,7 +66,7 @@ Preserve working knowledge for later participants without repeating investigatio
 ## Implementation notes
 ## Verification findings
 Preserve section order, heading hierarchy, formatting, terminology and requirement IDs. Be concise and unambiguous. Avoid unnecessary jargon and repetition, omit genuinely inapplicable sections and leave no placeholders.`,
-  ).register("lightweight.scratchpad.read");
+  ).register({ key: "lightweight.scratchpad.read", name: "Read Scratchpad", group: "Scratchpad Tools" });
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -78,7 +78,7 @@ Preserve section order, heading hierarchy, formatting, terminology and requireme
 class EditNotes extends ArtifactTool<typeof changes> {
   readonly scope = "WRITE";
   readonly parameters = changes;
-  readonly description = new TextPrompt("Append notes or replace a unique scratchpad passage.").register("lightweight.scratchpad.write");
+  readonly description = new TextPrompt("Append notes or replace a unique scratchpad passage.").register({ key: "lightweight.scratchpad.write", name: "Edit Scratchpad", group: "Scratchpad Tools" });
 
   run(ctx: ToolContext, input: Change) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);

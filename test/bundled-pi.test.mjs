@@ -140,6 +140,87 @@ test("Foreman registers only the palette and settings; Esc returns each browser 
   }
 });
 
+test("Prompt registration requires a key, name and group", async () => {
+  const { PromptScope, TextPrompt } = await import("../src/engine/prompts.ts");
+  const registration = { key: "sample", name: "Sample", group: "Instructions" };
+  new PromptScope("test").build(() => {
+    for (const field of Object.keys(registration)) {
+      for (const value of [undefined, "  "]) {
+        assert.throws(() => new TextPrompt("Default").register({ ...registration, [field]: value }),
+          new RegExp(`registration ${field} is required`));
+      }
+    }
+  });
+});
+
+test("Settings edits static prompts by owner and group, preserves dynamic text and resets overrides", async t => {
+  const { Settings } = await import("../src/settings.ts");
+  const theme = { fg: (_, text) => text, bold: text => text, style: text => text };
+  const tui = { terminal: { rows: 35 }, requestRender() {} };
+  const down = "\x1b[B", enter = "\r", escape = "\x1b";
+  const screens = [];
+  const uiContext = {
+    setWidget() {},
+    notify(message) { assert.fail(message); },
+    editor() { assert.fail("Prompt editing must stay in a Foreman dialog"); },
+    custom(factory, options) {
+      assert.equal(options.overlay, true);
+      return new Promise(resolve => {
+        const popup = factory(tui, theme, {}, resolve);
+        const [expected, ...keys] = screens.shift();
+        const render = () => popup.render(options.overlayOptions.width).join("\n");
+        assert.match(render(), expected);
+        for (const key of keys) {
+          popup.handleInput(key);
+          render();
+        }
+      });
+    },
+  };
+  const { session, host, catalog } = await offlinePi(t, [], { uiContext });
+  const { workspace } = host;
+  const load = () => workspace.storage(db => Settings.load(db, catalog));
+  try {
+    await workspace.storage(db => workspace.packages.install(db, catalog.packages.get("full")));
+    const planning = catalog.promptDefaults().get("full.planning.phase");
+    planning.dynamic = "Current task evidence";
+    const custom = "Changed instructions\nKeep this second line.";
+    const paste = `\x1b[200~${custom}\x1b[201~`;
+    screens.push(
+      [/Settings.*Prompts/s, down, down, down, enter],
+      [/Prompts.*Foreman.*Full/s, enter],
+      [/Prompts · Foreman.*Workflow.*Tools/s, enter, down, enter],
+      [/Workflow · Workflow Context.*Shift\+Enter New line.*Esc Cancel/s, "x", escape],
+      [/Workflow Context.*Resume Automation/s, escape],
+      [/Prompts.*Full/s, down, enter],
+      [/Prompts · Full.*Phases.*Planning.*Questionnaire Tools/s, enter, down, enter],
+      [/Phases · Planning Guidance.*Follow the instructions.*Enter Apply/s, "\x15", paste, enter],
+      [/Planning Guidance  ·  Custom.*Changed instructions/s, escape],
+      [/Prompts/, escape], [/Settings/, escape],
+    );
+    await session.prompt("/foreman-settings");
+    const saved = await load();
+    assert.equal(saved.promptOverride("workflowContext"), undefined);
+    assert.equal(saved.render(planning), custom + "\n\nCurrent task evidence");
+
+    screens.push(
+      [/Settings/, enter], [/Prompts/, down, enter],
+      [/Prompts · Full/, enter, down, enter], [/Edit.*Reset to Default/s, enter],
+      [/Phases · Planning Guidance.*Changed instructions.*Keep this second line\./s, "x", escape],
+      [/Planning Guidance  ·  Custom.*Changed instructions/s, enter], [/Reset to Default/, down, enter],
+      [/Planning Guidance\s*│.*Follow the instructions/s, escape],
+      [/Prompts/, escape], [/Settings/, escape],
+    );
+    await session.prompt("/foreman-settings");
+    const reset = await load();
+    assert.equal(reset.promptOverride(catalog.prompts.id(planning)), undefined);
+    assert.equal(reset.render(planning), planning.static + "\n\nCurrent task evidence");
+    assert.equal(screens.length, 0);
+  } finally {
+    session.dispose();
+  }
+});
+
 for (const isolated of [false, true]) {
   test(`${isolated ? "isolated" : "controlled"} automation pauses for chat, resumes in place and stops on exit`, async t => {
     let panel, closeMenu = true;
@@ -171,8 +252,8 @@ for (const isolated of [false, true]) {
     class Stage extends Phase { name = "Phase"; }
     class Loop extends Step {
       name = "Loop";
-      guidance = new TextPrompt("Keep step guidance").register("automation.guidance");
-      assignment = new TextPrompt("Work on the next item").register("automation.assignment");
+      guidance = new TextPrompt("Keep step guidance").register({ key: "automation.guidance", name: "Step Guidance", group: "Steps" });
+      assignment = new TextPrompt("Work on the next item").register({ key: "automation.assignment", name: "Assignment", group: "Steps" });
       selection() { return ["read"]; }
       async enter(ctx) {
         const conversation = isolated ? ctx.isolated({ tools: ["read"] }) : ctx.controlled();
@@ -669,7 +750,7 @@ for (const boundary of [false, true]) {
       }
       class Continue extends Step {
         name = "Continue";
-        prompt = new TextPrompt("Controlled successor").register("approval.continue");
+        prompt = new TextPrompt("Controlled successor").register({ key: "approval.continue", name: "Continue", group: "Steps" });
         async enter(ctx) {
           events.push("enter");
           await ctx.controlled().send(this.prompt);

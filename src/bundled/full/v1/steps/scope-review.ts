@@ -22,7 +22,7 @@ export class ScopeReview extends Step {
     `Read foreman_questionnaire_read. Briefly present the recorded requirements and open decisions by ID, including each question's origin, and invite corrections. The owner can inspect the evidence in View Current Task → Questionnaire. Discuss what was actually requested and what remains unclear, not proposed architecture.
 Apply owner corrections directly, one record at a time. Use foreman_questionnaire_record_owner_answer only for explicit answers with evidence. After changing a requirement, check every affected question: correct it, remove it if no longer applicable or reaffirm it with a specific reason. Removing a requirement also removes its questions and unsupported downstream records. Inspect shared survivors and reassess their meaning. Do not invent replacements or treat silence as consent.
 Use foreman_questionnaire_set_approval separately for each requirement and Open Decision the owner accepts. Every one needs APPROVED before leaving. Approval of an unanswered question accepts the question, not a resolution. Changes invalidate affected approvals; review them again. Unanswered questions may remain open. Stay in conversation until the owner selects Finish scope review in F10 or /foreman. This does not authorize implementation.`,
-  ).register("full.scope-review.guidance");
+  ).register({ key: "full.scope-review.guidance", name: "Scope Review Guidance", group: "Planning" });
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };

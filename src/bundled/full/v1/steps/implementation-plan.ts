@@ -17,7 +17,7 @@ Use foreman_plan_set_overview for the Markdown overview:
 Choose the sequence and grouping of work. For each coherent step, give a title, detailed Markdown instructions explaining how to implement and integrate it, behavior to preserve and how to verify the result. Work may span multiple files.
 Use foreman_plan_create_step for the title, instructions and verification of each new step. Foreman assigns IDs. Add each reference separately with foreman_plan_add_reference using the step_id and reference ID. Link one or more file operations and exactly all their upstream decisions, Open Decisions and requirements, including question origins. When amending, use foreman_plan_edit_overview or foreman_plan_edit_step to replace an exact, unique passage. Remove obsolete links with foreman_plan_remove_reference and obsolete steps with foreman_plan_remove_step. Keep links separate from prose. Cover the entire approved Questionnaire, then call foreman_advance.
 Preserve section order, heading hierarchy, formatting, terminology and requirement IDs. Be concise and unambiguous. Avoid unnecessary jargon and repetition, omit genuinely inapplicable sections and leave no placeholders.`,
-  ).register("full.plan.guidance");
+  ).register({ key: "full.plan.guidance", name: "Implementation Plan Guidance", group: "Planning" });
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };
@@ -26,7 +26,7 @@ Preserve section order, heading hierarchy, formatting, terminology and requireme
   };
   private readonly start = new TextPrompt(
     "Carry out the current assignment now. When the work is complete, call foreman_advance.",
-  ).register("full.plan.start");
+  ).register({ key: "full.plan.start", name: "Implementation Plan Start", group: "Planning" });
 
   async enter(ctx: StepContext) { await ctx.controlled().send(this.start); }
   resume(ctx: StepContext) { ctx.free(); }

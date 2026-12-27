@@ -240,7 +240,7 @@ export class ImplementationPlan extends Artifact {
 class ReadPlan extends ArtifactTool<typeof empty> {
   readonly scope = "READ";
   readonly parameters = empty;
-  readonly description = new TextPrompt("Read the implementation plan and current progress.").register("full.plan.read");
+  readonly description = new TextPrompt("Read the implementation plan and current progress.").register({ key: "full.plan.read", name: "Read Implementation Plan", group: "Implementation Plan Tools" });
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -252,7 +252,7 @@ class ReadPlan extends ArtifactTool<typeof empty> {
 class SetOverview extends ArtifactTool<typeof overview> {
   readonly scope = "WRITE";
   readonly parameters = overview;
-  readonly description = new TextPrompt("Set the Markdown implementation strategy overview.").register("full.plan.set_overview");
+  readonly description = new TextPrompt("Set the Markdown implementation strategy overview.").register({ key: "full.plan.set_overview", name: "Set Plan Overview", group: "Implementation Plan Tools" });
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
@@ -268,7 +268,7 @@ class SetOverview extends ArtifactTool<typeof overview> {
 class EditOverview extends ArtifactTool<typeof passage> {
   readonly scope = "WRITE";
   readonly parameters = passage;
-  readonly description = new TextPrompt("Replace a unique exact passage in the Plan overview.").register("full.plan.edit_overview");
+  readonly description = new TextPrompt("Replace a unique exact passage in the Plan overview.").register({ key: "full.plan.edit_overview", name: "Edit Plan Overview", group: "Implementation Plan Tools" });
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
@@ -286,7 +286,7 @@ class CreateStep extends ArtifactTool<typeof instructions> {
   readonly parameters = instructions;
   readonly description = new TextPrompt(
     "Create an implementation step. Add its Questionnaire references separately.",
-  ).register("full.plan.create_step");
+  ).register({ key: "full.plan.create_step", name: "Create Plan Step", group: "Implementation Plan Tools" });
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
@@ -302,7 +302,7 @@ class CreateStep extends ArtifactTool<typeof instructions> {
 class EditStep extends ArtifactTool<typeof edit> {
   readonly scope = "WRITE";
   readonly parameters = edit;
-  readonly description = new TextPrompt("Replace a unique exact passage in one field of a Plan step.").register("full.plan.edit_step");
+  readonly description = new TextPrompt("Replace a unique exact passage in one field of a Plan step.").register({ key: "full.plan.edit_step", name: "Edit Plan Step", group: "Implementation Plan Tools" });
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
@@ -320,7 +320,7 @@ class AddReference extends ArtifactTool<typeof reference> {
   readonly parameters = reference;
   readonly description = new TextPrompt(
     "Link one requirement, Open Decision, architecture decision or file operation by ID.",
-  ).register("full.plan.add_reference");
+  ).register({ key: "full.plan.add_reference", name: "Add Reference", group: "Implementation Plan Tools" });
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
@@ -336,7 +336,7 @@ class AddReference extends ArtifactTool<typeof reference> {
 class RemoveReference extends ArtifactTool<typeof reference> {
   readonly scope = "WRITE";
   readonly parameters = reference;
-  readonly description = new TextPrompt("Unlink one Questionnaire ID from a Plan step.").register("full.plan.remove_reference");
+  readonly description = new TextPrompt("Unlink one Questionnaire ID from a Plan step.").register({ key: "full.plan.remove_reference", name: "Remove Reference", group: "Implementation Plan Tools" });
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
@@ -352,7 +352,7 @@ class RemoveReference extends ArtifactTool<typeof reference> {
 class RemoveStep extends ArtifactTool<typeof identify> {
   readonly scope = "WRITE";
   readonly parameters = identify;
-  readonly description = new TextPrompt("Remove one implementation step.").register("full.plan.remove_step");
+  readonly description = new TextPrompt("Remove one implementation step.").register({ key: "full.plan.remove_step", name: "Remove Plan Step", group: "Implementation Plan Tools" });
 
   override available(ctx: Context) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
@@ -370,7 +370,7 @@ class Progress extends ArtifactTool<typeof completion> {
   readonly parameters = completion;
   readonly description = new TextPrompt(
     "Report completion or reopening of an approved implementation step.",
-  ).register("full.plan.progress");
+  ).register({ key: "full.plan.progress", name: "Report Progress", group: "Implementation Plan Tools" });
 
   run(ctx: ToolContext, input: Static<typeof completion>) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);

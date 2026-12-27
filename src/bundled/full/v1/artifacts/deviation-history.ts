@@ -94,7 +94,7 @@ class Respond extends ArtifactTool<typeof reply> {
   readonly parameters = reply;
   readonly description = new TextPrompt(
     "Record a response to one pending deviation for your delegation tree.",
-  ).register("full.deviation-history.acknowledge");
+  ).register({ key: "full.deviation-history.acknowledge", name: "Acknowledge Deviation", group: "Deviation History Tools" });
 
   override available(ctx: Context) {
     const history: DeviationHistory = ctx.artifacts.get("deviation-history");

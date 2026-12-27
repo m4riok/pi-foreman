@@ -43,7 +43,7 @@ Re-evaluate affected records with the owner in discussion order. Inspect existin
 - File Examination: compare declarations only. Does the proposed file change stay within its linked architecture, without undeclared responsibilities? Does it actually make each claimed contribution? Do not speculate about unwritten code. Call foreman_questionnaire_finish_file with file_id.
 Use foreman_questionnaire_set_approval in a separate call per record. PENDING means awaiting approval, REEXAMINATION_REQUIRED means reconsider, and APPROVED records the owner's acceptance. Review invalidated approvals again. All requirements, Open Decisions, mechanisms and file operations need individual approval. Resolve all questions and address outstanding issues, links and coverage before advancement.
 Stay in conversation. Only the owner can select Advance or Amend in F10 or /foreman. Amend revisits requirements with the current records. Advance validates and locks the Questionnaire for drafting, not implementation authorization.`,
-  ).register("full.proposal-review.guidance");
+  ).register({ key: "full.proposal-review.guidance", name: "Proposal Review Guidance", group: "Planning" });
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };
@@ -53,7 +53,7 @@ Stay in conversation. Only the owner can select Advance or Amend in F10 or /fore
 
   private readonly start = new TextPrompt(
     "Present the two-part Proposal Review report now. Ask what the owner wants to discuss or approve, then wait.",
-  ).register("full.proposal-review.start");
+  ).register({ key: "full.proposal-review.start", name: "Proposal Review Start", group: "Planning" });
 
   async enter(ctx: StepContext) {
     await ctx.controlled().send(this.start);

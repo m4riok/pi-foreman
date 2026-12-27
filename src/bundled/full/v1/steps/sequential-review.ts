@@ -18,7 +18,7 @@ export class SequentialReview extends Step {
     `You are the owner's foreground conversation partner. Foreman assigns the implementation review to an independent reviewer in a separate background conversation. You can chat with the owner while that work proceeds.
 Use foreman_review_status for current-pass progress and foreman_review_read for the full recorded findings, including earlier reviewers' contributions. Check the latest data before answering. Distinguish pending Architectural Decisions from reviewed ones and identify which reviewer raised each concern. The absence of an assignment or reviewer tools in this chat is intentional, not evidence that the review has stopped.
 Discuss findings and investigate specific questions at the owner's request, read-only. Do not perform or restart the assigned review, submit findings, modify the implementation or interfere with the reviewer.`,
-  ).register("full.review.sequential.chat");
+  ).register({ key: "full.review.sequential.chat", name: "Sequential Review Chat Guidance", group: "Review" });
   private readonly reviewerGuidance = new TextPrompt(
     `Review only the assigned Architectural Decisions against the actual implementation. Each decision is one review, not a series of reviews of its files, requirements, Open Decisions or plan steps.
 
@@ -36,7 +36,7 @@ Do not conduct a code-quality review. Do not report defects, security vulnerabil
 Follow implementation paths only as far as needed to answer these questions. Stop when you have enough evidence. Do not reopen design justification, reconstruct Git history, edit files, run tests, builds, linting or static analysis, or propose improvements.
 
 Call foreman_review_finish once per assigned decision with its id. The id alone is sufficient when there are no discrepancies. Otherwise supply all current flags for that decision, including any of your previous findings that still apply. Give each distinct concern one concise reason identifying the mismatch and where you observed it. Do not repeat the same finding for each file or link.`,
-  ).register("full.review.sequential.guidance");
+  ).register({ key: "full.review.sequential.guidance", name: "Sequential Review Guidance", group: "Review" });
   readonly actions = { resume_review: new ContinueReview(this) };
   readonly usage: Usage = {
     questionnaire: { scopes: ["READ"] }, prd: { scopes: ["READ"] }, plan: { scopes: ["READ"] },
@@ -44,10 +44,10 @@ Call foreman_review_finish once per assigned decision with its id. The id alone 
   };
   private readonly assignment = new TextPrompt(
     "Review the assigned Architectural Decision, call foreman_review_finish, then follow the next decision ID returned in this conversation. Reuse established evidence rather than retracing the same implementation.",
-  ).register("full.review.sequential.assignment");
+  ).register({ key: "full.review.sequential.assignment", name: "Sequential Review Assignment", group: "Review" });
   private readonly followUp = new TextPrompt(
     "Continue from the Architectural Decision below. Reuse established evidence, finish this decision and follow the next ID returned.",
-  ).register("full.review.sequential.followUp");
+  ).register({ key: "full.review.sequential.followUp", name: "Sequential Review Follow-Up", group: "Review" });
 
   async enter(ctx: StepContext) {
     const report: ReviewReport = ctx.artifacts.get("review");

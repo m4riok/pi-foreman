@@ -40,19 +40,29 @@ export class PromptScope {
   }
 }
 
+interface PromptRegistration {
+  key: string;
+  name: string;
+  group: string;
+}
+
 export abstract class Prompt {
   static = "";
   dynamic = "";
-  #address?: { scope: string; key: string };
+  #address?: PromptRegistration & { scope: string };
 
   constructor() { PromptScope.current(); }
 
   /** Keep the key stable across releases and unique across packages. */
-  register(key: string): this {
+  register(registration: PromptRegistration): this {
     const scope = PromptScope.current();
-    if (typeof key !== "string" || !key.trim()) throw new Error("A prompt registration key is required");
+    for (const field of ["key", "name", "group"] as const) {
+      const value = registration?.[field];
+      if (typeof value !== "string" || !value.trim()) throw new Error(`A prompt registration ${field} is required`);
+    }
+    const { key, name, group } = registration;
     if (!this.static.trim()) throw new Error(`Prompt ${key} requires static instructions before registration`);
-    this.#address = scope.add(key, this);
+    this.#address = { ...scope.add(key, this), name, group };
     return this;
   }
 

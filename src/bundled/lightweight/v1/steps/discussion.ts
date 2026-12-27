@@ -16,7 +16,7 @@ export class Discussion extends Step {
 Use the scratchpad exclusively to preserve relevant investigation findings, technical references and working observations. Do not use it to draft deliverables or track implementation progress.
 
 Remain in discussion until the owner selects Finish discussion in /foreman.`,
-  ).register("lightweight.discussion.guidance");
+  ).register({ key: "lightweight.discussion.guidance", name: "Discussion Guidance", group: "Planning" });
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };

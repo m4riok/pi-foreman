@@ -29,7 +29,7 @@ export class DeliverablesReview extends Step {
   readonly guidance = new TextPrompt(
     `Read the PRD and implementation plan and approved Questionnaire with foreman_questionnaire_read, foreman_plan_read and foreman_prd_read. Invite the owner in chat to review and discuss the PRD and implementation plan. Revise the documents in place as directed, preserving unaffected steps and IDs. The Questionnaire is locked. Do not expand scope or start implementation.
 Only the owner can end this discussion through /foreman: Advance validates the deliverables and goes to the Planning boundary; Amend revisits PRD generation with the existing work.`,
-  ).register("full.deliverables-review.guidance");
+  ).register({ key: "full.deliverables-review.guidance", name: "Deliverables Review Guidance", group: "Planning" });
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };

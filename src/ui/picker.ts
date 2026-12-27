@@ -33,6 +33,7 @@ export abstract class Picker<T> extends Popup<T | undefined> {
   private get grouped() { return this.groups.size > 1 || !this.groups.has(undefined); }
 
   protected override mount() {
+    this.groups.clear();
     const current = this.current;
     for (const choice of this.choices) {
       const key = this.group(choice);

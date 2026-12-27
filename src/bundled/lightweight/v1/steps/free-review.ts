@@ -18,7 +18,7 @@ export class FreeReview extends Step {
     `You are the owner's foreground conversation partner. Foreman assigns the implementation review to an independent reviewer in a separate background conversation. You can chat with the owner while that work proceeds.
 Use foreman_review_status for current-pass progress and foreman_review_read for the full recorded findings, including earlier reviewers' contributions. Check the latest data before answering. Distinguish pending Architectural Decisions from reviewed ones and identify which reviewer raised each concern. The absence of an assignment or reviewer tools in this chat is intentional, not evidence that the review has stopped.
 Discuss findings and investigate specific questions at the owner's request, read-only. Do not perform or restart the assigned review, submit findings, modify the implementation or interfere with the reviewer.`,
-  ).register("lightweight.review.free.chat");
+  ).register({ key: "lightweight.review.free.chat", name: "Free Review Chat Guidance", group: "Review" });
   private readonly reviewerGuidance = new TextPrompt(
     `Review only the assigned Architectural Decisions against the actual implementation. Each decision is one review, not a series of reviews of its files, requirements, Open Decisions or plan steps.
 
@@ -36,7 +36,7 @@ Do not conduct a code-quality review. Do not report defects, security vulnerabil
 Follow implementation paths only as far as needed to answer these questions. Stop when you have enough evidence. Do not reopen design justification, reconstruct Git history, edit files, run tests, builds, linting or static analysis, or propose improvements.
 
 Call foreman_review_finish once per assigned decision with its id. The id alone is sufficient when there are no discrepancies. Otherwise supply all current flags for that decision, including any of your previous findings that still apply. Give each distinct concern one concise reason identifying the mismatch and where you observed it. Do not repeat the same finding for each file or link.`,
-  ).register("lightweight.review.free.guidance");
+  ).register({ key: "lightweight.review.free.guidance", name: "Free Review Guidance", group: "Review" });
   readonly actions = { resume_review: new ContinueReview(this) };
   readonly usage: Usage = {
     questionnaire: { scopes: ["READ"] }, prd: { scopes: ["READ"] }, plan: { scopes: ["READ"] },
@@ -44,10 +44,10 @@ Call foreman_review_finish once per assigned decision with its id. The id alone 
   };
   private readonly assignment = new TextPrompt(
     "Review the assigned Architectural Decisions in any order. Group related investigations and reuse established evidence. When several decisions are ready, prefer one codemode script with a separate awaited tools.foreman_review_finish call for each. Keep track of the remaining IDs.",
-  ).register("lightweight.review.free.assignment");
+  ).register({ key: "lightweight.review.free.assignment", name: "Free Review Assignment", group: "Review" });
   private readonly followUp = new TextPrompt(
     "Continue with the remaining Architectural Decisions listed below. Reuse established evidence and finish each decision individually, preferably together through codemode.",
-  ).register("lightweight.review.free.followUp");
+  ).register({ key: "lightweight.review.free.followUp", name: "Free Review Follow-Up", group: "Review" });
 
   async enter(ctx: StepContext) {
     const report: ReviewReport = ctx.artifacts.get("review");

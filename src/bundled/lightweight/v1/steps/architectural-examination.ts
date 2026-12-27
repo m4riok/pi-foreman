@@ -7,7 +7,7 @@ export class ArchitecturalExamination extends Step {
   readonly routingId = "lightweight@1/decisions";
   readonly guidance = new TextPrompt(
     "Identify what the owner may want to challenge, not reasons to defend your design. Examine only the assigned Architectural Decision. Mark it examined with foreman_questionnaire_finish_decision even if there are no new flags. Do not revise the proposal or interrupt for consultation. If the owner intervenes, including during a pause, use foreman_questionnaire_set_decision_flag only at their direction to mark a specific flag addressed or unaddressed, even on a previously examined decision. This does not complete the current examination. If another decision remains, end your reply and wait for its assignment. When none remain, call foreman_advance. Examination is not approval.",
-  ).register("lightweight.decisions.guidance");
+  ).register({ key: "lightweight.decisions.guidance", name: "Architectural Examination Guidance", group: "Planning" });
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };
@@ -16,7 +16,7 @@ export class ArchitecturalExamination extends Step {
   };
   private readonly start = new TextPrompt(
     "Carry out the current assignment now. When the work is complete, call foreman_advance.",
-  ).register("lightweight.decisions.start");
+  ).register({ key: "lightweight.decisions.start", name: "Architectural Examination Start", group: "Planning" });
   private readonly examination = new TextPrompt(
     `Examine the assigned decision at the level of a system or subsystem: a coherent responsibility the owner could challenge, reject or replace separately, even inside another component. Do not audit file coverage, CSS classes, helper functions or coding techniques.
 
@@ -39,10 +39,10 @@ Reuse relevant evidence. Investigate enough to identify concrete concerns, not t
 Check the existing flags supplied with this decision. Compare the underlying issue, not just its wording. Never flag it again: an addressed concern records the owner's decision and an unaddressed one is already awaiting attention. Re-examination does not clear or reopen either.
 
 Call foreman_questionnaire_finish_decision with decision_id. Append only genuinely new concerns in flags, one per issue, each with a category above and a brief reason (500 characters maximum). If nothing is new, send just the ID. Do not record successful checks, an investigation log or a defense of the mechanism.`,
-  ).register("lightweight.decisions.examine");
+  ).register({ key: "lightweight.decisions.examine", name: "Architectural Examination Assignment", group: "Planning" });
   private readonly followUp = new TextPrompt(
     "This decision is still awaiting explicit completion. Continue the examination and call foreman_questionnaire_finish_decision for the following ID, with flags only for genuinely new concerns.",
-  ).register("lightweight.decisions.followUp");
+  ).register({ key: "lightweight.decisions.followUp", name: "Architectural Examination Follow-Up", group: "Planning" });
 
   async enter(ctx: StepContext) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");

@@ -49,7 +49,7 @@ export class Prd extends Artifact {
 class ReadPrd extends ArtifactTool<typeof empty> {
   readonly scope = "READ";
   readonly parameters = empty;
-  readonly description = new TextPrompt("Read the PRD.").register("full.prd.read");
+  readonly description = new TextPrompt("Read the PRD.").register({ key: "full.prd.read", name: "Read PRD", group: "Product Requirements Tools" });
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -61,7 +61,7 @@ class ReadPrd extends ArtifactTool<typeof empty> {
 class DraftPrd extends ArtifactTool<typeof draft> {
   readonly scope = "WRITE";
   readonly parameters = draft;
-  readonly description = new TextPrompt("Submit one Markdown PRD.").register("full.prd.write");
+  readonly description = new TextPrompt("Submit one Markdown PRD.").register({ key: "full.prd.write", name: "Write PRD", group: "Product Requirements Tools" });
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
@@ -77,7 +77,7 @@ class DraftPrd extends ArtifactTool<typeof draft> {
 class EditPrd extends ArtifactTool<typeof revision> {
   readonly scope = "WRITE";
   readonly parameters = revision;
-  readonly description = new TextPrompt("Replace a unique exact passage in the PRD.").register("full.prd.edit");
+  readonly description = new TextPrompt("Replace a unique exact passage in the PRD.").register({ key: "full.prd.edit", name: "Edit PRD", group: "Product Requirements Tools" });
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");

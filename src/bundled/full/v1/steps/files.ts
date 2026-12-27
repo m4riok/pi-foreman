@@ -6,7 +6,7 @@ class ReadArchitectureGuidance extends ModelTool {
   readonly parameters = Type.Object({}, { additionalProperties: false });
   readonly description = new TextPrompt(
     "Read the architectural declaration and amendment rules for Files before changing decisions or their contributions.",
-  ).register("full.files.read_architecture_guidance");
+  ).register({ key: "full.files.read_architecture_guidance", name: "Read Architecture Guidance Tool", group: "Planning" });
   private readonly guidance = new TextPrompt(
     `### Purpose
 
@@ -152,7 +152,7 @@ Review the proposed design as a whole:
 - Have you multiplied decisions for routine applications of the same mechanism?
 
 **Expose each consequential choice once, explain how it works and make the origin of its responsibilities explicit.**`,
-  ).register("full.files.architecture_guidance");
+  ).register({ key: "full.files.architecture_guidance", name: "Architecture Guidance for Files", group: "Planning" });
 
   run(ctx: ToolContext) { return ctx.render(this.guidance); }
 }
@@ -211,7 +211,7 @@ Read the updated Questionnaire and check both directions:
 - Does every file operation have at least one genuine architectural contribution? Does any part of the change introduce behavior that its linked decisions do not disclose?
 
 Correct missing declarations and inaccurate links before advancing. Never invent work or relationships to satisfy a coverage check. Passing structural validation does not establish necessity or owner approval.`,
-  ).register("full.files.guidance");
+  ).register({ key: "full.files.guidance", name: "Files Guidance", group: "Planning" });
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };
@@ -220,7 +220,7 @@ Correct missing declarations and inaccurate links before advancing. Never invent
   };
   private readonly start = new TextPrompt(
     "Carry out the current assignment now. When the work is complete, call foreman_advance.",
-  ).register("full.files.start");
+  ).register({ key: "full.files.start", name: "Files Start", group: "Planning" });
 
   async enter(ctx: StepContext) { await ctx.controlled().send(this.start); }
   resume(ctx: StepContext) { ctx.free(); }

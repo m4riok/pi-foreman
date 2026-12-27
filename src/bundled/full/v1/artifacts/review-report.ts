@@ -127,7 +127,7 @@ export class ReviewReport extends Artifact {
 class ReadReview extends ArtifactTool<typeof empty> {
   readonly scope = "READ";
   readonly parameters = empty;
-  readonly description = new TextPrompt("Read Architectural Decisions under review, pending decision IDs and each reviewer's flags.").register("full.review.read");
+  readonly description = new TextPrompt("Read Architectural Decisions under review, pending decision IDs and each reviewer's flags.").register({ key: "full.review.read", name: "Read Review Report", group: "Review Report Tools" });
 
   run(ctx: ToolContext, input: Static<typeof empty>) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -141,7 +141,7 @@ class ReadReviewStatus extends ArtifactTool<typeof empty> {
   readonly parameters = empty;
   readonly description = new TextPrompt(
     "Read the current review pass's strategy, progress and flag count. Only ordered reviews identify a current decision.",
-  ).register("full.review.status");
+  ).register({ key: "full.review.status", name: "Read Review Status", group: "Review Report Tools" });
 
   override available(ctx: Context) {
     return Object.keys(strategies).some(strategy => ctx.step?.endsWith("/" + strategy + "-review"));
@@ -160,7 +160,7 @@ class FinishReviewDecision extends ArtifactTool<typeof finish> {
   readonly parameters = finish;
   readonly description = new TextPrompt(
     "Finish one Architectural Decision by id. Supply all current discrepancies as flags with a category and concrete reason. This replaces only your previous flags for this decision. Omit flags or send [] when none remain.",
-  ).register("full.review.finish");
+  ).register({ key: "full.review.finish", name: "Finish Decision Review", group: "Review Report Tools" });
 
   run(ctx: ToolContext, input: Submission) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);

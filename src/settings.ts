@@ -20,13 +20,20 @@ export class Settings {
 
 A workflow consists of ordered phases. Each active phase contains one or more steps. Each step has its own purpose, instructions and available tools.
 
-You are responsible only for the current step. Do not anticipate or perform the responsibilities of subsequent steps. The latest Foreman assignment supersedes earlier Foreman instructions. Retain the knowledge you have acquired.`).register("workflowContext"),
-    resumeAutomation: new TextPrompt("Resume the interrupted Foreman assignment. Continue from the current saved progress without repeating completed work.").register("resumeAutomation"),
-    foreman_list_tasks: new TextPrompt("List tasks in the current project with their status and workflow position, without joining them.").register("foreman_list_tasks"),
-    foreman_inspect_task: new TextPrompt("Read a current-project task's details and available artifact IDs without joining it. Use a task_id from foreman_list_tasks.").register("foreman_inspect_task"),
-    foreman_read_artifact: new TextPrompt("Read the saved content of one exposed task artifact without joining the task. Use task_id and artifact_id from foreman_inspect_task.").register("foreman_read_artifact"),
-    foreman_link: new TextPrompt("Link this task to the task ID identified by the owner as related work.").register("foreman_link"),
-    foreman_advance: new TextPrompt("Request advancement of the current workflow step after satisfying its requirements.").register("foreman_advance"),
+You are responsible only for the current step. Do not anticipate or perform the responsibilities of subsequent steps. The latest Foreman assignment supersedes earlier Foreman instructions. Retain the knowledge you have acquired.`)
+      .register({ key: "workflowContext", name: "Workflow Context", group: "Workflow" }),
+    resumeAutomation: new TextPrompt("Resume the interrupted Foreman assignment. Continue from the current saved progress without repeating completed work.")
+      .register({ key: "resumeAutomation", name: "Resume Automation", group: "Workflow" }),
+    foreman_list_tasks: new TextPrompt("List tasks in the current project with their status and workflow position, without joining them.")
+      .register({ key: "foreman_list_tasks", name: "List Tasks", group: "Tools" }),
+    foreman_inspect_task: new TextPrompt("Read a current-project task's details and available artifact IDs without joining it. Use a task_id from foreman_list_tasks.")
+      .register({ key: "foreman_inspect_task", name: "Inspect Task", group: "Tools" }),
+    foreman_read_artifact: new TextPrompt("Read the saved content of one exposed task artifact without joining the task. Use task_id and artifact_id from foreman_inspect_task.")
+      .register({ key: "foreman_read_artifact", name: "Read Artifact", group: "Tools" }),
+    foreman_link: new TextPrompt("Link this task to the task ID identified by the owner as related work.")
+      .register({ key: "foreman_link", name: "Link Task", group: "Tools" }),
+    foreman_advance: new TextPrompt("Request advancement of the current workflow step after satisfying its requirements.")
+      .register({ key: "foreman_advance", name: "Advance Step", group: "Tools" }),
   }));
 
   private readonly preferences: Preferences;
@@ -65,6 +72,10 @@ You are responsible only for the current step. Do not anticipate or perform the 
     if (!provider) return {};
     return Object.fromEntries(Object.entries(provider.value.settings).map(([key, spec]) =>
       [key, this.preferences.settings[`${provider.scope}:${key}`] ?? spec.initial]));
+  }
+
+  promptOverride(id: string): string | undefined {
+    return this.preferences.prompts[id];
   }
 
   render(prompt: Prompt) {

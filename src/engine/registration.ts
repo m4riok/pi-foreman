@@ -46,7 +46,9 @@ export class ReleaseRegistration implements Registration {
     if (producer instanceof Phase) {
       producer.repeatPrompt ??= new TextPrompt(
         "This phase is being repeated. Inspect existing deliverables and amend them in place rather than recreating them.",
-      ).register(`foreman.repeat.${this.owner}.${id}`);
+      ).register({
+        key: `foreman.repeat.${this.owner}.${id}`, name: `${producer.name} Repeat Instructions`, group: "Phases",
+      });
       Prompt.address(producer.repeatPrompt);
       if (producer.entryMessage) Prompt.address(producer.entryMessage);
     } else {

@@ -150,7 +150,7 @@ Review the proposed design as a whole:
 - Have you multiplied decisions for routine applications of the same mechanism?
 
 **Expose each consequential choice once, explain how it works and make the origin of its responsibilities explicit.**`,
-  ).register("full.architecture.guidance");
+  ).register({ key: "full.architecture.guidance", name: "Architecture Guidance", group: "Planning" });
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };
@@ -159,7 +159,7 @@ Review the proposed design as a whole:
   };
   private readonly start = new TextPrompt(
     "Carry out the current assignment now. When the work is complete, call foreman_advance.",
-  ).register("full.architecture.start");
+  ).register({ key: "full.architecture.start", name: "Architecture Start", group: "Planning" });
 
   async enter(ctx: StepContext) { await ctx.controlled().send(this.start); }
   resume(ctx: StepContext) { ctx.free(); }

@@ -929,7 +929,7 @@ export class Questionnaire extends Artifact {
 class Read extends ArtifactTool<typeof submissions.read> {
   readonly scope = "READ";
   readonly parameters = submissions.read;
-  readonly description = new TextPrompt("Read the current questionnaire.").register("lightweight.questionnaire.read");
+  readonly description = new TextPrompt("Read the current questionnaire.").register({ key: "lightweight.questionnaire.read", name: "Read Questionnaire", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"read">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -945,7 +945,7 @@ class CreateRequirement extends ArtifactTool<typeof submissions.create_requireme
   readonly parameters = submissions.create_requirement;
   readonly description = new TextPrompt(
     "Record one explicit product requirement or constraint, not a development instruction. " + evidenceGuidance,
-  ).register("lightweight.questionnaire.create_requirement");
+  ).register({ key: "lightweight.questionnaire.create_requirement", name: "Create Requirement", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"create_requirement">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -959,7 +959,7 @@ class UpdateRequirement extends ArtifactTool<typeof submissions.update_requireme
   readonly parameters = submissions.update_requirement;
   readonly description = new TextPrompt(
     "Correct one existing requirement from owner evidence. Retain its ID. Reassess dependent records. " + evidenceGuidance,
-  ).register("lightweight.questionnaire.update_requirement");
+  ).register({ key: "lightweight.questionnaire.update_requirement", name: "Update Requirement", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"update_requirement">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -974,7 +974,7 @@ class RemoveRequirement extends ArtifactTool<typeof submissions.remove_requireme
   readonly parameters = submissions.remove_requirement;
   readonly description = new TextPrompt(
     "Withdraw one requirement. Foreman removes unsupported dependents; reassess surviving records.",
-  ).register("lightweight.questionnaire.remove_requirement");
+  ).register({ key: "lightweight.questionnaire.remove_requirement", name: "Remove Requirement", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"remove_requirement">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -988,7 +988,7 @@ class CreateOpenDecision extends ArtifactTool<typeof submissions.create_open_dec
   readonly parameters = submissions.create_open_decision;
   readonly description = new TextPrompt(
     "Record one consequential product design or implementation choice tied to an existing requirement. Explain what is unresolved and how alternatives change the code or core behavior. Exclude routine details and development workflow.",
-  ).register("lightweight.questionnaire.create_open_decision");
+  ).register({ key: "lightweight.questionnaire.create_open_decision", name: "Create Open Decision", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"create_open_decision">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1002,7 +1002,7 @@ class UpdateOpenDecision extends ArtifactTool<typeof submissions.update_open_dec
   readonly parameters = submissions.update_open_decision;
   readonly description = new TextPrompt(
     "Correct a question, ambiguity or origin. Actual edits reopen the question.",
-  ).register("lightweight.questionnaire.update_open_decision");
+  ).register({ key: "lightweight.questionnaire.update_open_decision", name: "Update Open Decision", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"update_open_decision">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1017,7 +1017,7 @@ class RemoveOpenDecision extends ArtifactTool<typeof submissions.remove_open_dec
   readonly parameters = submissions.remove_open_decision;
   readonly description = new TextPrompt(
     "Remove a question that no longer arises from an owner requirement.",
-  ).register("lightweight.questionnaire.remove_open_decision");
+  ).register({ key: "lightweight.questionnaire.remove_open_decision", name: "Remove Open Decision", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"remove_open_decision">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1031,7 +1031,7 @@ class ReaffirmOpenDecision extends ArtifactTool<typeof submissions.reaffirm_open
   readonly parameters = submissions.reaffirm_open_decision;
   readonly description = new TextPrompt(
     "Explain why this question and its current resolution still apply after changing the requirement.",
-  ).register("lightweight.questionnaire.reaffirm_open_decision");
+  ).register({ key: "lightweight.questionnaire.reaffirm_open_decision", name: "Reaffirm Open Decision", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"reaffirm_open_decision">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1045,7 +1045,7 @@ class RecordOwnerAnswer extends ArtifactTool<typeof submissions.record_owner_ans
   readonly parameters = submissions.record_owner_answer;
   readonly description = new TextPrompt(
     "Record one explicit owner answer. Do not treat a model proposal as an answer. " + evidenceGuidance,
-  ).register("lightweight.questionnaire.record_owner_answer");
+  ).register({ key: "lightweight.questionnaire.record_owner_answer", name: "Record Owner Answer", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"record_owner_answer">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1059,7 +1059,7 @@ class ProposeResolution extends ArtifactTool<typeof submissions.propose_resoluti
   readonly parameters = submissions.propose_resolution;
   readonly description = new TextPrompt(
     "Designate an already linked architectural decision as a proposed answer. This does not create links.",
-  ).register("lightweight.questionnaire.propose_resolution");
+  ).register({ key: "lightweight.questionnaire.propose_resolution", name: "Propose Resolution", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"propose_resolution">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1071,7 +1071,7 @@ class ProposeResolution extends ArtifactTool<typeof submissions.propose_resoluti
 class RequestConsultation extends ArtifactTool<typeof submissions.request_consultation> {
   readonly scope = "WRITE";
   readonly parameters = submissions.request_consultation;
-  readonly description = new TextPrompt("Flag one unresolved question for owner consultation.").register("lightweight.questionnaire.request_consultation");
+  readonly description = new TextPrompt("Flag one unresolved question for owner consultation.").register({ key: "lightweight.questionnaire.request_consultation", name: "Request Consultation", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"request_consultation">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1085,7 +1085,7 @@ class ReopenOpenDecision extends ArtifactTool<typeof submissions.reopen_open_dec
   readonly parameters = submissions.reopen_open_decision;
   readonly description = new TextPrompt(
     "Reopen a question whose previous resolution no longer applies.",
-  ).register("lightweight.questionnaire.reopen_open_decision");
+  ).register({ key: "lightweight.questionnaire.reopen_open_decision", name: "Reopen Open Decision", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"reopen_open_decision">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1099,7 +1099,7 @@ class CreateArchitecturalDecision extends ArtifactTool<typeof submissions.create
   readonly parameters = submissions.create_architectural_decision;
   readonly description = new TextPrompt(
     "Declare a mechanism, operation and effects. Add contributions separately.",
-  ).register("lightweight.questionnaire.create_architectural_decision");
+  ).register({ key: "lightweight.questionnaire.create_architectural_decision", name: "Create Architectural Decision", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"create_architectural_decision">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1113,7 +1113,7 @@ class UpdateArchitecturalDecision extends ArtifactTool<typeof submissions.update
   readonly parameters = submissions.update_architectural_decision;
   readonly description = new TextPrompt(
     "Revise the mechanism, operation and effects by decision ID without changing contributions.",
-  ).register("lightweight.questionnaire.update_architectural_decision");
+  ).register({ key: "lightweight.questionnaire.update_architectural_decision", name: "Update Architectural Decision", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"update_architectural_decision">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1128,7 +1128,7 @@ class RemoveArchitecturalDecision extends ArtifactTool<typeof submissions.remove
   readonly parameters = submissions.remove_architectural_decision;
   readonly description = new TextPrompt(
     "Remove an obsolete mechanism by ID. Reassess the files and plan items that depended on it.",
-  ).register("lightweight.questionnaire.remove_architectural_decision");
+  ).register({ key: "lightweight.questionnaire.remove_architectural_decision", name: "Remove Architectural Decision", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"remove_architectural_decision">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1142,7 +1142,7 @@ class CreateFileOperation extends ArtifactTool<typeof submissions.create_file_op
   readonly parameters = submissions.create_file_operation;
   readonly description = new TextPrompt(
     "Declare a file operation and its change. Add contributions separately. Only rename requires a destination.",
-  ).register("lightweight.questionnaire.create_file_operation");
+  ).register({ key: "lightweight.questionnaire.create_file_operation", name: "Create File Operation", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"create_file_operation">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1156,7 +1156,7 @@ class UpdateFileOperation extends ArtifactTool<typeof submissions.update_file_op
   readonly parameters = submissions.update_file_operation;
   readonly description = new TextPrompt(
     "Revise a file operation by file_id without changing contributions.",
-  ).register("lightweight.questionnaire.update_file_operation");
+  ).register({ key: "lightweight.questionnaire.update_file_operation", name: "Update File Operation", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"update_file_operation">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1171,7 +1171,7 @@ class RemoveFileOperation extends ArtifactTool<typeof submissions.remove_file_op
   readonly parameters = submissions.remove_file_operation;
   readonly description = new TextPrompt(
     "Remove an obsolete file declaration by file_id. This does not change the filesystem.",
-  ).register("lightweight.questionnaire.remove_file_operation");
+  ).register({ key: "lightweight.questionnaire.remove_file_operation", name: "Remove File Operation", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"remove_file_operation">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1185,7 +1185,7 @@ class AddDecisionContribution extends ArtifactTool<typeof submissions.add_decisi
   readonly parameters = submissions.add_decision_contribution;
   readonly description = new TextPrompt(
     "Link a decision to a requirement, an Open Decision or another Architectural Decision it supports. Returns a contribution ID.",
-  ).register("lightweight.questionnaire.add_decision_contribution");
+  ).register({ key: "lightweight.questionnaire.add_decision_contribution", name: "Add Decision Contribution", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"add_decision_contribution">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1197,7 +1197,7 @@ class AddDecisionContribution extends ArtifactTool<typeof submissions.add_decisi
 class UpdateDecisionContribution extends ArtifactTool<typeof submissions.update_decision_contribution> {
   readonly scope = "WRITE";
   readonly parameters = submissions.update_decision_contribution;
-  readonly description = new TextPrompt("Change one architectural contribution by ID.").register("lightweight.questionnaire.update_decision_contribution");
+  readonly description = new TextPrompt("Change one architectural contribution by ID.").register({ key: "lightweight.questionnaire.update_decision_contribution", name: "Update Decision Contribution", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"update_decision_contribution">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1209,7 +1209,7 @@ class UpdateDecisionContribution extends ArtifactTool<typeof submissions.update_
 class RemoveDecisionContribution extends ArtifactTool<typeof submissions.remove_decision_contribution> {
   readonly scope = "WRITE";
   readonly parameters = submissions.remove_decision_contribution;
-  readonly description = new TextPrompt("Remove one contribution without deleting its decision.").register("lightweight.questionnaire.remove_decision_contribution");
+  readonly description = new TextPrompt("Remove one contribution without deleting its decision.").register({ key: "lightweight.questionnaire.remove_decision_contribution", name: "Remove Decision Contribution", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"remove_decision_contribution">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1223,7 +1223,7 @@ class AddFileContribution extends ArtifactTool<typeof submissions.add_file_contr
   readonly parameters = submissions.add_file_contribution;
   readonly description = new TextPrompt(
     "Link a file operation to one decision. Returns a contribution ID.",
-  ).register("lightweight.questionnaire.add_file_contribution");
+  ).register({ key: "lightweight.questionnaire.add_file_contribution", name: "Add File Contribution", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"add_file_contribution">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1235,7 +1235,7 @@ class AddFileContribution extends ArtifactTool<typeof submissions.add_file_contr
 class UpdateFileContribution extends ArtifactTool<typeof submissions.update_file_contribution> {
   readonly scope = "WRITE";
   readonly parameters = submissions.update_file_contribution;
-  readonly description = new TextPrompt("Change one file contribution by ID.").register("lightweight.questionnaire.update_file_contribution");
+  readonly description = new TextPrompt("Change one file contribution by ID.").register({ key: "lightweight.questionnaire.update_file_contribution", name: "Update File Contribution", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"update_file_contribution">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1249,7 +1249,7 @@ class RemoveFileContribution extends ArtifactTool<typeof submissions.remove_file
   readonly parameters = submissions.remove_file_contribution;
   readonly description = new TextPrompt(
     "Remove one contribution by ID, retaining the file operation and its flags.",
-  ).register("lightweight.questionnaire.remove_file_contribution");
+  ).register({ key: "lightweight.questionnaire.remove_file_contribution", name: "Remove File Contribution", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"remove_file_contribution">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1263,7 +1263,7 @@ class SetApproval extends ArtifactTool<typeof submissions.set_approval> {
   readonly parameters = submissions.set_approval;
   readonly description = new TextPrompt(
     "Record owner approval separately from edits. Approving a decision or file operation does not examine it or address its flags.",
-  ).register("lightweight.questionnaire.set_approval");
+  ).register({ key: "lightweight.questionnaire.set_approval", name: "Set Approval", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"set_approval">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1277,7 +1277,7 @@ class FinishDecision extends ArtifactTool<typeof submissions.finish_decision> {
   readonly parameters = submissions.finish_decision;
   readonly description = new TextPrompt(
     "Mark one decision examined. Append only new concerns (category and brief reason, up to 500 characters). Omit flags if none are new. Retains all prior flags and their addressed states; does not grant approval.",
-  ).register("lightweight.questionnaire.finish_decision");
+  ).register({ key: "lightweight.questionnaire.finish_decision", name: "Finish Decision Examination", group: "Questionnaire Tools" });
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
@@ -1295,7 +1295,7 @@ class SetDecisionFlag extends ArtifactTool<typeof submissions.set_decision_flag>
   readonly parameters = submissions.set_decision_flag;
   readonly description = new TextPrompt(
     "Record the owner's direction for one architectural flag by decision_id and flag_id. Set addressed to true to resolve it or false to reopen it. Does not examine or approve the decision.",
-  ).register("lightweight.questionnaire.set_decision_flag");
+  ).register({ key: "lightweight.questionnaire.set_decision_flag", name: "Set Decision Flag", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"set_decision_flag">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1309,7 +1309,7 @@ class SetFileFlag extends ArtifactTool<typeof submissions.set_file_flag> {
   readonly parameters = submissions.set_file_flag;
   readonly description = new TextPrompt(
     "Record the owner's direction for one file flag by file_id and flag_id. Set addressed to true to resolve it or false to reopen it. Does not examine or approve the file operation.",
-  ).register("lightweight.questionnaire.set_file_flag");
+  ).register({ key: "lightweight.questionnaire.set_file_flag", name: "Set File Flag", group: "Questionnaire Tools" });
 
   run(ctx: ToolContext, input: Submission<"set_file_flag">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1323,7 +1323,7 @@ class FinishFile extends ArtifactTool<typeof submissions.finish_file> {
   readonly parameters = submissions.finish_file;
   readonly description = new TextPrompt(
     "Mark one file operation examined. Append only new scope or contribution concerns (category and brief reason, up to 500 characters). Omit flags if none are new. Retains prior flags and their addressed states; does not grant approval.",
-  ).register("lightweight.questionnaire.finish_file");
+  ).register({ key: "lightweight.questionnaire.finish_file", name: "Finish File Examination", group: "Questionnaire Tools" });
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");

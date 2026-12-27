@@ -7,7 +7,7 @@ export class FileExamination extends Step {
   readonly routingId = "lightweight@1/declarations";
   readonly guidance = new TextPrompt(
     "Examine only the assigned file operation. Mark it examined with foreman_questionnaire_finish_file even if there are no new flags. Do not revise the proposal or interrupt for consultation. If the owner intervenes, including during a pause, use foreman_questionnaire_set_file_flag only at their direction to mark a specific file flag addressed or unaddressed, even on a previously examined operation. This does not complete the current examination. If another file remains, end your reply and wait for its assignment. When none remain, call foreman_advance. Examination is not approval.",
-  ).register("lightweight.declarations.guidance");
+  ).register({ key: "lightweight.declarations.guidance", name: "File Examination Guidance", group: "Planning" });
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };
@@ -16,7 +16,7 @@ export class FileExamination extends Step {
   };
   private readonly start = new TextPrompt(
     "Carry out the current assignment now. When the work is complete, call foreman_advance.",
-  ).register("lightweight.declarations.start");
+  ).register({ key: "lightweight.declarations.start", name: "File Examination Start", group: "Planning" });
   private readonly examination = new TextPrompt(
     `Compare declarations, not code. Examine what the proposed file operation actually says it will do against the linked Architectural Decisions. Ask only these two questions:
 
@@ -29,10 +29,10 @@ Do not speculate about code that has not been proposed. A declaration to support
 Check existing file and architectural flags. Never repeat an issue already addressed or still outstanding, even in different words. Flag only distinct file concerns. Leave judgment to the owner.
 
 Call foreman_questionnaire_finish_file with file_id. Append only genuinely new concerns in flags, one per issue, each with a category above and a brief reason (500 characters maximum). If nothing is new, send just the ID. Do not record successful checks or a justification for each contribution.`,
-  ).register("lightweight.declarations.examine");
+  ).register({ key: "lightweight.declarations.examine", name: "File Examination Assignment", group: "Planning" });
   private readonly followUp = new TextPrompt(
     "This file operation is still awaiting explicit completion. Continue the examination and call foreman_questionnaire_finish_file for the following ID, with flags only for genuinely new concerns.",
-  ).register("lightweight.declarations.followUp");
+  ).register({ key: "lightweight.declarations.followUp", name: "File Examination Follow-Up", group: "Planning" });
 
   async enter(ctx: StepContext) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");

@@ -207,7 +207,7 @@ Review the requirements and the Open Decisions you have recorded. Ask yourself:
 - Have I identified genuine ambiguities in the owner's intent without imposing my own interpretation?
 
 **Your assignment is to establish what has not been decided, not to demonstrate your ability to decide it.**`,
-  ).register("lightweight.open-decisions.guidance");
+  ).register({ key: "lightweight.open-decisions.guidance", name: "Open Decisions Guidance", group: "Planning" });
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };
@@ -216,7 +216,7 @@ Review the requirements and the Open Decisions you have recorded. Ask yourself:
   };
   private readonly start = new TextPrompt(
     "Carry out the current assignment now. When the work is complete, call foreman_advance.",
-  ).register("lightweight.open-decisions.start");
+  ).register({ key: "lightweight.open-decisions.start", name: "Open Decisions Start", group: "Planning" });
 
   async enter(ctx: StepContext) { await ctx.controlled().send(this.start); }
   resume(ctx: StepContext) { ctx.free(); }

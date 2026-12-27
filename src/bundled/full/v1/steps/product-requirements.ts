@@ -18,7 +18,7 @@ export class ProductRequirements extends Step {
 ## Non-functional requirements: only those explicitly established
 ## Acceptance scenarios: reference requirement IDs and use Given/When/Then where helpful
 Preserve section order, heading hierarchy, formatting, terminology and requirement IDs. Be concise and unambiguous. Avoid unnecessary jargon and repetition, omit genuinely inapplicable sections and leave no placeholders.`,
-  ).register("full.prd.guidance");
+  ).register({ key: "full.prd.guidance", name: "Product Requirements Guidance", group: "Planning" });
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };
@@ -27,7 +27,7 @@ Preserve section order, heading hierarchy, formatting, terminology and requireme
   };
   private readonly start = new TextPrompt(
     "Carry out the current assignment now. When the work is complete, call foreman_advance.",
-  ).register("full.prd.start");
+  ).register({ key: "full.prd.start", name: "Product Requirements Start", group: "Planning" });
 
   async enter(ctx: StepContext) { await ctx.controlled().send(this.start); }
   resume(ctx: StepContext) { ctx.free(); }
