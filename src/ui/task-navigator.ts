@@ -3,7 +3,7 @@ import type { Task } from "../engine/task.ts";
 import { TaskInspection } from "../engine/inspection.ts";
 import type { Participation } from "../pi/session.ts";
 import { Confirmation } from "./dialog.ts";
-import { LinkPicker } from "./link-picker.ts";
+import { LinkManager, LinkPicker } from "./link-picker.ts";
 import { TaskBrowser } from "./task-browser.ts";
 import { TaskList } from "./task-list.ts";
 import { TaskView, type Selection } from "./task-view.ts";
@@ -60,8 +60,12 @@ export class TaskNavigator {
       previous = await new TaskView(inventory, task, artifacts, pages, previous).show(ctx.ui);
       if (!previous) return;
       const { action } = previous;
-      if (action === "LINK" || action === "UNLINK") {
-        await this.links(ctx, inventory, task, action === "UNLINK");
+      if (action === "LINK") {
+        await this.linkTask(ctx, inventory, task);
+        continue;
+      }
+      if (action === "UNLINK") {
+        await this.manageLinks(ctx, inventory, task);
         continue;
       }
       if (action === "DELETE" || action === "ABANDONED") {
@@ -73,15 +77,23 @@ export class TaskNavigator {
     }
   }
 
-  private async links(ctx: ExtensionContext, inventory: TaskList, task: Task, remove: boolean) {
-    const { linked, available } = inventory.relatives(task.id);
-    const picked = await new LinkPicker(inventory, task, remove ? linked : available, remove).show(ctx.ui);
-    if (!picked) return;
+  private async linkTask(ctx: ExtensionContext, inventory: TaskList, task: Task) {
+    const target = await new LinkPicker(inventory, task).show(ctx.ui);
+    if (!target) return;
     await this.session.workspace.tasks(ctx, async ({ relations }) => {
       const source = (await relations.list()).find(row => row.task.id === task.id);
       if (!source) throw new Error(`Task unavailable in this project: ${task.id}`);
-      if (remove) await relations.unlink(source.task, picked);
-      else if (!source.links.includes(picked[0])) await relations.link(source.task, picked[0]);
+      if (!source.links.includes(target)) await relations.link(source.task, target);
+    });
+  }
+
+  private async manageLinks(ctx: ExtensionContext, inventory: TaskList, task: Task) {
+    const marked = await new LinkManager(inventory, task).show(ctx.ui);
+    if (!marked) return;
+    await this.session.workspace.tasks(ctx, async ({ relations }) => {
+      const source = (await relations.list()).find(row => row.task.id === task.id);
+      if (!source) throw new Error(`Task unavailable in this project: ${task.id}`);
+      await relations.unlink(source.task, marked);
     });
   }
 }

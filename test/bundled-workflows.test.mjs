@@ -40,21 +40,32 @@ const fileFlags = [
   { category: "CONTRIBUTION_VALIDITY", reason: "C004 does not supply the output D001 needs." },
 ];
 
-for (const owner of ["full", "lightweight"])
-  for (const mixed of [false, true]) {
-    test(
-      owner + " v1: " + (mixed ? "imported steps with local phase artifacts" : "standalone workflow"),
-      async (t) => {
-        const root = await mkdtemp(join(tmpdir(), "foreman-bundles-"));
-        t.after(() => rm(root, { recursive: true, force: true }));
-        const catalog = await PackageDirectory.catalog(root);
-        const db = new Database(root);
-        await db.access((conn) => exerciseWorkflow({ root, catalog, db, conn, owner, mixed }));
-      },
-    );
-  }
+const workflowCases = [
+  { title: "standalone workflow" },
+  { title: "imported steps with local phase artifacts", mixed: true },
+  { title: "standalone decision flags and file review finding", decisionConcerns: true, fileFinding: true },
+  { title: "standalone file flags and interrupted review", fileConcerns: true, interruptReview: true },
+  {
+    title: "imported steps with both examinations flagged and review resumed after a finding",
+    mixed: true, decisionConcerns: true, fileConcerns: true, fileFinding: true, interruptReview: true,
+  },
+];
 
-async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
+for (const owner of ["full", "lightweight"]) {
+  for (const { title, ...scenario } of workflowCases) {
+    test(owner + " v1: " + title, async (t) => {
+      const root = await mkdtemp(join(tmpdir(), "foreman-bundles-"));
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const catalog = await PackageDirectory.catalog(root);
+      const db = new Database(root);
+      await db.access((conn) => exerciseWorkflow({ root, catalog, db, conn, owner, ...scenario }));
+    });
+  }
+}
+
+async function exerciseWorkflow({
+  root, catalog, db, conn, owner, mixed = false, decisionConcerns, fileConcerns, fileFinding, interruptReview = false,
+}) {
   const packages = new PackageManager(catalog);
   const selection = new ToolSelection({ pi: {} });
   for (const pkg of catalog.packages.values()) if (mixed || pkg.id === owner) await packages.install(conn, pkg);
@@ -149,6 +160,8 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     await store.save(task);
     if (e.destination) p = e.destination;
   };
+  const [firstFileFlag, secondFileFlag] = decisionConcerns ? ["FL003", "FL004"] : ["FL001", "FL002"];
+  const fileReviewFlags = fileFinding ? [reviewFlags[0]] : [];
   const proposalTurns = [];
   const implementationTurns = [];
   const convo = {
@@ -184,10 +197,10 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
           }
           if (name() === "decisions") {
             const decision_id = "D001";
-            const result = await q("finish_decision", mixed ? { decision_id, flags } : { decision_id });
+            const result = await q("finish_decision", decisionConcerns ? { decision_id, flags } : { decision_id });
             assert.equal(result, "D001: EXAMINED");
             // Owner intervention is possible even after the last assigned decision is finished.
-            if (mixed) await setFlag("FL001", true);
+            if (decisionConcerns) await setFlag("FL001", true);
           }
           if (name() === "declarations" && ++fileSends === 1) {
             assert.equal(p.step.value.name, "File Examination");
@@ -195,15 +208,15 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
             assert.deepEqual(item.links.map(link => link.id), ["C003", "C004"]);
             assert.deepEqual(item.flags, []);
             assert.equal(decisions[0].id, "D001");
-            assert.equal(decisions[0].flags.length, mixed ? 2 : 0);
+            assert.equal(decisions[0].flags.length, decisionConcerns ? 2 : 0);
             assert.match(await advance(), /F001: finish the examination/);
             return;
           }
           if (name() === "declarations") {
             const file_id = "F001";
-            const result = await q("finish_file", mixed ? { file_id, flags: fileFlags } : { file_id });
+            const result = await q("finish_file", fileConcerns ? { file_id, flags: fileFlags } : { file_id });
             assert.equal(result, "F001: EXAMINED");
-            if (mixed) await setFileFlag("FL003", true);
+            if (fileConcerns) await setFileFlag(firstFileFlag, true);
           }
         },
       };
@@ -235,16 +248,16 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
               assert.deepEqual(data.material.files.map(f => f.id), ["F001"]);
               assert.equal(data.material.files[0].links.length, 2);
             }
-            if (mixed && sessions === 2) {
-              assert.deepEqual(data.previous, [{ ...reviewTargets[0], flags: [reviewFlags[0]] }]);
+            if (interruptReview && sessions === 2) {
+              assert.deepEqual(data.previous, [{ ...reviewTargets[0], flags: fileReviewFlags }]);
               assert.equal(report.pending[0].kind, "requirement");
             } else assert.deepEqual(data.previous, []);
             if (sessions === 1) return;
           }
           const current = report.pending[0];
-          if (mixed && sessions === 1 && current.kind === "requirement") throw new Error("Review interrupted");
+          if (interruptReview && sessions === 1 && current.kind === "requirement") throw new Error("Review interrupted");
           const input = { ...current };
-          if (mixed && !target && current.kind === "file") input.flags = [reviewFlags[0]];
+          if (fileFinding && !target && current.kind === "file") input.flags = fileReviewFlags;
           if (target && current.kind === "overall_scope") input.flags = [reviewFlags[1]];
           const reply = await call("foreman_review_finish", input, true);
           if (!report.pending.length) assert.equal(reply, "All targets reviewed");
@@ -368,11 +381,11 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     const { decisions: [decision], files: [file] } = p.context.artifacts.get("questionnaire").book;
     assert.equal(file.status, "EXAMINED");
     assert.equal(file.approval, "PENDING");
-    assert.deepEqual(file.flags, mixed ? [
-      { ...fileFlags[0], id: "FL003", addressed: true },
-      { ...fileFlags[1], id: "FL004", addressed: false },
+    assert.deepEqual(file.flags, fileConcerns ? [
+      { ...fileFlags[0], id: firstFileFlag, addressed: true },
+      { ...fileFlags[1], id: secondFileFlag, addressed: false },
     ] : []);
-    assert.deepEqual(decision.flags, mixed ? [
+    assert.deepEqual(decision.flags, decisionConcerns ? [
       { ...flags[0], id: "FL001", addressed: true },
       { ...flags[1], id: "FL002", addressed: false },
     ] : []);
@@ -381,21 +394,27 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     assert.match(await action("advance"), /Cannot advance/);
     await approve("D001");
     await approve("F001");
-    if (mixed) {
+    if (decisionConcerns || fileConcerns) {
       const issues = await action("advance");
-      assert.match(issues, /D001: ATTENTION_REQUIRED: FL002/);
-      assert.match(issues, /F001: ATTENTION_REQUIRED: FL004/);
-      assert.doesNotMatch(issues, /FL001|FL003/);
-      await setFlag("FL002", true);
-      await setFlag("FL001", false);
-      assert.match(await action("advance"), /D001: ATTENTION_REQUIRED: FL001/);
-      await setFlag("FL001", true);
-      await setFileFlag("FL004", true);
-      await setFileFlag("FL003", false);
-      const remaining = await action("advance");
-      assert.match(remaining, /F001: ATTENTION_REQUIRED: FL003/);
-      assert.doesNotMatch(remaining, /D001|FL004/);
-      await setFileFlag("FL003", true);
+      if (decisionConcerns) {
+        assert.match(issues, /D001: ATTENTION_REQUIRED: FL002/);
+        assert.doesNotMatch(issues, /FL001/);
+        await setFlag("FL002", true);
+        await setFlag("FL001", false);
+        assert.match(await action("advance"), /D001: ATTENTION_REQUIRED: FL001/);
+        await setFlag("FL001", true);
+      }
+      if (fileConcerns) {
+        assert(issues.includes("F001: ATTENTION_REQUIRED: " + secondFileFlag));
+        assert(!issues.includes(firstFileFlag));
+        await setFileFlag(secondFileFlag, true);
+        await setFileFlag(firstFileFlag, false);
+        const remaining = await action("advance");
+        assert(remaining.includes("F001: ATTENTION_REQUIRED: " + firstFileFlag));
+        assert(!remaining.includes(secondFileFlag));
+        assert.doesNotMatch(remaining, /D001/);
+        await setFileFlag(firstFileFlag, true);
+      }
     }
     assert.equal(await action("advance"), undefined);
     assert.equal(decisionSends, 2);
@@ -465,7 +484,7 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
 
   async function review() {
     const first = full ? "sequential-review" : "free-review";
-    if (mixed) {
+    if (interruptReview) {
       await assert.rejects(onEntry(first), /Review interrupted/);
       assert.equal(disposed, 1);
       task = await store.get(task.id);
@@ -474,7 +493,7 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     } else await onEntry(first);
     if (full) await onEntry("targeted-review");
     assert.equal(disposed, sessions);
-    assert.equal(sessions, 1 + (full ? reviewTargets.length : 0) + Number(mixed));
+    assert.equal(sessions, 1 + (full ? reviewTargets.length : 0) + Number(interruptReview));
     assert.equal(reviewFollowUps, 1);
     await onEntry("review-assessment");
     assert(see("foreman_review_read"));
@@ -483,13 +502,13 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     assert.deepEqual(result.items.map(({ kind, id }) => ({ kind, id })), reviewTargets);
     for (const item of result.items) {
       assert.deepEqual(item.contributions.map(c => c.strategy), full ? ["Sequential Review", "Targeted Review"] : ["Free Review"]);
-      assert.deepEqual(item.contributions[0].flags, mixed && item.kind === "file" ? [reviewFlags[0]] : []);
+      assert.deepEqual(item.contributions[0].flags, item.kind === "file" ? fileReviewFlags : []);
       if (full) assert.deepEqual(item.contributions[1].flags, item.kind === "overall_scope" ? [reviewFlags[1]] : []);
     }
     const summary = p.context.artifacts.get("review").summary();
     if (full) assert.match(summary, /UNDECLARED_MECHANISM/);
-    if (mixed) assert.match(summary, /RESOLUTION_FIDELITY/);
-    if (!mixed && !full) assert.match(summary, /No discrepancies flagged/);
+    if (fileFinding) assert.match(summary, /RESOLUTION_FIDELITY/);
+    if (!fileFinding && !full) assert.match(summary, /No discrepancies flagged/);
   }
 
   async function inspection() {
@@ -510,18 +529,20 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     assert.match(questionnaire, /R001/);
     assert.match(questionnaire, /Model quote: A command-line tool\?\s+Owner quote: Yes/);
     assert.match(questionnaire, /Model quote: Use JSON for output\?\s+Owner quote: approved/);
-    if (mixed) {
+    if (decisionConcerns) {
       assert.match(questionnaire, /FL001 · ✓ Addressed · EXISTING FUNCTIONALITY: The platform already formats the output\./);
       assert.match(questionnaire, /FL002 · ✓ Addressed · NECESSITY: No requirement calls for automatic publishing\./);
-      assert.match(questionnaire, /FL003 · ✓ Addressed · SCOPE COMPLIANCE: The change adds an undeclared queue\./);
-      assert.match(questionnaire, /FL004 · ✓ Addressed · CONTRIBUTION VALIDITY: C004 does not supply the output D001 needs\./);
-      assert.doesNotMatch(questionnaire, /ATTENTION REQUIRED/);
     }
+    if (fileConcerns) {
+      assert(questionnaire.includes(firstFileFlag + " · ✓ Addressed · SCOPE COMPLIANCE: The change adds an undeclared queue."));
+      assert(questionnaire.includes(secondFileFlag + " · ✓ Addressed · CONTRIBUTION VALIDITY: C004 does not supply the output D001 needs."));
+    }
+    assert.doesNotMatch(questionnaire, /ATTENTION REQUIRED/);
     const report = render("review");
     assert.match(report, /hello\.txt/);
     assert.match(report, /No flags/);
     assert.match(report, full ? /Sequential Review/ : /Free Review/);
-    if (mixed) assert.match(report, /plain text instead of JSON/);
+    if (fileFinding) assert.match(report, /plain text instead of JSON/);
     if (full) {
       assert.match(report, /Targeted Review/);
       assert.match(report, /unauthorized cache/);
