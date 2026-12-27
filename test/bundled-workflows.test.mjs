@@ -258,6 +258,38 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     },
   };
 
+  async function amendArchitectureInFiles() {
+    const guidance = "read_architecture_guidance";
+    const instructions = catalog.steps.get(prefix + "architecture").value.guidance;
+    const prompts = settings.controls(flow).get(owner).prompts;
+    const filesKey = catalog.prompts.id(p.step.prompts.entries.get(owner + ".files.architecture_guidance"));
+    assert.equal(prompts[filesKey].static, instructions.static);
+    assert(!p.mainGuidance.includes(instructions.static));
+    assert.equal(await q(guidance), instructions.static);
+    await settings.set(conn, "prompts", filesKey, "Check the new mechanism separately");
+    assert.equal(await q(guidance), "Check the new mechanism separately");
+    assert.equal(settings.render(instructions), instructions.static);
+    await settings.set(conn, "prompts", filesKey);
+    assert.equal(await q(guidance), instructions.static);
+    assert(!see("foreman_questionnaire_create_requirement"));
+    assert(!see("foreman_questionnaire_create_open_decision"));
+
+    const mechanism = { mechanism: "Formatter", operation: "Format output", effects: "Readable output" };
+    const decision_id = await q("create_architectural_decision", mechanism);
+    const issues = await advance();
+    assert.match(issues, /D002: add at least one contribution/);
+    assert.match(issues, /D002: no linked file operation/);
+    await q("update_architectural_decision", { decision_id, ...mechanism, operation: "Indent output" });
+    const link = { decision_id: "D001", contribution: "Format output" };
+    const contribution_id = await q("add_decision_contribution", { decision_id, link });
+    await q("update_decision_contribution", { decision_id, contribution_id, link: { ...link, contribution: "Indent JSON" } });
+    assert.equal(await advance(), "D002: no linked file operation");
+    await q("add_file_contribution", { file_id: "F001", link: { decision_id, contribution: "Indent JSON" } });
+    await q("remove_decision_contribution", { decision_id, contribution_id });
+    assert.equal(await advance(), "D002: add at least one contribution");
+    await q("remove_architectural_decision", { decision_id });
+  }
+
   async function planning() {
     await onEntry("discussion");
     assert(!see("foreman_advance"));
@@ -312,6 +344,7 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     await approve("O001");
     await action("finish");
     await onEntry("architecture");
+    assert(!see("foreman_questionnaire_read_architecture_guidance"));
     assert.equal(await q("create_architectural_decision", { mechanism: "m", operation: "o", effects: "e" }), "D001");
     for (const link of [{ requirement_id: "R001" }, { open_decision_id: "O001" }])
       await q("add_decision_contribution", { decision_id: "D001", link: { ...link, contribution: "tool" } });
@@ -320,8 +353,11 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     await q("create_file_operation", { operation: "create", path: "hello.txt", change: "new" });
     for (const contribution of ["first", "second"])
       await q("add_file_contribution", { file_id: "F001", link: { decision_id: "D001", contribution } });
+    await amendArchitectureInFiles();
     await advance();
     await onEntry("decisions");
+    assert(!see("foreman_questionnaire_read_architecture_guidance"));
+    assert(!see("foreman_questionnaire_create_architectural_decision"));
     await advance();
     await onEntry("declarations");
     await advance();

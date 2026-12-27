@@ -1,12 +1,7 @@
 import { Step, TextPrompt, type Context, type StepContext, type ToolContext, type Usage } from "../../../../api.ts";
 import type { Questionnaire } from "../artifacts/questionnaire.ts";
 
-export class Architecture extends Step {
-  readonly name = "Architecture";
-  readonly description = "Describe the design mechanisms and their effects. Link each to the requirements and Open Decisions it addresses.";
-  readonly routingId = "lightweight@1/architecture";
-  readonly guidance = new TextPrompt(
-    `### Purpose
+export const architectureGuidance = `### Purpose
 
 Read foreman_questionnaire_read first. Consider the owner's requirements, constraints, Open Decisions and recorded answers together. Describe HOW the proposed system will satisfy them. Make the design visible to the owner, including the machinery introduced by your own choices.
 
@@ -149,8 +144,20 @@ Review the proposed design as a whole:
 - Can the owner see which mechanisms would no longer be needed if a particular design choice changed?
 - Have you multiplied decisions for routine applications of the same mechanism?
 
-**Expose each consequential choice once, explain how it works and make the origin of its responsibilities explicit.**`,
-  ).register("lightweight.architecture.guidance");
+**Expose each consequential choice once, explain how it works and make the origin of its responsibilities explicit.**`;
+
+export const architectureTools = [
+  "create_architectural_decision", "update_architectural_decision", "remove_architectural_decision",
+  "add_decision_contribution", "update_decision_contribution", "remove_decision_contribution",
+  "record_owner_answer", "propose_resolution", "request_consultation",
+  "reopen_open_decision",
+];
+
+export class Architecture extends Step {
+  readonly name = "Architecture";
+  readonly description = "Describe the design mechanisms and their effects. Link each to the requirements and Open Decisions it addresses.";
+  readonly routingId = "lightweight@1/architecture";
+  readonly guidance = new TextPrompt(architectureGuidance).register("lightweight.architecture.guidance");
   readonly settings = {
     planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
   };
@@ -188,11 +195,6 @@ Review the proposed design as a whole:
     const questionnaire = ctx.artifacts.find("questionnaire");
     if (!questionnaire) return;
     questionnaire.disableWriteTools();
-    for (const tool of [
-      "create_architectural_decision", "update_architectural_decision", "remove_architectural_decision",
-      "add_decision_contribution", "update_decision_contribution", "remove_decision_contribution",
-      "record_owner_answer", "propose_resolution", "request_consultation",
-      "reopen_open_decision",
-    ]) questionnaire.enableTool(tool);
+    for (const tool of architectureTools) questionnaire.enableTool(tool);
   }
 }
