@@ -18,25 +18,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
-const dimensions = {
-  file_implementation: ["operation", "declared_change"],
-  file_scope: [
-    "undeclared_mechanisms",
-    "additional_behavior",
-    "unauthorized_assumptions",
-    "unrelated_changes",
-    "excessive_implementation",
-  ],
-  requirement: ["fulfillment", "observable_behavior", "owner_intent"],
-  open_decision: ["resolution_fidelity", "unauthorized_reinterpretation"],
-  architectural_decision: ["mechanism", "operation", "effects"],
-  plan_step: ["completion", "instruction_adherence", "verification"],
-  overall_scope: ["undeclared_files", "cross_cutting_behavior", "unattributed_scope_expansion"],
-};
-
-const good = { assessment: "As requested", status: "PASS", discrepancies: null };
-const bad = { assessment: "Outside", status: "FAIL", discrepancies: "Unexpected" };
-const partial = { assessment: "Part", status: "PARTIAL", discrepancies: "Missing" };
+const reviewTargets = [
+  { kind: "file", id: "hello.txt" },
+  { kind: "requirement", id: "R001" },
+  { kind: "open_decision", id: "O001" },
+  { kind: "architectural_decision", id: "D001" },
+  { kind: "overall_scope", id: "overall" },
+];
+const reviewFlags = [
+  { category: "RESOLUTION_FIDELITY", reason: "hello.txt contains plain text instead of JSON." },
+  { category: "UNDECLARED_MECHANISM", reason: "The implementation adds an unauthorized cache." },
+];
 const evidence = { quote: "Build a tool" };
 const requirement = { statement: "Build", source: evidence };
 const flags = [
@@ -202,7 +194,7 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
         sequential = name() === "sequential-review";
       sessions++;
       assert(!tools.includes("foreman_review_read"));
-      assert.equal(tools.filter((k) => k.startsWith("foreman_review_assess_")).length, target ? 1 : 7);
+      assert.deepEqual(tools.filter((k) => k.startsWith("foreman_review_")), ["foreman_review_finish"]);
       assert(![...selection.specifications(p).keys()].some((n) => n.startsWith("foreman_review_")));
       let calls = 0;
       return {
@@ -216,42 +208,28 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
           assert(settings.render(prompt).trim());
           if (calls === 1) {
             const data = JSON.parse(prompt.dynamic.slice(prompt.dynamic.indexOf("{")));
+            assert.deepEqual(data.assigned, target || sequential ? report.pending[0] : report.pending);
+            assert.equal(data.material.plan.steps[0].instructions, "Build it");
+            assert.equal(data.material.plan.steps[0].verification, "Try it");
+            if (target && data.assigned.kind === "file") {
+              assert.deepEqual(data.material.files.map(f => f.id), ["F001"]);
+              assert.equal(data.material.files[0].links.length, 2);
+            }
             if (mixed && sessions === 2) {
-              assert.deepEqual(
-                data.previous.map((item) => item.kind),
-                ["file_implementation", "file_scope"],
-              );
-              assert.equal(data.previous[1].input.investigation, "checked");
-              assert.equal(report.pending[0].kind, "file_scope");
+              assert.deepEqual(data.previous, [{ ...reviewTargets[0], flags: [reviewFlags[0]] }]);
+              assert.equal(report.pending[0].kind, "requirement");
             } else assert.deepEqual(data.previous, []);
             if (sessions === 1) return;
           }
-          const { kind, id } = report.pending[0],
-            tool = "foreman_review_assess_" + kind;
-          assert(tools.includes(tool));
-          const edit = (edit) => call(tool, { id, edit }, true);
-          await edit({ investigation: "checked" });
-          if (mixed && sessions === 1 && kind === "file_scope") throw new Error("Review interrupted");
-          await assert.rejects(call("foreman_review_finish", { kind, id }, true), /missing/);
-          const ev = await edit({ add_evidence: { file: "hello.txt", reference: "L1", observation: "OK" } });
-          await edit({ update_evidence: { id: ev, file: "hello.txt", reference: "L2", observation: "OK" } });
-          for (const dimension of dimensions[kind])
-            await edit({
-              dimension,
-              assessment:
-                target && kind === "overall_scope" ? bad : sequential && kind === "requirement" ? partial : good,
-            });
-          if (kind === "file_implementation" || kind === "architectural_decision") {
-            for (const contribution_id of kind === "file_implementation" ? ["C003", "C004"] : ["C001", "C002"])
-              await edit({ contribution_id, assessment: good });
-          }
-          if (kind === "file_scope") {
-            const change_id = await edit({ add_change: { description: "new file", reference: "L1" } });
-            await edit({ change_id, authorization: good });
-            await assert.rejects(call("foreman_review_finish", { kind, id }, true), /no supporting/);
-            await edit({ change_id, link_operation: "F001" });
-          }
-          await call("foreman_review_finish", { kind, id }, true);
+          const current = report.pending[0];
+          if (mixed && sessions === 1 && current.kind === "requirement") throw new Error("Review interrupted");
+          const input = { ...current };
+          if (mixed && !target && current.kind === "file") input.flags = [reviewFlags[0]];
+          if (target && current.kind === "overall_scope") input.flags = [reviewFlags[1]];
+          const reply = await call("foreman_review_finish", input, true);
+          if (!report.pending.length) assert.equal(reply, "All targets reviewed");
+          else if (target) assert.equal(reply, "Review recorded");
+          else assert.deepEqual(JSON.parse(reply), sequential ? report.pending[0] : report.pending);
         },
       };
     },
@@ -470,20 +448,22 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     } else await onEntry(first);
     if (full) await onEntry("targeted-review");
     assert.equal(disposed, sessions);
-    assert.equal(sessions, (full ? 8 : 1) + Number(mixed));
+    assert.equal(sessions, 1 + (full ? reviewTargets.length : 0) + Number(mixed));
     assert.equal(reviewFollowUps, 1);
     await onEntry("review-assessment");
     assert(see("foreman_review_read"));
     const result = JSON.parse(await call("foreman_review_read"));
-    assert.equal(result.items.length, 7);
-    assert.equal(result.verdict, full ? "FAIL" : "PASS");
-    assert.equal(result.items[0].contributions.length, full ? 2 : 1);
-    if (full) assert(result.items.at(-1).dimensions.every((d) => d.disagreement));
-    assert.deepEqual(
-      result.items.map((item) => item.kind),
-      Object.keys(dimensions),
-    );
-    if (full) assert.equal(result.items.find((item) => item.kind === "requirement").verdict, "PARTIAL");
+    assert.deepEqual(result.pending, []);
+    assert.deepEqual(result.items.map(({ kind, id }) => ({ kind, id })), reviewTargets);
+    for (const item of result.items) {
+      assert.deepEqual(item.contributions.map(c => c.strategy), full ? ["Sequential Review", "Targeted Review"] : ["Free Review"]);
+      assert.deepEqual(item.contributions[0].flags, mixed && item.kind === "file" ? [reviewFlags[0]] : []);
+      if (full) assert.deepEqual(item.contributions[1].flags, item.kind === "overall_scope" ? [reviewFlags[1]] : []);
+    }
+    const summary = p.context.artifacts.get("review").summary();
+    if (full) assert.match(summary, /UNDECLARED_MECHANISM/);
+    if (mixed) assert.match(summary, /RESOLUTION_FIDELITY/);
+    if (!mixed && !full) assert.match(summary, /No discrepancies flagged/);
   }
 
   async function inspection() {
@@ -512,9 +492,14 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
       assert.doesNotMatch(questionnaire, /ATTENTION REQUIRED/);
     }
     const report = render("review");
-    assert.match(report, /Overall verdict/);
-    assert.match(report, /Contribution C004/);
-    if (full) assert.match(report, /Disagreement/);
+    assert.match(report, /hello\.txt/);
+    assert.match(report, /No flags/);
+    assert.match(report, full ? /Sequential Review/ : /Free Review/);
+    if (mixed) assert.match(report, /plain text instead of JSON/);
+    if (full) {
+      assert.match(report, /Targeted Review/);
+      assert.match(report, /unauthorized cache/);
+    }
   }
 
   async function amendment() {
@@ -706,7 +691,7 @@ for (const owner of ["full", "lightweight"]) {
     });
   });
 
-  test(`${owner}: reaffirmed assessments follow amended contribution destinations`, async t => {
+  test(`${owner}: review flags persist independently and are reassessed after amendments`, async t => {
     const root = await mkdtemp(join(tmpdir(), "foreman-review-"));
     t.after(() => rm(root, { recursive: true, force: true }));
     const catalog = await PackageDirectory.catalog(root);
@@ -732,44 +717,47 @@ for (const owner of ["full", "lightweight"]) {
       await doc.connectFile("F001", { decision_id: "D001", contribution: "First" });
       await doc.connectFile("F001", { decision_id: "D001", contribution: "Other" });
 
-      const reviewers = owner === "full" ? ["sequential", "targeted"] : ["free"];
-      async function review(reaffirm) {
-        for (const strategy of reviewers) {
-          report.strategy = strategy;
-          const ctx = { artifacts, task: { position: ["review", strategy] } };
-          await report.begin({ steps: [] });
-          for (const target of report.pending) {
-            const { id, kind } = target;
-            if (!reaffirm) {
-              const edit = edit => report.tools["assess_" + kind].run(ctx, { id, edit });
-              await edit({ investigation: "Checked" });
-              for (const dimension of dimensions[kind]) await edit({ dimension, assessment: good });
-              const links = kind === "file_implementation" ? ["C004", "C003"]
-                : kind === "architectural_decision" ? [id === "D001" ? "C001" : "C002"] : [];
-              for (const contribution_id of links) await edit({ contribution_id, assessment: good });
-            }
-            await report.tools.finish.run(ctx, target);
-          }
-        }
-        await report.read();
-        return report.content.items.flatMap(item => item.contributions.map(({ occurrence, input }) =>
-          ({ occurrence, contributions: input.contributions })));
+      await doc.operation({ cwd: root }, { operation: "create", path: "tool.ts", change: "More changes" });
+      const file = { kind: "file", id: "tool.ts" };
+      const strategy = owner === "full" ? "sequential" : "free";
+      report.strategy = strategy;
+      const finish = (occurrence, input) => report.tools.finish.run(
+        { artifacts, task: { position: ["review", occurrence] } }, input,
+      );
+      await report.begin();
+      assert.deepEqual(report.pending.filter(t => t.kind === "file"), [file]);
+      const assignment = structuredClone(report.pending);
+      await assert.rejects(finish("first", { ...file, id: "unknown.ts" }), /Unknown file/);
+      for (const invalid of [{ category: " ", reason: "Problem" }, { category: "SCOPE", reason: "" },
+        { category: "SCOPE", reason: "x".repeat(501) }]) {
+        assert.throws(() => finish("first", { ...file, flags: [invalid] }), /Invalid submission/);
       }
+      assert.deepEqual(report.pending, assignment);
+      if (strategy === "sequential") await assert.rejects(finish("first", assignment[1]), /Current item/);
+      else await finish("first", assignment[1]);
+      await finish("first", { ...file, flags: reviewFlags });
+      assert(!report.complete());
+      for (const target of report.pending) await finish("first", target);
+      assert(report.complete());
 
-      const expected = structuredClone(await review(false));
+      // Even two occurrences of the same strategy have independent findings.
+      await report.begin();
+      assert.deepEqual(report.previous("second"), []);
+      for (const target of report.pending) {
+        await finish("second", target.kind === "file" ? { ...target, flags: [reviewFlags[1]] } : target);
+      }
       await doc.connectDecision("D001", { requirement_id: "R002", contribution: "First" }, "C001");
       await doc.connectFile("F001", { decision_id: "D002", contribution: "First" }, "C003");
-      for (const { contributions } of expected) {
-        for (const assessment of contributions) {
-          if (assessment.contribution_id === "C001") assessment.target = "R002";
-          if (assessment.contribution_id === "C003") assessment.target = "D002";
-        }
-      }
-      assert.deepEqual(await review(true), expected);
-      const labels = report.content.items.flatMap(item => item.dimensions.map(d => d.name));
-      assert(labels.includes("Contribution C001 to R002"));
-      assert(labels.includes("Contribution C003 to D002"));
-      assert(labels.includes("Contribution C004 to D001"));
+      await report.begin();
+      await report.read();
+      assert.deepEqual(report.pending, assignment);
+      assert.deepEqual(report.previous("first", file), [{ ...file, flags: reviewFlags }]);
+      for (const target of report.pending) await finish("first", target);
+      await report.read();
+      assert.deepEqual(report.previous("first", file), [{ ...file, flags: [] }]);
+      assert.deepEqual(report.previous("second", file), [{ ...file, flags: [reviewFlags[1]] }]);
+      assert.equal(report.content.items[0].contributions.length, 2);
+      assert(report.complete());
     });
   });
 }

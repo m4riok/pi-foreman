@@ -33,6 +33,6 @@ export class ForemanReview extends Phase {
   readonly name = "Foreman Review";
   readonly artifacts = { review: ReviewReport };
   readonly guidance = new TextPrompt(
-    "The shared Review Report holds assessments of approved work by entity and dimension. If this step instructs you to contribute, follow its instructions for doing so.",
+    "The shared Review Report records completed targets and each reviewer's flags separately. Follow the current step's instructions.",
   ).register("full.review.phase");
 }
