@@ -48,8 +48,7 @@ export class Run {
     await this.save();
     await this.session.present(this.ctx, this.position);
     this.automation.check();
-    const content = this.position.mainGuidance;
-    if (content) this.session.pi.sendMessage({ customType: "foreman.guidance", content, display: false });
+    this.conversations.guideMain();
     await this.execution.enter(this.conversations);
     return this.finish();
   }

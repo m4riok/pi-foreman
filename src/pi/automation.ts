@@ -66,11 +66,13 @@ export class Automation {
     for (;;) {
       this.check(position);
       this.interrupt = interrupt;
+      this.status.setWorking(true);
       let aborted: boolean;
       try {
         aborted = await attempt(resuming);
       } finally {
         this.interrupt = undefined;
+        if (!this.ended) this.status.setWorking(false);
       }
       this.check(aborted ? position : undefined);
       if (!aborted) return;

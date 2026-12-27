@@ -6,6 +6,8 @@ import { Display } from "./display.ts";
 
 export type Level = "info" | "warning" | "error";
 
+const barFrames = ["━╸··", "·━╸·", "··━╸", "··╺━", "·╺━·", "╺━··"];
+
 class Notice {
   private static readonly icons = { info: "ℹ", warning: "⚠", error: "✖" };
   private readonly text: string;
@@ -29,7 +31,8 @@ class Notice {
 class Activity {
   readonly title: string;
   readonly trail: string;
-  readonly progress: string;
+  readonly progress: string[];
+  readonly stepName?: string;
   readonly model?: string;
   readonly description?: Notice;
   readonly pending?: Notice;
@@ -38,6 +41,7 @@ class Activity {
   constructor(position: Position, phase: string, model?: ModelChoice) {
     const { task, workflow, step, decision } = position;
     this.title = Display.inline(task.title);
+    if (step) this.stepName = Display.inline(step.value.name);
     const names = [workflow.name, phase];
     if (step && phase !== step.value.name) names.push(step.value.name);
     this.trail = names.map(Display.inline).join("  ›  ");
@@ -52,19 +56,20 @@ class Activity {
           summary: new Notice("warning", warning.split("\n", 1)[0]),
           details: new Notice("warning", warning),
         });
-      } else details.push(Display.inline(text));
+      } else details.push(text);
     }
-    this.progress = details.join(" · ");
+    this.progress = details.length ? details.join(" · ").split("\n").map(Display.inline) : [];
   }
 
-  rows(display: Display, expanded: boolean, width: number, paused: boolean, latest?: Notice, continuation?: Notice) {
+  rows(display: Display, expanded: boolean, width: number, paused: boolean, working: boolean, latest?: Notice, continuation?: Notice) {
     const { theme, dim } = display;
     const rows = [display.muted(this.trail)];
     if (this.model) rows.push(dim("Model: ") + theme.fg("success", this.model));
-    if (this.progress) rows.push(theme.fg("success", this.progress));
+    for (const line of this.progress) rows.push(theme.fg("success", line));
     const pending = continuation ?? this.pending;
     const state = paused ? theme.fg("warning", "⏸ Paused  ·  F10 Resume Automation")
       : pending ? theme.fg("warning", continuation ? "◆ Progression pending" : "◆ Awaiting decision")
+      : working ? theme.fg("success", "● Running " + (this.stepName ?? "automation"))
       : theme.fg("success", "● Active");
     const details = latest || this.warnings.length || pending || this.description;
     rows.push(state + (details ? dim("  ·  F9 " + (expanded ? "hide" : "details")) : ""));
@@ -86,8 +91,24 @@ export class StatusPanel implements Component {
   private continuation?: Notice;
   private expanded = false;
   private paused = false;
+  private animation?: ReturnType<typeof setInterval>;
+  private frame = 0;
 
   get overlayOpen() { return this.tui?.hasOverlay() ?? false; }
+
+  setWorking(working: boolean) {
+    if (working) {
+      this.animation ??= setInterval(() => {
+        this.frame = (this.frame + 1) % barFrames.length;
+        this.tui?.requestRender();
+      }, 120).unref();
+    } else {
+      clearInterval(this.animation);
+      this.animation = undefined;
+      this.frame = 0;
+    }
+    this.tui?.requestRender();
+  }
 
   setPaused(paused: boolean) {
     this.paused = paused;
@@ -137,6 +158,7 @@ export class StatusPanel implements Component {
   }
 
   clear() {
+    this.setWorking(false);
     this.expanded = false;
     this.paused = false;
     this.activity = undefined;
@@ -155,8 +177,9 @@ export class StatusPanel implements Component {
   render(width: number) {
     if (!this.activity) return [];
     const { theme } = this.display;
-    const heading = this.display.accent("👷 ━━━━  Task: ") + theme.bold(this.activity.title);
-    const rows = this.activity.rows(this.display, this.expanded, width, this.paused, this.latest, this.continuation);
+    const bar = this.animation ? barFrames[this.frame] : "━━━━";
+    const heading = this.display.accent("👷 " + bar + "  Task: ") + theme.bold(this.activity.title);
+    const rows = this.activity.rows(this.display, this.expanded, width, this.paused, !!this.animation, this.latest, this.continuation);
     const branch = rows.map((row, i) => this.display.dim(i + 1 === rows.length ? "  ╰─ " : "  │  ") + row);
     return [heading, ...branch].map(line => truncateToWidth(line, width));
   }

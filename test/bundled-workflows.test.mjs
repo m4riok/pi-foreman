@@ -222,14 +222,18 @@ async function exerciseWorkflow({
         },
       };
     },
-    isolated({ tools }) {
+    isolated({ tools, step_guidance }) {
+      assert.equal(step_guidance, false);
+      assert.match(p.mainGuidance, /foreground conversation partner/);
+      assert.doesNotMatch(p.mainGuidance, /foreman_review_finish/);
       const report = p.context.artifacts.get("review");
       const target = name() === "targeted-review",
         sequential = name() === "sequential-review";
       sessions++;
       assert(!tools.includes("foreman_review_read"));
       assert.deepEqual(tools.filter((k) => k.startsWith("foreman_review_")), ["foreman_review_finish"]);
-      assert(![...selection.specifications(p).keys()].some((n) => n.startsWith("foreman_review_")));
+      assert.deepEqual([...selection.specifications(p).keys()].filter(n => n.startsWith("foreman_review_")).sort(),
+        ["foreman_review_read", "foreman_review_status"]);
       let calls = 0;
       return {
         async dispose() {
@@ -241,8 +245,24 @@ async function exerciseWorkflow({
           if (sessions === 1 && calls === 2) reviewFollowUps++;
           assert(settings.render(prompt).trim());
           if (calls === 1) {
+            assert.match(settings.render(prompt), /Investigate every assigned target/);
+            assert.doesNotMatch(settings.render(prompt), /foreground conversation partner/);
             const data = JSON.parse(prompt.dynamic.slice(prompt.dynamic.indexOf("{")));
             assert.deepEqual(data.assigned, target || sequential ? report.pending[0] : report.pending);
+            const progress = JSON.parse(await call("foreman_review_status"));
+            const completed = reviewTargets.length - report.pending.length;
+            const expectedFlags = !target && fileFinding && completed ? 1 : 0;
+            assert.deepEqual(progress, {
+              strategy: p.step.value.name, completed, total: reviewTargets.length, remaining: report.pending.length,
+              flags: expectedFlags, ...(target || sequential ? { current: report.pending[0] } : {}),
+            });
+            const label = p.statuses.join("\n");
+            assert(label.includes("Progress: " + completed + "/5 · " + completed * 20 + "% · " + expectedFlags));
+            if (target || sequential) assert(label.includes("— " + report.pending[0].id));
+            else assert.doesNotMatch(label, /Reviewing:/);
+            const details = JSON.parse(await call("foreman_review_read"));
+            assert.deepEqual(details.pending, report.pending);
+            if (target) assert(details.items.every(item => item.contributions[0].strategy === "Sequential Review"));
             assert.equal(data.material.plan.steps[0].instructions, "Build it");
             assert.equal(data.material.plan.steps[0].verification, "Try it");
             if (target && data.assigned.kind === "file") {
@@ -461,6 +481,7 @@ async function exerciseWorkflow({
     assert(!see("foreman_plan_edit_step"));
     assert(!see("foreman_advance"));
     assert(!see("foreman_review_read"));
+    assert(!see("foreman_review_status"));
     assert.match(await action("advance"), /Incomplete steps/);
     await plan("progress", { id: "S001", done: true });
     await writeFile(tree + "/hello.txt", "OK");
@@ -525,6 +546,7 @@ async function exerciseWorkflow({
     assert.equal(reviewFollowUps, 1);
     await onEntry("review-assessment");
     assert(see("foreman_review_read"));
+    assert(!see("foreman_review_status"));
     const result = JSON.parse(await call("foreman_review_read"));
     assert.deepEqual(result.pending, []);
     assert.deepEqual(result.items.map(({ kind, id }) => ({ kind, id })), reviewTargets);
@@ -828,6 +850,8 @@ for (const owner of ["full", "lightweight"]) {
       await report.begin();
       await report.read();
       assert.deepEqual(report.pending, assignment);
+      assert.equal(report.progress("first").flags, 0);
+      assert.equal(report.progress("first").completed, 0);
       assert.deepEqual(report.previous("first", file), [{ ...file, flags: reviewFlags }]);
       for (const target of report.pending) await finish("first", target);
       await report.read();

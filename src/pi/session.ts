@@ -70,6 +70,7 @@ export class Participation implements ConversationHost {
     const automation = new Automation(this.presentation.status);
     this.active = { task: position.task, artifacts: position.artifacts, automation };
     const run = new Run(this, ctx, position, automation);
+    if (created && position.step) this.announceEntry(position);
     return automation.run(ctx, () => run.begin(created), position);
   }
 
@@ -84,12 +85,21 @@ export class Participation implements ConversationHost {
     });
   }
 
+  private announceEntry(position: Position) {
+    const message = position.phase?.value.entryMessage;
+    if (message) this.pi.sendMessage({ customType: "foreman.phase", content: position.context.render(message), display: true });
+  }
+
   async arrive(ctx: ExtensionContext, execution: WorkflowExecution): Promise<Position> {
     const next = execution.destination!;
     const active = this.active;
     if (active?.task !== next.task) return next;
     active.automation.resume();
-    if (next.step) return this.enter(ctx, next, active.automation);
+    if (next.step) {
+      const previous = execution.position;
+      if (!previous.step || previous.phase?.id !== next.phase?.id) this.announceEntry(next);
+      return this.enter(ctx, next, active.automation);
+    }
     if (execution.announcement) {
       this.pi.sendMessage({ customType: "foreman.phase", content: execution.announcement, display: true });
     }

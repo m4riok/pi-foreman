@@ -37,6 +37,7 @@ export interface PhaseEnd {
 export type PhaseResult = "advance" | "repeat" | "complete" | Interaction | void;
 
 export abstract class Phase<S = unknown> extends Producer<S> {
+  readonly entryMessage?: Prompt;
   repeatPrompt?: Prompt;
   end?(ctx: PhaseContext<S>, phase: PhaseEnd): PhaseResult | Promise<PhaseResult>;
 }

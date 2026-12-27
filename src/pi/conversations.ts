@@ -130,6 +130,7 @@ export class PiConversations implements Conversations {
   readonly automation: Automation;
   private readonly position: Position;
   private readonly prepare: () => Promise<void>;
+  private guided = false;
 
   constructor(host: ConversationHost, ctx: ExtensionContext, position: Position, automation: Automation, prepare: () => Promise<void>) {
     this.automation = automation;
@@ -156,9 +157,18 @@ export class PiConversations implements Conversations {
     return result;
   }
 
+  guideMain() {
+    if (this.guided) return;
+    const content = this.position.mainGuidance;
+    if (content) this.pi.sendMessage({ customType: "foreman.guidance", content, display: false });
+    this.guided = true;
+  }
+
   controlled() { return new MainConversation(this); }
 
   isolated(options: IsolatedOptions = {}) {
+    // A resumed run can start background work without passing through step entry.
+    this.guideMain();
     return new IsolatedSession(this, this.open(options));
   }
 

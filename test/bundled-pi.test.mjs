@@ -148,6 +148,8 @@ for (const isolated of [false, true]) {
       const running = host.start(ctx, "automation", "Task", "");
       await second.promise;
       const tools = host.pi.getActiveTools();
+      assert.match(panel.render(100).join("\n"), /● Running Loop/);
+      assert.doesNotMatch(panel.render(100)[0], /━━━━/);
       if (isolated) {
         overlay = true;
         assert.equal(input("\x1b"), undefined);
@@ -157,6 +159,7 @@ for (const isolated of [false, true]) {
       const position = await running;
       assert(host.paused);
       assert.match(panel.render(100).join("\n"), /Paused/);
+      assert.match(panel.render(100)[0], /━━━━/);
       assert.equal(input, undefined);
       await session.prompt("Discuss the current item");
       assert.deepEqual(completed, [1]);
@@ -167,10 +170,12 @@ for (const isolated of [false, true]) {
       await session.prompt("/foreman");
       await third.promise;
       assert(!host.paused);
+      assert.doesNotMatch(panel.render(100)[0], /━━━━/);
       assert.deepEqual(completed, [1, 2]);
       assert.match(JSON.stringify(trace[3].last), /Resume the interrupted/);
       await host.disable(ctx);
       await disposed.promise;
+      assert.deepEqual(panel.render(100), []);
       assert.deepEqual(completed, [1, 2]);
       assert.deepEqual(host.pi.getActiveTools(), original);
       assert.equal(host.selection.id, undefined);
@@ -184,6 +189,86 @@ for (const isolated of [false, true]) {
     }
   });
 }
+
+test("Review announces once and lets the owner inspect progress and findings during an isolated pass", async t => {
+  let panel;
+  const theme = { fg: (_, value) => value, bold: value => value };
+  const tui = { terminal: { rows: 35 }, requestRender() {} };
+  const uiContext = {
+    setWidget(_name, factory) { if (factory) panel = factory(tui, theme); },
+    onTerminalInput() { return () => {}; },
+    custom(factory) {
+      return new Promise(resolve => factory(tui, theme, {}, resolve).handleInput("\x1b"));
+    },
+    notify(message) { assert.fail(message); },
+  };
+  const reviewing = Promise.withResolvers();
+  const target = { kind: "overall_scope", id: "overall" };
+  const flags = [{ category: "SCOPE", reason: "Unapproved cache" }];
+  const { host, ctx, catalog, session, trace } = await offlinePi(t, [
+    { name: "foreman_review_finish", arguments: { ...target, flags } }, null,
+    { untilAbort: reviewing.resolve },
+    { name: "foreman_review_status", arguments: {} }, { name: "foreman_review_read", arguments: {} }, null,
+    { name: "foreman_review_finish", arguments: target }, null,
+  ], { uiContext });
+  try {
+    const { workspace } = host;
+    await workspace.storage(db => workspace.packages.install(db, catalog.packages.get("full")));
+    await workspace.workflows(store => store.activate("full@1/coding", true));
+    const start = await host.start(ctx, "full@1/coding", "Example", "");
+    const plan = start.artifacts.access({ plan: {} }).get("plan");
+    await plan.read();
+    await plan.overview("Review fixture");
+    start.task.move(["full@1/implementation"], false);
+    await workspace.tasks(ctx, tasks => tasks.save(start.task));
+
+    const running = host.owner(ctx, "advance-phase");
+    await Promise.race([reviewing.promise, running.then(() => assert.fail("Review ended before the targeted pass"))]);
+    const announcements = () => ctx.sessionManager.getBranch().filter(entry =>
+      entry.type === "custom_message" && entry.customType === "foreman.phase");
+    const chatInstructions = () => ctx.sessionManager.getBranch().filter(entry =>
+      entry.type === "custom_message" && entry.customType === "foreman.guidance" &&
+      entry.content.includes("foreground conversation partner"));
+    assert.equal(chatInstructions().length, 2); // Sequential and Targeted
+    assert.equal(announcements().length, 1);
+    assert.match(announcements()[0].content, /run in the background/);
+    assert.equal(announcements()[0].display, true);
+    assert.equal(trace.length, 3);
+    const reviewer = trace[2];
+    assert(reviewer.tools.includes("foreman_review_finish"));
+    assert(!reviewer.tools.includes("foreman_review_status"));
+    assert(!reviewer.tools.includes("foreman_review_read"));
+    assert.match(JSON.stringify(reviewer.messages), /Investigate every assigned target/);
+    assert.doesNotMatch(JSON.stringify(reviewer.messages), /foreground conversation partner|Unapproved cache/);
+    const display = panel.render(100);
+    assert.match(display.join("\n"), /Running Targeted Review/);
+    assert.match(display.join("\n"), /Progress: 0\/1 · 0% · 0 flags/);
+    // The animation interval is unreferenced; keep the offline UI alive for a frame.
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.notEqual(panel.render(100)[0], display[0]);
+    await session.prompt("How far along is the review? What has been flagged?");
+    assert.match(JSON.stringify(trace[3].messages), /foreground conversation partner/);
+    assert.doesNotMatch(JSON.stringify(trace[3].messages), /Investigate every assigned target/);
+    assert(!trace[3].tools.includes("foreman_review_finish"));
+    const results = trace.at(-1).messages.filter(m => m.role === "toolResult");
+    assert.deepEqual(JSON.parse(results[0].content[0].text), {
+      strategy: "Targeted Review", completed: 0, remaining: 1, total: 1, flags: 0, current: target,
+    });
+    assert.deepEqual(JSON.parse(results[1].content[0].text).items[0].contributions[0].flags, flags);
+    assert.match(panel.render(100).join("\n"), /Running Targeted Review/);
+
+    await host.disable(ctx);
+    await running;
+    await host.pick(ctx, start.task.id);
+    assert.equal(chatInstructions().length, 3); // Rejoined Targeted
+    assert.equal(announcements().length, 1);
+    assert.match(panel.render(100).join("\n"), /Review Assessment/);
+    assert.match(panel.render(100)[0], /━━━━/);
+  } finally {
+    host.disconnect();
+    session.dispose();
+  }
+});
 
 for (const paused of [false, true]) {
   test(`exit cancels a ${paused ? "paused" : "queued"} successor after advancement`, async t => {

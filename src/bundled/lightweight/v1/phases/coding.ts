@@ -32,6 +32,13 @@ export class ImplementationPhase extends Phase {
 export class ForemanReview extends Phase {
   readonly name = "Foreman Review";
   readonly artifacts = { review: ReviewReport };
+  readonly entryMessage = new TextPrompt(
+    `FOREMAN — Review started
+
+Automated reviews run in the background. You can chat with the model, ask about progress or discuss findings without interrupting the reviewers.
+
+Press Esc to pause automation and use F10 to resume. Foreman will show the review summary when the reviews are complete.`,
+  ).register("lightweight.review.entry");
   readonly guidance = new TextPrompt(
     "The shared Review Report records completed targets and each reviewer's flags separately. Follow the current step's instructions.",
   ).register("lightweight.review.phase");

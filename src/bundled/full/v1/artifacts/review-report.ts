@@ -3,8 +3,12 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
-import { Artifact, ArtifactTool, TextPrompt, type ToolContext } from "../../../../api.ts";
+import { Artifact, ArtifactTool, TextPrompt, type Context, type ToolContext } from "../../../../api.ts";
 import type { Questionnaire } from "./questionnaire.ts";
+
+export const reviewChatGuidance = `You are the owner's foreground conversation partner. Foreman assigns the implementation review to an independent reviewer in a separate background conversation. You can chat with the owner while that work proceeds.
+Use foreman_review_status for current-pass progress and foreman_review_read for the full recorded findings, including earlier reviewers' contributions. Check the latest data before answering. Distinguish pending work from completed targets and identify which reviewer raised each concern. The absence of an assignment or reviewer tools in this chat is intentional, not evidence that the review has stopped.
+Discuss findings and investigate specific questions at the owner's request, read-only. Do not perform or restart the assigned review, submit findings, modify the implementation or interfere with the reviewer.`;
 
 export const reviewGuidance = `Read the actual implementation against the approved proposal. Assess completeness, fidelity, scope and explicit preservation requirements, not general code quality. No edits, remediation, test runs, linting, builds or static analysis. Do not reconstruct Git history, reopen design justification or suggest unrelated improvements.
 Investigate every assigned target on every run. Follow relevant execution paths beyond the supplied links. Consult the plan's instructions and expected verification outcomes, and the PRD and acceptance criteria where available. Plan steps are context, not separate review targets. Treat the scratchpad as non-authoritative. Passing tests, progress, notes and explanations do not establish fulfillment. An acknowledged deviation is not approval.
@@ -51,7 +55,7 @@ export class ReviewReport extends Artifact {
   strategy!: Strategy;
 
   static override tools() {
-    return { read: new ReadReview(), finish: new FinishReviewTarget() };
+    return { read: new ReadReview(), status: new ReadReviewStatus(), finish: new FinishReviewTarget() };
   }
 
   get pending() { return this.data.pending; }
@@ -121,7 +125,26 @@ export class ReviewReport extends Artifact {
 
   get content() { return this.hasFindings() ? this.data : undefined; }
 
-  details() { return JSON.stringify(this.content ?? null, null, 2); }
+  details() { return JSON.stringify(this.data, null, 2); }
+
+  progress(occurrence: string) {
+    const total = this.data.items.length;
+    const remaining = this.pending.length;
+    let flags = 0;
+    for (const item of this.data.items) {
+      const own = item.contributions.find(c => c.occurrence === occurrence);
+      // A repeated pass retains prior findings until each target is reviewed again.
+      if (own?.flags.length && !this.pending.some(t => this.same(t, item))) flags += own.flags.length;
+    }
+    const current = this.strategy === "free" ? undefined : this.pending[0];
+    return { strategy: strategies[this.strategy], completed: total - remaining, total, remaining, flags, current };
+  }
+
+  progressLabel(occurrence: string) {
+    const { current, completed, total, flags } = this.progress(occurrence);
+    const target = current ? `Reviewing: ${titles[current.kind]} — ${current.id}\n` : "";
+    return target + `Progress: ${completed}/${total} · ${Math.floor(100 * completed / total)}% · ${flags} ${flags === 1 ? "flag" : "flags"}`;
+  }
 
   summary() {
     const lines = ["Inspect the Review Report in Task View or discuss the findings here."];
@@ -167,6 +190,24 @@ class ReadReview extends ArtifactTool<typeof empty> {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const report: ReviewReport = ctx.artifacts.get("review");
     return report.details();
+  }
+}
+
+class ReadReviewStatus extends ArtifactTool<typeof empty> {
+  readonly scope = "READ";
+  readonly parameters = empty;
+  readonly description = new TextPrompt(
+    "Read the current review pass's strategy, progress and flag count. Only ordered reviews assign a current target.",
+  ).register("full.review.status");
+
+  override available(ctx: Context) {
+    return Object.keys(strategies).some(strategy => ctx.step?.endsWith("/" + strategy + "-review"));
+  }
+
+  run(ctx: ToolContext, input: Static<typeof empty>) {
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
+    const report: ReviewReport = ctx.artifacts.get("review");
+    return JSON.stringify(report.progress(ctx.task.position[1]), null, 2);
   }
 }
 

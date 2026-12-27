@@ -1,8 +1,8 @@
 import { normalize } from "node:path";
-import { OwnerAction, Step, TextPrompt, type Context, type StepContext, type Usage } from "../../../../api.ts";
+import { OwnerAction, Step, TextPrompt, type Context, type Observation, type StepContext, type Usage } from "../../../../api.ts";
 import type { Questionnaire } from "../artifacts/questionnaire.ts";
 import type { ImplementationPlan, Plan } from "../artifacts/plan.ts";
-import { reviewGuidance, type ReviewReport, type Target } from "../artifacts/review-report.ts";
+import { reviewChatGuidance, reviewGuidance, type ReviewReport, type Target } from "../artifacts/review-report.ts";
 
 class ContinueReview extends OwnerAction {
   readonly label = "Continue review";
@@ -15,11 +15,12 @@ class ContinueReview extends OwnerAction {
 export class TargetedReview extends Step {
   readonly name = "Targeted Review";
   readonly description = "Independently examine only the assigned target. Call foreman_review_finish for that target, then stop.";
-  readonly guidance = new TextPrompt(reviewGuidance).register("full.review.targeted.guidance");
+  readonly guidance = new TextPrompt(reviewChatGuidance).register("full.review.targeted.chat");
+  private readonly reviewerGuidance = new TextPrompt(reviewGuidance).register("full.review.targeted.guidance");
   readonly actions = { resume_review: new ContinueReview(this) };
   readonly usage: Usage = {
     questionnaire: { scopes: ["READ"] }, prd: { scopes: ["READ"] }, plan: { scopes: ["READ"] },
-    scratchpad: {}, review: { scopes: ["WRITE"] }, "deviation-history": { scopes: ["READ"] },
+    scratchpad: {}, review: {}, "deviation-history": { scopes: ["READ"] },
   };
   private readonly assignment = new TextPrompt(this.description).register("full.review.targeted.assignment");
   private readonly followUp = new TextPrompt(
@@ -28,7 +29,6 @@ export class TargetedReview extends Step {
 
   async enter(ctx: StepContext) {
     const report: ReviewReport = ctx.artifacts.get("review");
-    await report.begin();
     await this.review(ctx, report);
     ctx.complete();
   }
@@ -60,9 +60,11 @@ export class TargetedReview extends Step {
     ];
     if (ctx.artifacts.find("prd")) tools.push("foreman_prd_read");
 
-    const conversation = ctx.isolated({ tools });
+    const conversation = ctx.isolated({ tools, step_guidance: false });
     try {
-      this.assignment.dynamic = [ctx.task.title, ctx.task.description, JSON.stringify(request, null, 2)].join("\n\n");
+      this.assignment.dynamic = [
+        ctx.render(this.reviewerGuidance), ctx.task.title, ctx.task.description, JSON.stringify(request, null, 2),
+      ].join("\n\n");
       await conversation.send(this.assignment);
       while (report.isCurrent(target)) {
         this.followUp.dynamic = JSON.stringify(target, null, 2);
@@ -111,9 +113,15 @@ export class TargetedReview extends Step {
 
   selection() { return ["read", "grep", "find", "ls", "codemode"]; }
 
-  async observe(ctx: Context) {
+  status(ctx: Context) {
+    const report: ReviewReport = ctx.artifacts.get("review");
+    return report.progressLabel(ctx.task.position[1]);
+  }
+
+  async observe(ctx: Context, event: Observation) {
     for (const name of Object.keys(this.usage)) await ctx.artifacts.find(name)?.read();
     const report: ReviewReport = ctx.artifacts.get("review");
     report.strategy = "targeted";
+    if (event === "entry") await report.begin();
   }
 }

@@ -48,6 +48,7 @@ export class ReleaseRegistration implements Registration {
         "This phase is being repeated. Inspect existing deliverables and amend them in place rather than recreating them.",
       ).register(`foreman.repeat.${this.owner}.${id}`);
       Prompt.address(producer.repeatPrompt);
+      if (producer.entryMessage) Prompt.address(producer.entryMessage);
     } else {
       for (const tool of Object.values(producer.tools)) Prompt.address(tool.description);
     }
