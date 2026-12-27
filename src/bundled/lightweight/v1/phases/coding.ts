@@ -12,7 +12,7 @@ export class Planning extends Phase {
     "Follow the instructions of the current step exclusively. Do not anticipate or perform work belonging to other steps. Do not implement until the owner advances to Implementation. You coordinate delegated work. Give each worker relevant task context, instructions, approved boundaries and architectural decisions. Report results and progress yourself. Investigate and answer for deviations throughout your delegation tree. Delegate only work permitted in this activity.",
   ).register("lightweight.planning.phase");
   readonly repeatPrompt = new TextPrompt(
-    "This is an amendment, not a fresh start. Revisit only the records or deliverables assigned to this step. Inspect them before revising anything. If this step calls for revisions, use its dedicated tools and trace actual dependencies. Preserve unaffected IDs and records. Keep implementation paused and tell any implementation workers to pause until the owner advances to Implementation.",
+    "This is an amendment, not a fresh start. Revisit only the records or deliverables assigned to this step. Inspect them before revising anything. If this step calls for revisions, use its dedicated tools and trace actual dependencies. Preserve unaffected IDs and records. On architectural re-examination, inspect existing flags before reporting concerns. Never flag the same issue again, even if worded differently: addressed flags record the owner's decision and unaddressed flags are still outstanding. Append only new concerns. Keep implementation paused and tell any implementation workers to pause until the owner advances to Implementation.",
   ).register("lightweight.planning.repeat");
 }
 

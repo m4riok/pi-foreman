@@ -39,14 +39,9 @@ const bad = { assessment: "Outside", status: "FAIL", discrepancies: "Unexpected"
 const partial = { assessment: "Part", status: "PARTIAL", discrepancies: "Missing" };
 const evidence = { quote: "Build a tool" };
 const requirement = { statement: "Build", source: evidence };
-const decisionFinding = [
-  { necessity: { omission_consequence: "No output" } },
-  { existing_capabilities: { investigation: "I", available: null, limitation: null } },
-  { simpler_alternative: { investigation: "I", alternative: null, assessment: null } },
-  { scope_compliance: { additional_behavior: null, assumptions: null } },
-  { implementation_coverage: { assessment: "A" } },
-  { undeclared_mechanisms: { assessment: "B" } },
-  { attention_required: "Ask owner" },
+const flags = [
+  { category: "EXISTING_FUNCTIONALITY", reason: "The platform already formats the output." },
+  { category: "NECESSITY", reason: "No requirement calls for automatic publishing." },
 ];
 const fileFinding = [
   { placement: { assessment: "yes" } },
@@ -149,6 +144,7 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
   const q = (op, input) => call("foreman_questionnaire_" + op, input);
   const plan = (op, input) => call("foreman_plan_" + op, input);
   const approve = (id) => q("set_approval", { id, approval: "APPROVED" });
+  const setFlag = (flag_id, addressed) => q("set_decision_flag", { decision_id: "D001", flag_id, addressed });
   const advance = () => call("foreman_advance");
   const action = async (key) => {
     await p.observe("refresh");
@@ -176,11 +172,17 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
           assert(settings.render(prompt).trim());
           if (name() === "decisions") assert(prompt.dynamic.includes("D001"));
           if (name() === "declarations") assert(prompt.dynamic.includes("F001"));
-          if (name() === "decisions" && ++decisionSends === 1) return;
+          if (name() === "decisions" && ++decisionSends === 1) {
+            assert.equal(p.step.value.name, "Architectural Examination");
+            assert.match(await advance(), /D001: finish the examination/);
+            return;
+          }
           if (name() === "decisions") {
-            for (const finding of decisionFinding) await q("set_decision_finding", { decision_id: "D001", finding });
-            await q("add_affected_requirement", { decision_id: "D001", requirement_id: "R001" });
-            assert.match(await q("finish_decision", { decision_id: "D001" }), /ATTENTION/);
+            const decision_id = "D001";
+            const result = await q("finish_decision", mixed ? { decision_id, flags } : { decision_id });
+            assert.equal(result, "D001: EXAMINED");
+            // Owner intervention is possible even after the last assigned decision is finished.
+            if (mixed) await setFlag("FL001", true);
           }
           if (name() === "declarations") {
             for (const finding of fileFinding) await q("set_file_finding", { file_id: "F001", finding });
@@ -350,6 +352,7 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
       await q("add_decision_contribution", { decision_id: "D001", link: { ...link, contribution: "tool" } });
     await advance();
     await onEntry("files");
+    assert(!see("foreman_questionnaire_set_decision_flag"));
     await q("create_file_operation", { operation: "create", path: "hello.txt", change: "new" });
     for (const contribution of ["first", "second"])
       await q("add_file_contribution", { file_id: "F001", link: { decision_id: "D001", contribution } });
@@ -360,11 +363,28 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     assert(!see("foreman_questionnaire_create_architectural_decision"));
     await advance();
     await onEntry("declarations");
+    assert(!see("foreman_questionnaire_set_decision_flag"));
     await advance();
     await onEntry("proposal-review");
+    const decision = p.context.artifacts.get("questionnaire").book.decisions[0];
+    assert.deepEqual(decision.flags, mixed ? [
+      { ...flags[0], id: "FL001", addressed: true },
+      { ...flags[1], id: "FL002", addressed: false },
+    ] : []);
+    assert.equal(decision.status, "EXAMINED");
+    assert.equal(decision.approval, "PENDING");
     assert.match(await action("advance"), /Cannot advance/);
     await approve("D001");
     await approve("F001");
+    if (mixed) {
+      const issues = await action("advance");
+      assert.match(issues, /D001: ATTENTION_REQUIRED: FL002/);
+      assert.doesNotMatch(issues, /FL001/);
+      await setFlag("FL002", true);
+      await setFlag("FL001", false);
+      assert.match(await action("advance"), /D001: ATTENTION_REQUIRED: FL001/);
+      await setFlag("FL001", true);
+    }
     assert.equal(await action("advance"), undefined);
     assert.equal(decisionSends, 2);
   }
@@ -472,6 +492,11 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     assert.match(questionnaire, /R001/);
     assert.match(questionnaire, /Model quote: A command-line tool\?\s+Owner quote: Yes/);
     assert.match(questionnaire, /Model quote: Use JSON for output\?\s+Owner quote: approved/);
+    if (mixed) {
+      assert.match(questionnaire, /FL001 · ✓ Addressed · EXISTING FUNCTIONALITY: The platform already formats the output\./);
+      assert.match(questionnaire, /FL002 · ✓ Addressed · NECESSITY: No requirement calls for automatic publishing\./);
+      assert.doesNotMatch(questionnaire, /ATTENTION REQUIRED/);
+    }
     const report = render("review");
     assert.match(report, /Overall verdict/);
     assert.match(report, /Contribution C004/);
@@ -562,18 +587,45 @@ for (const owner of ["full", "lightweight"]) {
       assert.deepEqual(material.openDecisions.map(q => q.id), ["O001"]);
       assert.deepEqual(material.requirements.map(r => r.id), ["R001"]);
       assert.throws(() => doc.propose("O001", "D004"), /must be active and linked/);
-      assert.throws(() => doc.affected(ctx, { decision_id: "D004", requirement_id: "R002" }, true), /not a requirement/);
+      assert.throws(() => doc.approve(ctx, { id: "D004", approval: "APPROVED" }), /complete examination/);
+      const sequential = { ...ctx, step: owner + "@1/decisions" };
+      assert.throws(() => doc.finishDecision(sequential, { decision_id: "D004" }), /Not the current/);
+      await assert.rejects(q("finish_decision", {
+        decision_id: "D001", flags: [{ category: "REQUIREMENT_ALIGNMENT", reason: " " }],
+      }), /Invalid submission/);
+      assert.equal(doc.nextDecision.id, "D001");
 
       await doc.operation({ cwd: root }, { operation: "create", path: "storage.ts", change: "Store feed" });
       const contribution_id = await doc.connectFile("F001", { decision_id: "D004", contribution: "Store" });
-      for (const decision_id of ["D001", "D003", "D004"]) {
-        for (const finding of decisionFinding) await doc.architecturalFinding(ctx, { decision_id, finding });
-        await doc.affected(ctx, { decision_id, requirement_id: "R001" }, true);
-        await doc.finishDecision(ctx, decision_id);
+      await doc.propose("O001", "D001");
+      assert.equal(await q("finish_decision", { decision_id: "D001", flags }), "D001: EXAMINED");
+      assert.equal(doc.nextDecision.id, "D002");
+      await doc.approve(ctx, { id: "D001", approval: "APPROVED" });
+      assert.equal(doc.book.openDecisions[0].status, "PROPOSED");
+      await assert.rejects(q("set_decision_flag", { decision_id: "D002", flag_id: "FL001", addressed: true }), /Unknown record/);
+      await q("set_decision_flag", { decision_id: "D001", flag_id: "FL001", addressed: true });
+      assert.equal(doc.book.openDecisions[0].status, "PROPOSED");
+      await q("set_decision_flag", { decision_id: "D001", flag_id: "FL002", addressed: true });
+      assert.equal(doc.book.openDecisions[0].status, "RESOLVED_BY_MODEL");
+      for (const decision_id of ["D003", "D004"]) {
+        assert.equal(await q("finish_decision", { decision_id }), decision_id + ": EXAMINED");
         await doc.approve(ctx, { id: decision_id, approval: "APPROVED" });
       }
       for (const finding of fileFinding) await doc.fileFinding(ctx, { file_id: "F001", finding });
       await doc.assess(ctx, { file_id: "F001", contribution_id, assessment: "Store", discrepancies: null });
+      await doc.finishFile(ctx, "F001");
+      await q("finish_decision", { decision_id: "D004", flags: [] });
+      assert.equal(storage.approval, "APPROVED");
+      assert.equal(doc.book.files[0].status, "EXAMINED");
+      const classification = { category: "DEPENDENCY_CLASSIFICATION", reason: "Storage may directly serve R001." };
+      await q("finish_decision", { decision_id: "D004", flags: [classification] });
+      assert.equal(storage.approval, "REEXAMINATION_REQUIRED");
+      assert.equal(doc.book.files[0].status, "REEXAMINATION_REQUIRED");
+      assert.equal(doc.book.decisions[0].approval, "APPROVED");
+      assert.equal(await q("finish_decision", { decision_id: "D004", flags: [] }), "D004: EXAMINED");
+      assert.deepEqual(storage.flags, [{ ...classification, id: "FL003", addressed: false }]);
+      await q("set_decision_flag", { decision_id: "D004", flag_id: "FL003", addressed: true });
+      await doc.approve(ctx, { id: "D004", approval: "APPROVED" });
       await doc.finishFile(ctx, "F001");
       const step_id = await plan.create({ title: "Storage", instructions: "Store", verification: "Read" });
       for (const reference of ["F001", "D004", "D003", "O001", "R001"]) await plan.link({ step_id, reference }, true);
@@ -590,7 +642,26 @@ for (const owner of ["full", "lightweight"]) {
       await doc.read();
       assert.deepEqual(doc.architectureIssues(), ["O001: no linked architectural decision", "R001: no linked architectural decision"]);
       assert.deepEqual(doc.book.decisions.map(d => d.id), ["D002", "D003", "D004"]);
-      assert.deepEqual(doc.book.decisions[2].examination.necessity.affected_requirements, []);
+      const amended = doc.book.decisions[2];
+      assert.equal(amended.status, "REEXAMINATION_REQUIRED");
+      const evidence = doc.decisionEvidence(amended);
+      assert.deepEqual(evidence.requirements.map(r => r.id), ["R002"]);
+      assert.deepEqual(evidence.item.flags, [{ ...classification, id: "FL003", addressed: true }]);
+      await doc.approve(ctx, { id: "D004", approval: "APPROVED" });
+      await q("set_decision_flag", { decision_id: "D004", flag_id: "FL003", addressed: false });
+      assert.equal(amended.status, "REEXAMINATION_REQUIRED");
+      assert.equal(amended.approval, "APPROVED");
+      assert(doc.deficiencies().includes("D004: ATTENTION_REQUIRED: FL003"));
+      await q("set_decision_flag", { decision_id: "D004", flag_id: "FL003", addressed: true });
+      assert.equal(amended.status, "REEXAMINATION_REQUIRED");
+      const alignment = { category: "REQUIREMENT_ALIGNMENT", reason: "Storage no longer supplies import records." };
+      await q("finish_decision", { decision_id: "D004", flags: [alignment] });
+      await q("finish_decision", { decision_id: "D004" });
+      assert.deepEqual(amended.flags, [
+        { ...classification, id: "FL003", addressed: true },
+        { ...alignment, id: "FL004", addressed: false },
+      ]);
+      assert(doc.deficiencies().includes("D004: ATTENTION_REQUIRED: FL004"));
       assert.deepEqual(doc.fileEvidence(doc.book.files[0]).requirements.map(r => r.id), ["R002"]);
       await doc.withdrawRequirement("R002");
       assert.deepEqual(doc.book.decisions, []);

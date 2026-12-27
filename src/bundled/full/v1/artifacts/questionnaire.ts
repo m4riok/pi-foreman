@@ -44,17 +44,13 @@ const origin = Type.Union([
 ]);
 const implementation = Type.Object({ decision_id, contribution: Type.String({ pattern: "\\S", maxLength: 500 }) }, strict);
 const nullable = Type.Union([Type.Null(), Type.String({ pattern: "\\S", maxLength: 750 })]);
-const brief = Type.Union([Type.Null(), Type.String({ pattern: "\\S", maxLength: 500 })]);
 const evaluation = Type.Object({ assessment: Type.String({ pattern: "\\S", maxLength: 750 }) }, strict);
 const investigation = Type.String({ pattern: "\\S", maxLength: 750 });
 
-const architectural = Type.Object({
-  necessity: Type.Object({ omission_consequence: Type.String({ pattern: "\\S", maxLength: 750 }) }, strict),
-  existing_capabilities: Type.Object({ investigation, available: nullable, limitation: nullable }, strict),
-  simpler_alternative: Type.Object({ investigation, alternative: brief, assessment: nullable }, strict),
-  scope_compliance: Type.Object({ additional_behavior: brief, assumptions: brief }, strict),
-  implementation_coverage: evaluation, undeclared_mechanisms: evaluation, attention_required: nullable,
-}, strict);
+const decisionFlags = Type.Array(Type.Object({
+  category: Type.Enum(["REQUIREMENT_ALIGNMENT", "DEPENDENCY_CLASSIFICATION", "EXISTING_FUNCTIONALITY", "NECESSITY"] as const),
+  reason: Type.String({ pattern: "\\S", maxLength: 500 }),
+}, strict));
 const placement = Type.Object({
   placement: evaluation,
   proportionality: Type.Object({ investigation, excess: nullable, simpler_alternative: nullable }, strict),
@@ -65,7 +61,6 @@ const placement = Type.Object({
   attention_required: nullable,
 }, strict);
 const single = { additionalProperties: false, minProperties: 1, maxProperties: 1 };
-const affected = Type.Object({ decision_id, requirement_id }, strict);
 const questionKey = Type.Object({ open_decision_id }, strict);
 
 const submissions = {
@@ -97,10 +92,10 @@ const submissions = {
     id: Type.Union([requirement_id, open_decision_id, decision_id, file_id]),
     approval: Type.Enum(["PENDING", "APPROVED", "REEXAMINATION_REQUIRED"] as const),
   }, strict),
-  set_decision_finding: Type.Object({ decision_id, finding: Type.Partial(architectural, single) }, strict),
-  add_affected_requirement: affected,
-  remove_affected_requirement: affected,
-  finish_decision: Type.Object({ decision_id }, strict),
+  finish_decision: Type.Object({ decision_id, flags: Type.Optional(decisionFlags) }, strict),
+  set_decision_flag: Type.Object({
+    decision_id, flag_id: Type.String({ pattern: "^FL[0-9]{3,}$" }), addressed: Type.Boolean(),
+  }, strict),
   set_file_finding: Type.Object({ file_id, finding: Type.Partial(placement, single) }, strict),
   assess_file_contribution: Type.Object({
     file_id, contribution_id, assessment: Type.String({ pattern: "\\S", maxLength: 750 }), discrepancies: nullable,
@@ -118,15 +113,8 @@ type FileEdit = Submission<"create_file_operation">;
 type Basis = Submission<"add_decision_contribution">["link"];
 type Claim = Submission<"add_file_contribution">["link"];
 type Finding = Omit<Submission<"assess_file_contribution">, "file_id" | "contribution_id">;
-type ArchitecturalExam = Submission<"set_decision_finding">["finding"];
-type FileExam = Submission<"set_file_finding">["finding"];
-type DecisionExam = Omit<ArchitecturalExam, "necessity"> & {
-  necessity?: { affected_requirements: string[]; omission_consequence?: string };
-};
-interface Examination<T> extends Approved {
-  status: "PENDING" | "EXAMINED" | "ATTENTION_REQUIRED" | "REEXAMINATION_REQUIRED";
-  examination?: T;
-}
+type DecisionFlag = Static<typeof decisionFlags>[number] & { id: string; addressed: boolean };
+type ExaminationStatus = "PENDING" | "EXAMINED" | "REEXAMINATION_REQUIRED";
 interface Resolution {
   status: "OPEN" | "PROPOSED" | "RESOLVED_BY_OWNER" | "CONSULTATION_REQUIRED" | "RESOLVED_BY_MODEL";
   decision?: string;
@@ -135,8 +123,14 @@ interface Resolution {
 }
 export type Requirement = Intent & Approved;
 export type Question = Query & Approved & Resolution & { reaffirmation?: string; needsReview?: boolean };
-export type Decision = Mechanism & Examination<DecisionExam> & { links: (Basis & { id: string })[] };
-export type Declaration = FileEdit & Examination<FileExam> & {
+export type Decision = Mechanism & Approved & {
+  status: ExaminationStatus;
+  flags: DecisionFlag[];
+  links: (Basis & { id: string })[];
+};
+export type Declaration = FileEdit & Approved & {
+  status: ExaminationStatus | "ATTENTION_REQUIRED";
+  examination?: Submission<"set_file_finding">["finding"];
   links: (Claim & { id: string; finding?: Finding & { id: string } })[];
 };
 type Proposal = Decision | Declaration;
@@ -148,12 +142,12 @@ export interface Book {
 }
 interface Ledger {
   book: Book;
-  sequence: Record<"requirement" | "openDecision" | "decision" | "file" | "contribution" | "assessment", number>;
+  sequence: Record<"requirement" | "openDecision" | "decision" | "file" | "contribution" | "assessment" | "flag", number>;
 }
 
 export class Questionnaire extends Artifact {
   readonly label = "Questionnaire";
-  readonly description = "Requirements, open questions, architectural decisions and proposed file operations with their justifications.";
+  readonly description = "Requirements, open questions, architectural decisions and proposed file operations with their examinations and concerns.";
   private ledger!: Ledger;
   private readonly affectedIds = new Set<string>();
 
@@ -184,10 +178,8 @@ export class Questionnaire extends Artifact {
       update_file_contribution: new UpdateFileContribution(),
       remove_file_contribution: new RemoveFileContribution(),
       set_approval: new SetApproval(),
-      set_decision_finding: new SetDecisionFinding(),
-      add_affected_requirement: new AddAffectedRequirement(),
-      remove_affected_requirement: new RemoveAffectedRequirement(),
       finish_decision: new FinishDecision(),
+      set_decision_flag: new SetDecisionFlag(),
       set_file_finding: new SetFileFinding(),
       assess_file_contribution: new AssessFileContribution(),
       finish_file: new FinishFile(),
@@ -202,7 +194,7 @@ export class Questionnaire extends Artifact {
     const [ledger] = await this.query<[Ledger | undefined]>(
       "SELECT VALUE body FROM ONLY type::record('documents', [$task, $name])", { task: this.task, name: this.id });
     this.ledger = ledger ?? {
-      sequence: { requirement: 0, openDecision: 0, decision: 0, file: 0, contribution: 0, assessment: 0 },
+      sequence: { requirement: 0, openDecision: 0, decision: 0, file: 0, contribution: 0, assessment: 0, flag: 0 },
       book: { requirements: [], openDecisions: [], decisions: [], files: [] },
     };
     this.affectedIds.clear();
@@ -224,7 +216,7 @@ export class Questionnaire extends Artifact {
   }
 
   private next(kind: keyof Ledger["sequence"]) {
-    const prefix = { requirement: "R", openDecision: "O", decision: "D", file: "F", contribution: "C", assessment: "A" };
+    const prefix = { requirement: "R", openDecision: "O", decision: "D", file: "F", contribution: "C", assessment: "A", flag: "FL" };
     return prefix[kind] + String(++this.ledger.sequence[kind]).padStart(3, "0");
   }
 
@@ -261,7 +253,7 @@ export class Questionnaire extends Artifact {
     openDecisions.forEach(q => ids.add(q.requirement_id));
     const requirements = this.book.requirements.filter(r => ids.has(r.id));
     const supported = upstream.filter(d => !decisions.includes(d));
-    return supported.length ? { requirements, openDecisions, supported: supported.map(d => this.declaration(d)) }
+    return supported.length ? { requirements, openDecisions, supported: supported.map(d => this.decisionDeclaration(d)) }
       : { requirements, openDecisions };
   }
 
@@ -297,23 +289,26 @@ export class Questionnaire extends Artifact {
     return [...reached];
   }
 
-  private declaration(item: Proposal) {
-    const { approval, status, examination, ...declaration } = item;
+  private decisionDeclaration({ approval, status, flags, ...declaration }: Decision) {
+    return declaration;
+  }
+
+  private fileDeclaration({ approval, status, examination, ...declaration }: Declaration) {
     return declaration;
   }
 
   decisionEvidence(decision: Decision) {
     const files = this.filesFor([decision]);
     return {
-      item: this.declaration(decision), ...this.origins([decision]),
-      files: files.map(f => this.declaration(f)),
-      shared: this.decisionsFor(files).filter(d => d.id !== decision.id).map(d => this.declaration(d)),
+      item: { ...this.decisionDeclaration(decision), flags: decision.flags }, ...this.origins([decision]),
+      files: files.map(f => this.fileDeclaration(f)),
+      shared: this.decisionsFor(files).filter(d => d.id !== decision.id).map(d => this.decisionDeclaration(d)),
     };
   }
 
   fileEvidence(file: Declaration) {
     const decisions = this.decisionsFor([file]);
-    return { item: this.declaration(file), decisions, ...this.origins(decisions) };
+    return { item: this.fileDeclaration(file), decisions, ...this.origins(decisions) };
   }
 
   private approvalIssues(items: Approved[]) {
@@ -380,6 +375,10 @@ export class Questionnaire extends Artifact {
     return [...issues, ...this.missingContributions(files), ...Array.from(uncovered, id => id + ": no linked file operation")];
   }
 
+  private outstandingFlags(decision: Decision) {
+    return decision.flags.filter(flag => !flag.addressed);
+  }
+
   complete() { return this.deficiencies().length === 0; }
 
   deficiencies() {
@@ -389,6 +388,10 @@ export class Questionnaire extends Artifact {
     }
     for (const item of [...this.book.decisions, ...this.book.files]) {
       if (item.status !== "EXAMINED") issues.push(item.id + ": " + item.status);
+      if ("flags" in item) {
+        const outstanding = this.outstandingFlags(item);
+        if (outstanding.length) issues.push(item.id + ": ATTENTION_REQUIRED: " + outstanding.map(flag => flag.id).join(", "));
+      }
       issues.push(...this.approvalIssues([item]));
     }
     return issues;
@@ -521,10 +524,6 @@ export class Questionnaire extends Artifact {
       const before = d.links.length;
       d.links = d.links.filter(link => !ids.has(this.target(link)));
       this.decisionChanged(d, before !== d.links.length);
-      const necessity = d.examination?.necessity;
-      if (!necessity) continue;
-      const valid = this.origins([d]).requirements.map(r => r.id);
-      necessity.affected_requirements = necessity.affected_requirements.filter(id => valid.includes(id));
     }
   }
 
@@ -572,7 +571,7 @@ export class Questionnaire extends Artifact {
   propose(id: string, decision: string) {
     const item = this.require(this.book.decisions, decision);
     if (!item.links.some(link => this.target(link) === id)) throw new Error(decision + " must be active and linked to " + id);
-    return this.changeAnswer(id, { decision, status: item.status === "EXAMINED" ? "RESOLVED_BY_MODEL" : "PROPOSED" });
+    return this.changeAnswer(id, { decision, status: this.proposalStatus(item) });
   }
 
   consult(id: string) { return this.changeAnswer(id, { status: "CONSULTATION_REQUIRED" }); }
@@ -582,7 +581,7 @@ export class Questionnaire extends Artifact {
     const decisions = this.book.decisions;
     if (!id) {
       const assigned = this.next("decision");
-      decisions.push({ ...input, id: assigned, approval: "PENDING", status: "PENDING", links: [] });
+      decisions.push({ ...input, id: assigned, approval: "PENDING", status: "PENDING", links: [], flags: [] });
       return this.commit(assigned);
     }
     const current = this.require(decisions, id);
@@ -729,51 +728,9 @@ export class Questionnaire extends Artifact {
     return active;
   }
 
-  private checkOrigins(decision: Decision, affected: string[]) {
-    const origins = new Set(this.origins([decision]).requirements.map(r => r.id));
-    const invalid = affected.find(key => !origins.has(key));
-    if (invalid) throw new Error(invalid + " is not a requirement of " + decision.id);
-  }
-
-  private unfinished(item: Proposal) {
-    this.reconsider(item);
-    item.status = "PENDING";
-    if ("mechanism" in item) this.filesFor([item]).forEach(f => this.revisit(f));
-  }
-
-  private async reviseExam(d: Decision, next: DecisionExam) {
-    if (equal(d.examination, next)) return d.id;
-    d.examination = next;
-    this.unfinished(d);
-    return this.commit(d.id);
-  }
-
-  architecturalFinding(ctx: Context, { decision_id, finding }: Submission<"set_decision_finding">) {
-    const d = this.examiningDecision(ctx, decision_id);
-    const { existing_capabilities, simpler_alternative, necessity, ...other } = finding;
-    if (existing_capabilities?.available === null && existing_capabilities.limitation !== null) {
-      throw new Error("A limitation requires an available capability.");
-    }
-    if (simpler_alternative && Boolean(simpler_alternative.alternative) !== Boolean(simpler_alternative.assessment)) {
-      throw new Error("Supply both alternative and assessment or set both to null.");
-    }
-    const next: DecisionExam = { ...d.examination, ...other };
-    if (existing_capabilities) next.existing_capabilities = existing_capabilities;
-    if (simpler_alternative) next.simpler_alternative = simpler_alternative;
-    if (necessity) next.necessity = { affected_requirements: d.examination?.necessity?.affected_requirements ?? [], ...necessity };
-    return this.reviseExam(d, next);
-  }
-
-  affected(ctx: Context, input: Submission<"add_affected_requirement">, add: boolean) {
-    const d = this.examiningDecision(ctx, input.decision_id);
-    const id = input.requirement_id;
-    const necessity = d.examination?.necessity;
-    const affected = new Set(necessity?.affected_requirements);
-    if (add) this.checkOrigins(d, [id]);
-    if (add === affected.has(id)) throw new Error(d.id + ": " + id + (add ? " already listed" : " not listed"));
-    if (add) affected.add(id);
-    else affected.delete(id);
-    return this.reviseExam(d, { ...d.examination, necessity: { ...necessity, affected_requirements: [...affected] } });
+  private unfinished(file: Declaration) {
+    this.reconsider(file);
+    file.status = "PENDING";
   }
 
   async fileFinding(ctx: Context, { file_id, finding }: Submission<"set_file_finding">) {
@@ -796,45 +753,55 @@ export class Questionnaire extends Artifact {
     return this.commit(id);
   }
 
-  private missing(item: Proposal) {
-    const dimensions = "mechanism" in item ? architectural : placement;
-    const absent = Object.keys(dimensions.properties).filter(k => !Object.hasOwn(item.examination ?? {}, k));
-    if ("mechanism" in item) {
-      const finding = item.examination?.necessity;
-      if (finding && !finding.omission_consequence) absent.push("necessity.omission_consequence");
-    } else {
-      for (const claim of item.links) if (!claim.finding) absent.push("assessment for " + claim.id);
-    }
+  private missingFileFindings(file: Declaration) {
+    const absent = Object.keys(placement.properties).filter(k => !Object.hasOwn(file.examination ?? {}, k));
+    for (const claim of file.links) if (!claim.finding) absent.push("assessment for " + claim.id);
     return absent;
   }
 
-  private conclude(item: Proposal, accepting: boolean) {
-    if ("mechanism" in item) this.checkOrigins(item, item.examination!.necessity!.affected_requirements);
-    if (!accepting && item.approval === "APPROVED") return;
-    if (!accepting && item.examination!.attention_required !== null) {
-      item.status = "ATTENTION_REQUIRED";
-      return;
-    }
-    item.status = "EXAMINED";
-    if ("mechanism" in item) {
-      for (const q of this.book.openDecisions) {
-        if (q.status === "PROPOSED" && q.decision === item.id) {
-          q.status = "RESOLVED_BY_MODEL";
-          this.reconsider(q);
-        }
+  private proposalStatus(decision: Decision) {
+    return decision.status === "EXAMINED" && !this.outstandingFlags(decision).length ? "RESOLVED_BY_MODEL" : "PROPOSED";
+  }
+
+  private resolveProposals(decision: Decision) {
+    if (this.proposalStatus(decision) !== "RESOLVED_BY_MODEL") return;
+    for (const question of this.book.openDecisions) {
+      if (question.status === "PROPOSED" && question.decision === decision.id) {
+        question.status = "RESOLVED_BY_MODEL";
+        this.reconsider(question);
       }
     }
   }
 
-  private finish(item: Proposal) {
-    const missing = this.missing(item);
-    if (missing.length) throw new Error(missing.map(name => item.id + ": missing " + name).join("\n"));
-    this.conclude(item, false);
-    return this.commit(item.id + ": " + item.status);
+  finishDecision(ctx: Context, { decision_id, flags = [] }: Submission<"finish_decision">) {
+    const decision = this.examiningDecision(ctx, decision_id);
+    if (flags.length) {
+      for (const flag of flags) decision.flags.push({ ...flag, id: this.next("flag"), addressed: false });
+      this.reconsider(decision);
+      for (const file of this.filesFor([decision])) this.revisit(file);
+    }
+    decision.status = "EXAMINED";
+    this.resolveProposals(decision);
+    return this.commit(decision.id + ": " + decision.status);
   }
 
-  finishDecision(ctx: Context, id: string) { return this.finish(this.examiningDecision(ctx, id)); }
-  finishFile(ctx: Context, id: string) { return this.finish(this.examiningFile(ctx, id)); }
+  setDecisionFlag({ decision_id, flag_id, addressed }: Submission<"set_decision_flag">) {
+    const decision = this.require(this.book.decisions, decision_id);
+    const flag = this.require(decision.flags, flag_id);
+    flag.addressed = addressed;
+    this.resolveProposals(decision);
+    return this.commit(flag.id + (addressed ? ": addressed" : ": unaddressed"));
+  }
+
+  finishFile(ctx: Context, id: string) {
+    const file = this.examiningFile(ctx, id);
+    const missing = this.missingFileFindings(file);
+    if (missing.length) throw new Error(missing.map(name => file.id + ": missing " + name).join("\n"));
+    if (file.approval !== "APPROVED") {
+      file.status = file.examination!.attention_required === null ? "EXAMINED" : "ATTENTION_REQUIRED";
+    }
+    return this.commit(file.id + ": " + file.status);
+  }
 
   approve(ctx: Context, { id, approval }: Approved) {
     const { requirements, openDecisions, decisions, files } = this.book;
@@ -842,10 +809,10 @@ export class Questionnaire extends Artifact {
     if (this.discussing(ctx)) records.push(...decisions, ...files);
     const entry = this.require(records, id);
     if ("links" in entry && approval === "APPROVED") {
-      if (entry.status === "PENDING" || this.missing(entry).length) {
+      if (entry.status === "PENDING" || ("path" in entry && this.missingFileFindings(entry).length)) {
         throw new Error(id + ": submit a complete examination before approval.");
       }
-      this.conclude(entry, true);
+      if ("path" in entry) entry.status = "EXAMINED";
     }
     entry.approval = approval;
     return this.commit(id + ": " + approval);
@@ -885,8 +852,9 @@ export class Questionnaire extends Artifact {
     this.line(view, "\n" + view.theme.bold(item.id + "  " + name));
     let line = view.theme.fg("muted", "Approval: ") + this.renderStatus(view, item.approval);
     if ("status" in item) line += view.theme.fg("muted", "   ·   " + ("question" in item ? "Resolution: " : "Examination: ")) + this.renderStatus(view, item.status);
+    if ("flags" in item && this.outstandingFlags(item).length) line += "   ·   " + this.renderStatus(view, "ATTENTION_REQUIRED");
     this.line(view, line, 2);
-    if (!("links" in item) || !item.examination) return;
+    if (!("examination" in item) || !item.examination) return;
     if (item.status === "REEXAMINATION_REQUIRED") this.line(view, view.theme.fg("muted", "Previous examination · findings below may have changed"), 2);
     const concern = item.examination.attention_required;
     if (!concern) return;
@@ -926,40 +894,14 @@ export class Questionnaire extends Artifact {
 
   private renderDecision(view: View, d: Decision) {
     this.renderTitle(view, d, d.mechanism);
+    for (const flag of d.flags) {
+      const state = flag.addressed ? view.theme.fg("success", "✓ Addressed") : view.theme.fg("error", "! Unaddressed");
+      this.line(view, flag.id + " · " + state + " · " + flag.category.replaceAll("_", " ") + ": " + flag.reason, 2);
+    }
     this.renderField(view, "Operation", d.operation, 2);
     this.renderField(view, "Effects", d.effects, 2);
     this.renderGroup(view, "Contributions");
     for (const link of d.links) this.renderField(view, link.id + " · Contribution to " + this.target(link), link.contribution);
-    const exam = d.examination;
-    if (!exam) return;
-    if (exam.necessity) {
-      this.renderGroup(view, "Necessity");
-      this.renderField(view, "If omitted", exam.necessity.omission_consequence);
-      this.renderField(view, "Affected requirements", exam.necessity.affected_requirements.join(", ") || null);
-    }
-    if (exam.existing_capabilities) {
-      this.renderGroup(view, "Existing capabilities");
-      this.renderField(view, "Investigation", exam.existing_capabilities.investigation);
-      this.renderField(view, "Available capabilities", exam.existing_capabilities.available, 4, "None found");
-      this.renderField(view, "Limitation", exam.existing_capabilities.limitation);
-    }
-    if (exam.simpler_alternative) {
-      this.renderGroup(view, "Simpler alternative");
-      this.renderField(view, "Investigation", exam.simpler_alternative.investigation);
-      this.renderField(view, "Alternative", exam.simpler_alternative.alternative, 4, "None found");
-      this.renderField(view, "Assessment", exam.simpler_alternative.assessment ?? undefined);
-    }
-    if (exam.scope_compliance) {
-      this.renderGroup(view, "Scope compliance");
-      this.renderField(view, "Additional behavior", exam.scope_compliance.additional_behavior);
-      this.renderField(view, "Assumptions", exam.scope_compliance.assumptions);
-    }
-    for (const [label, result] of [["Implementation coverage", exam.implementation_coverage],
-      ["Undeclared mechanisms", exam.undeclared_mechanisms]] as const) {
-      if (!result) continue;
-      this.renderGroup(view, label);
-      this.line(view, result.assessment, 4);
-    }
   }
 
   private renderFile(view: View, file: Declaration) {
@@ -1336,7 +1278,7 @@ class SetApproval extends ArtifactTool<typeof submissions.set_approval> {
   readonly scope = "WRITE";
   readonly parameters = submissions.set_approval;
   readonly description = new TextPrompt(
-    "Set individual approval after owner discussion, separately from any edits. APPROVED confirms the existing examination where applicable.",
+    "Record owner approval separately from edits. Approving an Architectural Decision does not examine it or address its flags. APPROVED confirms an existing file examination.",
   ).register("full.questionnaire.set_approval");
 
   run(ctx: ToolContext, input: Submission<"set_approval">) {
@@ -1346,63 +1288,11 @@ class SetApproval extends ArtifactTool<typeof submissions.set_approval> {
   }
 }
 
-class SetDecisionFinding extends ArtifactTool<typeof submissions.set_decision_finding> {
-  readonly scope = "WRITE";
-  readonly parameters = submissions.set_decision_finding;
-  readonly description = new TextPrompt(
-    "Record one architectural examination dimension or attention_required. Use null for absent findings.",
-  ).register("full.questionnaire.set_decision_finding");
-
-  override available(ctx: Context) {
-    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.canExamine(ctx, "decision");
-  }
-  run(ctx: ToolContext, input: Submission<"set_decision_finding">) {
-    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
-    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.architecturalFinding(ctx, input);
-  }
-}
-
-class AddAffectedRequirement extends ArtifactTool<typeof submissions.add_affected_requirement> {
-  readonly scope = "WRITE";
-  readonly parameters = submissions.add_affected_requirement;
-  readonly description = new TextPrompt(
-    "Add one requirement reached directly, through an Open Decision or through supported Architectural Decisions to the necessity finding.",
-  ).register("full.questionnaire.add_affected_requirement");
-
-  override available(ctx: Context) {
-    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.canExamine(ctx, "decision");
-  }
-  run(ctx: ToolContext, input: Submission<"add_affected_requirement">) {
-    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
-    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.affected(ctx, input, true);
-  }
-}
-
-class RemoveAffectedRequirement extends ArtifactTool<typeof submissions.remove_affected_requirement> {
-  readonly scope = "WRITE";
-  readonly parameters = submissions.remove_affected_requirement;
-  readonly description = new TextPrompt("Remove one affected requirement from the necessity finding.").register("full.questionnaire.remove_affected_requirement");
-
-  override available(ctx: Context) {
-    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.canExamine(ctx, "decision");
-  }
-  run(ctx: ToolContext, input: Submission<"remove_affected_requirement">) {
-    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
-    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.affected(ctx, input, false);
-  }
-}
-
 class FinishDecision extends ArtifactTool<typeof submissions.finish_decision> {
   readonly scope = "WRITE";
   readonly parameters = submissions.finish_decision;
   readonly description = new TextPrompt(
-    "Validate and finish the architectural examination without approving the decision.",
+    "Mark one decision examined. Append only new concerns (category and brief reason, up to 500 characters). Omit flags if none are new. Retains all prior flags and their addressed states; does not grant approval.",
   ).register("full.questionnaire.finish_decision");
 
   override available(ctx: Context) {
@@ -1412,7 +1302,21 @@ class FinishDecision extends ArtifactTool<typeof submissions.finish_decision> {
   run(ctx: ToolContext, input: Submission<"finish_decision">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.finishDecision(ctx, input.decision_id);
+    return questionnaire.finishDecision(ctx, input);
+  }
+}
+
+class SetDecisionFlag extends ArtifactTool<typeof submissions.set_decision_flag> {
+  readonly scope = "WRITE";
+  readonly parameters = submissions.set_decision_flag;
+  readonly description = new TextPrompt(
+    "Record the owner's direction for one architectural flag by decision_id and flag_id. Set addressed to true to resolve it or false to reopen it. Does not examine or approve the decision.",
+  ).register("full.questionnaire.set_decision_flag");
+
+  run(ctx: ToolContext, input: Submission<"set_decision_flag">) {
+    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
+    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
+    return questionnaire.setDecisionFlag(input);
   }
 }
 

@@ -6,7 +6,7 @@ import { OpenDecisions } from "./steps/open-decisions.ts";
 import { ScopeReview } from "./steps/scope-review.ts";
 import { Architecture } from "./steps/architecture.ts";
 import { Files } from "./steps/files.ts";
-import { ArchitecturalJustification } from "./steps/architectural-justification.ts";
+import { ArchitecturalExamination } from "./steps/architectural-examination.ts";
 import { FileJustification } from "./steps/file-justification.ts";
 import { ProposalReview } from "./steps/proposal-review.ts";
 import { ProductRequirements } from "./steps/product-requirements.ts";
@@ -53,7 +53,7 @@ class Full implements Package {
     api.step("full@1/scope-review", ScopeReview);
     api.step("full@1/architecture", Architecture);
     api.step("full@1/files", Files);
-    api.step("full@1/decisions", ArchitecturalJustification);
+    api.step("full@1/decisions", ArchitecturalExamination);
     api.step("full@1/declarations", FileJustification);
     api.step("full@1/proposal-review", ProposalReview);
     api.step("full@1/prd", ProductRequirements);

@@ -6,7 +6,7 @@ import { OpenDecisions } from "./steps/open-decisions.ts";
 import { ScopeReview } from "./steps/scope-review.ts";
 import { Architecture } from "./steps/architecture.ts";
 import { Files } from "./steps/files.ts";
-import { ArchitecturalJustification } from "./steps/architectural-justification.ts";
+import { ArchitecturalExamination } from "./steps/architectural-examination.ts";
 import { FileJustification } from "./steps/file-justification.ts";
 import { ProposalReview } from "./steps/proposal-review.ts";
 import { DraftPlan } from "./steps/implementation-plan.ts";
@@ -52,7 +52,7 @@ class Lightweight implements Package {
     api.step("lightweight@1/scope-review", ScopeReview);
     api.step("lightweight@1/architecture", Architecture);
     api.step("lightweight@1/files", Files);
-    api.step("lightweight@1/decisions", ArchitecturalJustification);
+    api.step("lightweight@1/decisions", ArchitecturalExamination);
     api.step("lightweight@1/declarations", FileJustification);
     api.step("lightweight@1/proposal-review", ProposalReview);
     api.step("lightweight@1/plan", DraftPlan);

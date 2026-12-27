@@ -112,7 +112,7 @@ Use foreman_questionnaire_create_architectural_decision once per distinct mechan
 - operation (750 characters maximum) — Describe what is reused, added or changed, what triggers it, how the parts interact and in what order.
 - effects (500 characters maximum) — Describe what changes as a result, including additional behavior beyond what the owner explicitly requested.
 
-Expose assumptions even when the code change is small. Leave the examination of necessity, alternatives and trade-offs for Architectural Justification.
+Expose assumptions even when the code change is small. Describe what you propose and how it works. Leave scrutiny of the contributions, possible duplication and necessity to Architectural Examination.
 
 Use foreman_questionnaire_add_decision_contribution once per relationship. The outer decision_id identifies the mechanism making the contribution. In link, provide a specific contribution (400 characters maximum) and exactly one target:
 
