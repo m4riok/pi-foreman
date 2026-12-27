@@ -213,7 +213,12 @@ Read the updated Questionnaire and check both directions:
 Correct missing declarations and inaccurate links before advancing. Never invent work or relationships to satisfy a coverage check. Passing structural validation does not establish necessity or owner approval.`,
   ).register({ key: "lightweight.files.guidance", name: "Files Guidance", group: "Planning" });
   readonly settings = {
-    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+    planningTools: {
+      name: "File Declaration Tools",
+      description: "Choose the default tools for the agent and its delegated workers when declaring file operations and their contributions.",
+      initial: ["read", "grep", "find", "ls", "codemode"],
+      tools: true as const,
+    },
   };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },

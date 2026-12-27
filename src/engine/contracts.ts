@@ -54,7 +54,7 @@ export interface Interaction {
 }
 
 export type SettingValue = boolean | number | string | string[];
-export type Setting = { label: string } & (
+export type Setting = { name: string; description: string } & (
   | { initial: boolean | number }
   | { initial: string[]; tools: true }
 );

@@ -104,8 +104,16 @@ You coordinate delegated work. Give each worker relevant task context, instructi
     scratchpad: {}, review: { scopes: ["READ"] }, "deviation-history": {},
   } as const;
   readonly settings = {
-    monitor: { label: "Git deviation monitoring", initial: true },
-    interval: { label: "Git check interval (seconds)", initial: 60 },
+    monitor: {
+      name: "Git Deviation Monitoring",
+      description: "Check the Git working tree for changes outside the approved file operations during implementation.",
+      initial: true,
+    },
+    interval: {
+      name: "Git Check Interval",
+      description: "Set the time in seconds between Git working tree checks when deviation monitoring is enabled.",
+      initial: 60,
+    },
   };
   private readonly monitor = new Monitor();
   readonly actions = {

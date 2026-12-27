@@ -209,7 +209,12 @@ Review the requirements and the Open Decisions you have recorded. Ask yourself:
 **Your assignment is to establish what has not been decided, not to demonstrate your ability to decide it.**`,
   ).register({ key: "full.open-decisions.guidance", name: "Open Decisions Guidance", group: "Planning" });
   readonly settings = {
-    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+    planningTools: {
+      name: "Open Decisions Tools",
+      description: "Choose the default tools for the agent and its delegated workers when identifying unresolved decisions.",
+      initial: ["read", "grep", "find", "ls", "codemode"],
+      tools: true as const,
+    },
   };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },

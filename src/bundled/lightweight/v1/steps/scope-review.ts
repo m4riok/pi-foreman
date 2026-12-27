@@ -24,7 +24,12 @@ Apply owner corrections directly, one record at a time. Use foreman_questionnair
 Use foreman_questionnaire_set_approval separately for each requirement and Open Decision the owner accepts. Every one needs APPROVED before leaving. Approval of an unanswered question accepts the question, not a resolution. Changes invalidate affected approvals; review them again. Unanswered questions may remain open. Stay in conversation until the owner selects Finish scope review in F10 or /foreman. This does not authorize implementation.`,
   ).register({ key: "lightweight.scope-review.guidance", name: "Scope Review Guidance", group: "Planning" });
   readonly settings = {
-    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+    planningTools: {
+      name: "Scope Review Tools",
+      description: "Choose the default tools for the agent and its delegated workers when reviewing the scope with the owner.",
+      initial: ["read", "grep", "find", "ls", "codemode"],
+      tools: true as const,
+    },
   };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },

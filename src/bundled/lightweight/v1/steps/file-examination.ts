@@ -9,7 +9,12 @@ export class FileExamination extends Step {
     "Examine only the assigned file operation. Mark it examined with foreman_questionnaire_finish_file even if there are no new flags. Do not revise the proposal or interrupt for consultation. If the owner intervenes, including during a pause, use foreman_questionnaire_set_file_flag only at their direction to mark a specific file flag addressed or unaddressed, even on a previously examined operation. This does not complete the current examination. If another file remains, end your reply and wait for its assignment. When none remain, call foreman_advance. Examination is not approval.",
   ).register({ key: "lightweight.declarations.guidance", name: "File Examination Guidance", group: "Planning" });
   readonly settings = {
-    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+    planningTools: {
+      name: "File Examination Tools",
+      description: "Choose the default tools for the agent and its delegated workers when examining file operations.",
+      initial: ["read", "grep", "find", "ls", "codemode"],
+      tools: true as const,
+    },
   };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },

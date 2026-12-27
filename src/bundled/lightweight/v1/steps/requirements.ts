@@ -13,7 +13,12 @@ Preserve vague wording: "secure passwords" does not specify a length or policy. 
 Use one statement (250 characters maximum). Cite exact words from a single user message on this session branch, the absolute path of an owner-provided document and an exact passage, or the question and explicit owner selection. Choose evidence that explains the requirement without the surrounding conversation. When the owner's words depend on what the model said, include the relevant model_quote alongside the owner quote. Foreman checks quotes and passages on creation and correction, ignoring only whitespace differences. A matching quotation is not enough: the owner must actually have requested or accepted the requirement. Foreman assigns the ID. Correct existing records by ID rather than duplicating them. Leave missing specifications for Open Decisions.`,
   ).register({ key: "lightweight.requirements.guidance", name: "Requirements Guidance", group: "Planning" });
   readonly settings = {
-    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+    planningTools: {
+      name: "Requirements Tools",
+      description: "Choose the default tools for the agent and its delegated workers when recording the owner's requirements.",
+      initial: ["read", "grep", "find", "ls", "codemode"],
+      tools: true as const,
+    },
   };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },

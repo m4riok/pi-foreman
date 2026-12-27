@@ -45,7 +45,12 @@ Use foreman_questionnaire_set_approval in a separate call per record. PENDING me
 Stay in conversation. Only the owner can select Advance or Amend in F10 or /foreman. Amend revisits requirements with the current records. Advance validates and locks the Questionnaire for drafting, not implementation authorization.`,
   ).register({ key: "lightweight.proposal-review.guidance", name: "Proposal Review Guidance", group: "Planning" });
   readonly settings = {
-    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+    planningTools: {
+      name: "Proposal Review Tools",
+      description: "Choose the default tools for the agent and its delegated workers when reviewing the proposal with the owner.",
+      initial: ["read", "grep", "find", "ls", "codemode"],
+      tools: true as const,
+    },
   };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },

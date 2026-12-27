@@ -6,21 +6,11 @@ import { Display } from "./display.ts";
 import { Picker } from "./picker.ts";
 import type { WorkflowTarget } from "./workflow-target.ts";
 
-export class ToolPicker extends Picker<ToolInfo> {
-  private readonly target: WorkflowTarget;
-  private readonly defaults: Set<string>;
-  private readonly changes: Record<string, boolean>;
-  private readonly additions: Set<string>;
-
-  constructor(session: Participation, target: WorkflowTarget, defaults: string[]) {
+abstract class ToolList extends Picker<ToolInfo> {
+  constructor(session: Participation) {
     super(session.pi.getAllTools().filter(tool => tool.exposure !== "hidden" && !session.tools.registered.has(tool.name)));
-    this.target = target;
-    this.defaults = new Set(defaults);
-    this.changes = { ...target.step?.toolOverrides };
-    this.additions = new Set((target.phase ?? target.flow).tools);
   }
 
-  protected get title() { return this.target.scope + " tools" + (this.target.step ? "" : " · Additions"); }
   protected override get hint() { return "↑↓ Move   ←→ Groups   Space Toggle   Enter Apply   Esc Cancel"; }
 
   protected override group(tool: ToolInfo) {
@@ -36,6 +26,49 @@ export class ToolPicker extends Picker<ToolInfo> {
     }
     return source.replace(/^npm:/, "");
   }
+}
+
+export class SettingToolPicker extends ToolList {
+  readonly title: string;
+  private readonly selected: Set<string>;
+
+  constructor(session: Participation, title: string, tools: string[]) {
+    super(session);
+    this.title = title;
+    this.selected = new Set(tools);
+  }
+
+  protected label({ name }: ToolInfo) {
+    const text = Display.inline(name);
+    return this.selected.has(name) ? this.theme.fg("success", "✓ " + text) : this.display.dim("✕ " + text);
+  }
+
+  protected override change({ name }: ToolInfo, data: string) {
+    if (!matchesKey(data, "space")) return false;
+    if (!this.selected.delete(name)) this.selected.add(name);
+    return true;
+  }
+
+  async select(ctx: ExtensionContext) {
+    if (await this.show(ctx.ui)) return [...this.selected];
+  }
+}
+
+export class ToolPicker extends ToolList {
+  private readonly target: WorkflowTarget;
+  private readonly defaults: Set<string>;
+  private readonly changes: Record<string, boolean>;
+  private readonly additions: Set<string>;
+
+  constructor(session: Participation, target: WorkflowTarget, defaults: string[]) {
+    super(session);
+    this.target = target;
+    this.defaults = new Set(defaults);
+    this.changes = { ...target.step?.toolOverrides };
+    this.additions = new Set((target.phase ?? target.flow).tools);
+  }
+
+  protected get title() { return this.target.scope + " tools" + (this.target.step ? "" : " · Additions"); }
 
   private enabled(name: string) {
     if (!this.target.step) return this.additions.has(name);

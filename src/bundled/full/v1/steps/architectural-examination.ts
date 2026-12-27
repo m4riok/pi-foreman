@@ -9,7 +9,12 @@ export class ArchitecturalExamination extends Step {
     "Identify what the owner may want to challenge, not reasons to defend your design. Examine only the assigned Architectural Decision. Mark it examined with foreman_questionnaire_finish_decision even if there are no new flags. Do not revise the proposal or interrupt for consultation. If the owner intervenes, including during a pause, use foreman_questionnaire_set_decision_flag only at their direction to mark a specific flag addressed or unaddressed, even on a previously examined decision. This does not complete the current examination. If another decision remains, end your reply and wait for its assignment. When none remain, call foreman_advance. Examination is not approval.",
   ).register({ key: "full.decisions.guidance", name: "Architectural Examination Guidance", group: "Planning" });
   readonly settings = {
-    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+    planningTools: {
+      name: "Architectural Examination Tools",
+      description: "Choose the default tools for the agent and its delegated workers when examining architectural decisions.",
+      initial: ["read", "grep", "find", "ls", "codemode"],
+      tools: true as const,
+    },
   };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },

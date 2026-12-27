@@ -18,7 +18,12 @@ Use the scratchpad exclusively to preserve relevant investigation findings, tech
 Remain in discussion until the owner selects Finish discussion in /foreman.`,
   ).register({ key: "full.discussion.guidance", name: "Discussion Guidance", group: "Planning" });
   readonly settings = {
-    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+    planningTools: {
+      name: "Discussion Tools",
+      description: "Choose the default tools for the agent and its delegated workers when discussing the task with the owner.",
+      initial: ["read", "grep", "find", "ls", "codemode"],
+      tools: true as const,
+    },
   };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },

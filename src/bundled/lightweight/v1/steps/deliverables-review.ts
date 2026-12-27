@@ -31,7 +31,12 @@ export class DeliverablesReview extends Step {
 Only the owner can end this discussion through /foreman: Advance validates the deliverables and goes to the Planning boundary; Amend revisits plan generation with the existing work.`,
   ).register({ key: "lightweight.deliverables-review.guidance", name: "Deliverables Review Guidance", group: "Planning" });
   readonly settings = {
-    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+    planningTools: {
+      name: "Deliverables Review Tools",
+      description: "Choose the default tools for the agent and its delegated workers when reviewing the planning deliverables with the owner.",
+      initial: ["read", "grep", "find", "ls", "codemode"],
+      tools: true as const,
+    },
   };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: {}, prd: { scopes: ["READ"] },

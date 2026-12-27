@@ -153,22 +153,19 @@ test("Prompt registration requires a key, name and group", async () => {
   });
 });
 
-test("Settings edits static prompts by owner and group, preserves dynamic text and resets overrides", async t => {
-  const { Settings } = await import("../src/settings.ts");
+function settingsDialogs(screens) {
   const theme = { fg: (_, text) => text, bold: text => text, style: text => text };
   const tui = { terminal: { rows: 35 }, requestRender() {} };
-  const down = "\x1b[B", enter = "\r", escape = "\x1b";
-  const screens = [];
-  const uiContext = {
+  return {
     setWidget() {},
     notify(message) { assert.fail(message); },
-    editor() { assert.fail("Prompt editing must stay in a Foreman dialog"); },
+    editor() { assert.fail("Settings editing must stay in a Foreman dialog"); },
     custom(factory, options) {
       assert.equal(options.overlay, true);
       return new Promise(resolve => {
         const popup = factory(tui, theme, {}, resolve);
         const [expected, ...keys] = screens.shift();
-        const render = () => popup.render(options.overlayOptions.width).join("\n");
+        const render = () => popup.render(options.overlayOptions.width).join("\n").replace(/\x1b_pi:\/?fc\x07/g, "");
         assert.match(render(), expected);
         for (const key of keys) {
           popup.handleInput(key);
@@ -177,7 +174,13 @@ test("Settings edits static prompts by owner and group, preserves dynamic text a
       });
     },
   };
-  const { session, host, catalog } = await offlinePi(t, [], { uiContext });
+}
+
+test("Settings edits static prompts by owner and group, preserves dynamic text and resets overrides", async t => {
+  const { Settings } = await import("../src/settings.ts");
+  const down = "\x1b[B", enter = "\r", escape = "\x1b";
+  const screens = [];
+  const { session, host, catalog } = await offlinePi(t, [], { uiContext: settingsDialogs(screens) });
   const { workspace } = host;
   const load = () => workspace.storage(db => Settings.load(db, catalog));
   try {
@@ -216,6 +219,90 @@ test("Settings edits static prompts by owner and group, preserves dynamic text a
     assert.equal(reset.promptOverride(catalog.prompts.id(planning)), undefined);
     assert.equal(reset.render(planning), planning.static + "\n\nCurrent task evidence");
     assert.equal(screens.length, 0);
+  } finally {
+    session.dispose();
+  }
+});
+
+test("Setting names and descriptions are required but display names do not identify settings", async () => {
+  const { Catalog } = await import("../src/engine/catalog.ts");
+  const { TaskType, Phase } = await import("../src/api.ts");
+  const { Settings } = await import("../src/settings.ts");
+  const spec = { name: "Enabled", description: "Enable checks.", initial: true };
+  const catalog = new Catalog();
+  class Type extends TaskType {
+    name = "Example";
+    phases = ["phase"];
+    settings = { enabled: spec };
+  }
+  class Stage extends Phase {
+    name = "Stage";
+    settings = { enabled: { ...spec, initial: false } };
+  }
+  catalog.discover({
+    id: "sample", name: "Sample", description: "Test settings.", version: 1,
+    register(api) { api.type("type", Type); api.phase("phase", Stage); },
+  }, []);
+  const installed = new Map([["sample", 1]]);
+  catalog.resolve(installed);
+  catalog.prompts.bind("sample", catalog.prompts.enroll("sample", catalog.promptSources()));
+  const controls = new Settings(catalog).controls().get("sample");
+  assert.deepEqual(Object.values(controls.settings).map(setting => setting.initial), [true, false]);
+  for (const field of ["name", "description"]) {
+    const original = spec[field];
+    for (const value of [undefined, "  "]) {
+      spec[field] = value;
+      assert.throws(() => catalog.resolve(installed), new RegExp(`requires a ${field}`));
+    }
+    spec[field] = original;
+  }
+});
+
+test("Package Settings edits tools, booleans and numbers independently and resets individual settings", async t => {
+  const { Settings } = await import("../src/settings.ts");
+  const down = "\x1b[B", up = "\x1b[A", enter = "\r", escape = "\x1b";
+  const screens = [];
+  const { session, host, catalog } = await offlinePi(t, [], { uiContext: settingsDialogs(screens) });
+  const { workspace } = host;
+  const load = () => workspace.storage(db => Settings.load(db, catalog));
+  const defaults = ["read", "grep", "find", "ls", "codemode"];
+  try {
+    await workspace.storage(db => workspace.packages.install(db, catalog.packages.get("full")));
+    const implementation = catalog.steps.get("full@1/implementation");
+    const discussion = catalog.steps.get("full@1/discussion");
+    const toMonitor = Array(12).fill(down);
+    screens.push(
+      [/Settings.*Package Settings/s, up, enter], [/Package Settings.*Full/s, enter],
+      [/Discussion Tools  ·  5 tools.*delegated workers.*Default: read, grep, find, ls, codemode/s, enter],
+      [/Discussion Tools.*Pi built-in.*Space Toggle/s, enter, down, " ", escape],
+      [/Discussion Tools  ·  5 tools/, enter],
+      [/Discussion Tools/, enter, down, " ", enter],
+      [/Discussion Tools  ·  4 tools  ·  Custom/, ...toMonitor, enter],
+      [/Git Deviation Monitoring.*Enabled.*Disabled/s, down, enter],
+      [/Git Deviation Monitoring  ·  Disabled  ·  Custom.*Default: Enabled/s, down, enter],
+      [/Git Check Interval.*60/s, "\x05", "\x15", "3", "0", enter],
+      [/Git Check Interval  ·  30  ·  Custom.*Default: 60/s, escape],
+      [/Package Settings/, escape], [/Settings/, escape],
+    );
+    await session.prompt("/foreman-settings");
+    const saved = await load();
+    assert.deepEqual(saved.values(implementation), { monitor: false, interval: 30 });
+    assert.deepEqual(saved.values(discussion).planningTools, defaults.slice(1));
+    assert.deepEqual(saved.values(catalog.steps.get("full@1/requirements")).planningTools, defaults);
+    screens.push(
+      [/Settings/, enter], [/Package Settings.*Full/s, enter],
+      [/Discussion Tools  ·  4 tools/, ...toMonitor, enter], [/Reset to Default/, down, enter],
+      [/Git Deviation Monitoring  ·  Enabled/, down, enter], [/Reset to Default/, enter],
+      [/Git Check Interval.*30/s, "\x05", "\x15", "1", escape], [/Git Check Interval  ·  30/, escape],
+      [/Package Settings/, escape], [/Settings/, escape],
+    );
+    await session.prompt("/foreman-settings");
+    assert.equal(screens.length, 0);
+    await workspace.storage(db => workspace.packages.install(db, catalog.packages.get("lightweight")));
+    const reset = await load();
+    assert.deepEqual(reset.values(catalog.steps.get("full@1/implementation")), { monitor: true, interval: 30 });
+    assert.deepEqual(reset.values(catalog.steps.get("lightweight@1/implementation")), { monitor: true, interval: 60 });
+    assert.deepEqual(reset.values(catalog.steps.get("lightweight@1/discussion")).planningTools, defaults);
   } finally {
     session.dispose();
   }

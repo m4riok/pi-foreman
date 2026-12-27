@@ -19,7 +19,12 @@ Use foreman_plan_create_step for the title, instructions and verification of eac
 Preserve section order, heading hierarchy, formatting, terminology and requirement IDs. Be concise and unambiguous. Avoid unnecessary jargon and repetition, omit genuinely inapplicable sections and leave no placeholders.`,
   ).register({ key: "full.plan.guidance", name: "Implementation Plan Guidance", group: "Planning" });
   readonly settings = {
-    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+    planningTools: {
+      name: "Implementation Plan Tools",
+      description: "Choose the default tools for the agent and its delegated workers when drafting the implementation plan.",
+      initial: ["read", "grep", "find", "ls", "codemode"],
+      tools: true as const,
+    },
   };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: {}, prd: { scopes: ["READ"] },

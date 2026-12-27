@@ -74,6 +74,10 @@ You are responsible only for the current step. Do not anticipate or perform the 
       [key, this.preferences.settings[`${provider.scope}:${key}`] ?? spec.initial]));
   }
 
+  settingOverride(key: string): SettingValue | undefined {
+    return this.preferences.settings[key];
+  }
+
   promptOverride(id: string): string | undefined {
     return this.preferences.prompts[id];
   }

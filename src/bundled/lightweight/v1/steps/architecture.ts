@@ -152,7 +152,12 @@ Review the proposed design as a whole:
 **Expose each consequential choice once, explain how it works and make the origin of its responsibilities explicit.**`,
   ).register({ key: "lightweight.architecture.guidance", name: "Architecture Guidance", group: "Planning" });
   readonly settings = {
-    planningTools: { label: "Planning tools", initial: ["read", "grep", "find", "ls", "codemode"], tools: true as const },
+    planningTools: {
+      name: "Architecture Tools",
+      description: "Choose the default tools for the agent and its delegated workers when proposing architectural decisions.",
+      initial: ["read", "grep", "find", "ls", "codemode"],
+      tools: true as const,
+    },
   };
   readonly usage: Usage = {
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },

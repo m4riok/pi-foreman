@@ -36,6 +36,12 @@ export class ReleaseRegistration implements Registration {
     const prompts = this.scope(kind, id);
     const value = prompts.build(() => {
       const contributor = new Type();
+      for (const [key, setting] of Object.entries(contributor.settings)) {
+        for (const field of ["name", "description"] as const) {
+          const value = setting[field];
+          if (typeof value !== "string" || !value.trim()) throw new Error(`Setting ${id}:${key} requires a ${field}`);
+        }
+      }
       if (!(contributor instanceof TaskType)) this.registerContent(id, contributor);
       return contributor;
     });
