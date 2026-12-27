@@ -43,24 +43,14 @@ const origin = Type.Union([
   Type.Object({ decision_id, contribution }, strict),
 ]);
 const implementation = Type.Object({ decision_id, contribution: Type.String({ pattern: "\\S", maxLength: 500 }) }, strict);
-const nullable = Type.Union([Type.Null(), Type.String({ pattern: "\\S", maxLength: 750 })]);
-const evaluation = Type.Object({ assessment: Type.String({ pattern: "\\S", maxLength: 750 }) }, strict);
-const investigation = Type.String({ pattern: "\\S", maxLength: 750 });
-
 const decisionFlags = Type.Array(Type.Object({
   category: Type.Enum(["REQUIREMENT_ALIGNMENT", "DEPENDENCY_CLASSIFICATION", "EXISTING_FUNCTIONALITY", "NECESSITY"] as const),
   reason: Type.String({ pattern: "\\S", maxLength: 500 }),
 }, strict));
-const placement = Type.Object({
-  placement: evaluation,
-  proportionality: Type.Object({ investigation, excess: nullable, simpler_alternative: nullable }, strict),
-  scope_compliance: Type.Object({ additional_changes: nullable }, strict),
-  existing_functionality: Type.Object({
-    investigation, affected_consumers: nullable, behavior_to_preserve: nullable, potential_regressions: nullable,
-  }, strict),
-  attention_required: nullable,
-}, strict);
-const single = { additionalProperties: false, minProperties: 1, maxProperties: 1 };
+const fileFlags = Type.Array(Type.Object({
+  category: Type.Enum(["SCOPE_COMPLIANCE", "CONTRIBUTION_VALIDITY"] as const),
+  reason: Type.String({ pattern: "\\S", maxLength: 500 }),
+}, strict));
 const questionKey = Type.Object({ open_decision_id }, strict);
 
 const submissions = {
@@ -96,11 +86,10 @@ const submissions = {
   set_decision_flag: Type.Object({
     decision_id, flag_id: Type.String({ pattern: "^FL[0-9]{3,}$" }), addressed: Type.Boolean(),
   }, strict),
-  set_file_finding: Type.Object({ file_id, finding: Type.Partial(placement, single) }, strict),
-  assess_file_contribution: Type.Object({
-    file_id, contribution_id, assessment: Type.String({ pattern: "\\S", maxLength: 750 }), discrepancies: nullable,
+  finish_file: Type.Object({ file_id, flags: Type.Optional(fileFlags) }, strict),
+  set_file_flag: Type.Object({
+    file_id, flag_id: Type.String({ pattern: "^FL[0-9]{3,}$" }), addressed: Type.Boolean(),
   }, strict),
-  finish_file: Type.Object({ file_id }, strict),
 };
 type Submission<K extends keyof typeof submissions> = Static<(typeof submissions)[K]>;
 
@@ -112,9 +101,6 @@ type Mechanism = Submission<"create_architectural_decision">;
 type FileEdit = Submission<"create_file_operation">;
 type Basis = Submission<"add_decision_contribution">["link"];
 type Claim = Submission<"add_file_contribution">["link"];
-type Finding = Omit<Submission<"assess_file_contribution">, "file_id" | "contribution_id">;
-type DecisionFlag = Static<typeof decisionFlags>[number] & { id: string; addressed: boolean };
-type ExaminationStatus = "PENDING" | "EXAMINED" | "REEXAMINATION_REQUIRED";
 interface Resolution {
   status: "OPEN" | "PROPOSED" | "RESOLVED_BY_OWNER" | "CONSULTATION_REQUIRED" | "RESOLVED_BY_MODEL";
   decision?: string;
@@ -124,16 +110,15 @@ interface Resolution {
 export type Requirement = Intent & Approved;
 export type Question = Query & Approved & Resolution & { reaffirmation?: string; needsReview?: boolean };
 export type Decision = Mechanism & Approved & {
-  status: ExaminationStatus;
-  flags: DecisionFlag[];
+  status: "PENDING" | "EXAMINED" | "REEXAMINATION_REQUIRED";
+  flags: (Static<typeof decisionFlags>[number] & { id: string; addressed: boolean })[];
   links: (Basis & { id: string })[];
 };
 export type Declaration = FileEdit & Approved & {
-  status: ExaminationStatus | "ATTENTION_REQUIRED";
-  examination?: Submission<"set_file_finding">["finding"];
-  links: (Claim & { id: string; finding?: Finding & { id: string } })[];
+  status: "PENDING" | "EXAMINED" | "REEXAMINATION_REQUIRED";
+  flags: (Static<typeof fileFlags>[number] & { id: string; addressed: boolean })[];
+  links: (Claim & { id: string })[];
 };
-type Proposal = Decision | Declaration;
 export interface Book {
   requirements: Requirement[];
   openDecisions: Question[];
@@ -142,7 +127,7 @@ export interface Book {
 }
 interface Ledger {
   book: Book;
-  sequence: Record<"requirement" | "openDecision" | "decision" | "file" | "contribution" | "assessment" | "flag", number>;
+  sequence: Record<"requirement" | "openDecision" | "decision" | "file" | "contribution" | "flag", number>;
 }
 
 export class Questionnaire extends Artifact {
@@ -180,9 +165,8 @@ export class Questionnaire extends Artifact {
       set_approval: new SetApproval(),
       finish_decision: new FinishDecision(),
       set_decision_flag: new SetDecisionFlag(),
-      set_file_finding: new SetFileFinding(),
-      assess_file_contribution: new AssessFileContribution(),
       finish_file: new FinishFile(),
+      set_file_flag: new SetFileFlag(),
     };
   }
 
@@ -194,7 +178,7 @@ export class Questionnaire extends Artifact {
     const [ledger] = await this.query<[Ledger | undefined]>(
       "SELECT VALUE body FROM ONLY type::record('documents', [$task, $name])", { task: this.task, name: this.id });
     this.ledger = ledger ?? {
-      sequence: { requirement: 0, openDecision: 0, decision: 0, file: 0, contribution: 0, assessment: 0, flag: 0 },
+      sequence: { requirement: 0, openDecision: 0, decision: 0, file: 0, contribution: 0, flag: 0 },
       book: { requirements: [], openDecisions: [], decisions: [], files: [] },
     };
     this.affectedIds.clear();
@@ -216,7 +200,7 @@ export class Questionnaire extends Artifact {
   }
 
   private next(kind: keyof Ledger["sequence"]) {
-    const prefix = { requirement: "R", openDecision: "O", decision: "D", file: "F", contribution: "C", assessment: "A", flag: "FL" };
+    const prefix = { requirement: "R", openDecision: "O", decision: "D", file: "F", contribution: "C", flag: "FL" };
     return prefix[kind] + String(++this.ledger.sequence[kind]).padStart(3, "0");
   }
 
@@ -293,22 +277,24 @@ export class Questionnaire extends Artifact {
     return declaration;
   }
 
-  private fileDeclaration({ approval, status, examination, ...declaration }: Declaration) {
+  private fileDeclaration({ approval, status, flags, ...declaration }: Declaration) {
     return declaration;
   }
 
   decisionEvidence(decision: Decision) {
+    const { approval, status, ...item } = decision;
     const files = this.filesFor([decision]);
     return {
-      item: { ...this.decisionDeclaration(decision), flags: decision.flags }, ...this.origins([decision]),
+      item, ...this.origins([decision]),
       files: files.map(f => this.fileDeclaration(f)),
       shared: this.decisionsFor(files).filter(d => d.id !== decision.id).map(d => this.decisionDeclaration(d)),
     };
   }
 
   fileEvidence(file: Declaration) {
+    const { approval, status, ...item } = file;
     const decisions = this.decisionsFor([file]);
-    return { item: this.fileDeclaration(file), decisions, ...this.origins(decisions) };
+    return { item, decisions, ...this.origins(decisions) };
   }
 
   private approvalIssues(items: Approved[]) {
@@ -331,10 +317,6 @@ export class Questionnaire extends Artifact {
     return this.scopeIssues().concat(this.approvalIssues([...this.book.requirements, ...this.book.openDecisions]));
   }
 
-  private missingContributions(rows: Proposal[]) {
-    return rows.filter(r => !r.links.length).map(r => r.id + ": add at least one contribution");
-  }
-
   private groundedDecisions() {
     const { requirements, openDecisions } = this.book;
     return new Set(this.dependencies(new Set([...requirements, ...openDecisions].map(r => r.id))));
@@ -354,7 +336,7 @@ export class Questionnaire extends Artifact {
         covered.add(id);
       }
     }
-    issues.push(...this.missingContributions(decisions));
+    for (const decision of decisions) if (!decision.links.length) issues.push(decision.id + ": add at least one contribution");
     for (const q of openDecisions) if (covered.has(q.id)) covered.add(q.requirement_id);
     for (const item of [...openDecisions, ...requirements]) {
       if (!covered.has(item.id)) issues.push(item.id + ": no linked architectural decision");
@@ -372,11 +354,38 @@ export class Questionnaire extends Artifact {
         uncovered.delete(decision_id);
       }
     }
-    return [...issues, ...this.missingContributions(files), ...Array.from(uncovered, id => id + ": no linked file operation")];
+    for (const file of files) if (!file.links.length) issues.push(file.id + ": add at least one contribution");
+    return [...issues, ...Array.from(uncovered, id => id + ": no linked file operation")];
   }
 
-  private outstandingFlags(decision: Decision) {
+  private outstandingDecisionFlags(decision: Decision) {
     return decision.flags.filter(flag => !flag.addressed);
+  }
+
+  private decisionReviewIssues() {
+    const issues: string[] = [];
+    for (const decision of this.book.decisions) {
+      if (decision.status !== "EXAMINED") issues.push(decision.id + ": " + decision.status);
+      const outstanding = this.outstandingDecisionFlags(decision);
+      if (outstanding.length) issues.push(decision.id + ": ATTENTION_REQUIRED: " + outstanding.map(flag => flag.id).join(", "));
+      if (decision.approval !== "APPROVED") issues.push(decision.id + ": approval " + decision.approval);
+    }
+    return issues;
+  }
+
+  private outstandingFileFlags(file: Declaration) {
+    return file.flags.filter(flag => !flag.addressed);
+  }
+
+  private fileReviewIssues() {
+    const issues: string[] = [];
+    for (const file of this.book.files) {
+      if (file.status !== "EXAMINED") issues.push(file.id + ": " + file.status);
+      const outstanding = this.outstandingFileFlags(file);
+      if (outstanding.length) issues.push(file.id + ": ATTENTION_REQUIRED: " + outstanding.map(flag => flag.id).join(", "));
+      if (file.approval !== "APPROVED") issues.push(file.id + ": approval " + file.approval);
+    }
+    return issues;
   }
 
   complete() { return this.deficiencies().length === 0; }
@@ -386,15 +395,7 @@ export class Questionnaire extends Artifact {
     for (const q of this.book.openDecisions) {
       if (!q.status.startsWith("RESOLVED_BY_")) issues.push(q.id + ": " + q.status);
     }
-    for (const item of [...this.book.decisions, ...this.book.files]) {
-      if (item.status !== "EXAMINED") issues.push(item.id + ": " + item.status);
-      if ("flags" in item) {
-        const outstanding = this.outstandingFlags(item);
-        if (outstanding.length) issues.push(item.id + ": ATTENTION_REQUIRED: " + outstanding.map(flag => flag.id).join(", "));
-      }
-      issues.push(...this.approvalIssues([item]));
-    }
-    return issues;
+    return issues.concat(this.decisionReviewIssues(), this.fileReviewIssues());
   }
 
   private words(value: string) { return value.trim().replace(/\s+/g, " "); }
@@ -421,16 +422,29 @@ export class Questionnaire extends Artifact {
     if (item.approval !== "PENDING") item.approval = "REEXAMINATION_REQUIRED";
   }
 
-  private revisit(item: Proposal) {
-    this.reconsider(item);
-    if (item.status !== "PENDING") item.status = "REEXAMINATION_REQUIRED";
+  private reconsiderDecision(decision: Decision) {
+    if (decision.approval !== "PENDING") decision.approval = "REEXAMINATION_REQUIRED";
+  }
+
+  private revisitDecision(decision: Decision) {
+    this.reconsiderDecision(decision);
+    if (decision.status !== "PENDING") decision.status = "REEXAMINATION_REQUIRED";
+  }
+
+  private reconsiderFile(file: Declaration) {
+    if (file.approval !== "PENDING") file.approval = "REEXAMINATION_REQUIRED";
+  }
+
+  private revisitFile(file: Declaration) {
+    this.reconsiderFile(file);
+    if (file.status !== "PENDING") file.status = "REEXAMINATION_REQUIRED";
   }
 
   // A file change reopens its linked decisions for examination, not every file those decisions touch.
   private fileChanged(file: Declaration, before: Decision[] = []) {
     const linked = this.decisionsFor([file]);
-    for (const decision of new Set([...before, ...linked])) this.revisit(decision);
-    this.revisit(file);
+    for (const decision of new Set([...before, ...linked])) this.revisitDecision(decision);
+    this.revisitFile(file);
     this.affectedIds.add(file.id);
   }
 
@@ -442,7 +456,7 @@ export class Questionnaire extends Artifact {
   }
 
   private decisionChanged(decision: Decision, mechanism = false) {
-    this.revisit(decision);
+    this.revisitDecision(decision);
     this.affectedIds.add(decision.id);
     for (const question of this.book.openDecisions) {
       if (question.decision !== decision.id) continue;
@@ -451,10 +465,10 @@ export class Questionnaire extends Artifact {
     }
     const files = this.filesFor([decision]);
     for (const file of files) {
-      this.revisit(file);
+      this.revisitFile(file);
       this.affectedIds.add(file.id);
     }
-    if (mechanism) this.decisionsFor(files).forEach(shared => this.revisit(shared));
+    if (mechanism) this.decisionsFor(files).forEach(shared => this.revisitDecision(shared));
   }
 
   async requirement(ctx: Context, request: Intent, id?: string) {
@@ -549,7 +563,8 @@ export class Questionnaire extends Artifact {
     if (status === resolution.status && decision === resolution.decision && answer === resolution.answer &&
         equal(source, resolution.source)) return;
     const impacted = this.dependencies(new Set([question.id]));
-    for (const item of [...impacted, ...this.filesFor(impacted)]) this.revisit(item);
+    for (const decision of impacted) this.revisitDecision(decision);
+    for (const file of this.filesFor(impacted)) this.revisitFile(file);
     this.reconsider(question);
     delete question.source;
     delete question.answer;
@@ -665,7 +680,7 @@ export class Questionnaire extends Artifact {
     }
     if (!prior) {
       const assigned = this.next("file");
-      this.book.files.push({ ...input, id: assigned, links: [], status: "PENDING", approval: "PENDING" });
+      this.book.files.push({ ...input, id: assigned, links: [], flags: [], status: "PENDING", approval: "PENDING" });
       return this.commit(assigned);
     }
     if (same && prior.change === input.change) return prior.id;
@@ -705,62 +720,31 @@ export class Questionnaire extends Artifact {
     return this.commit(id);
   }
 
-  private pending(item: Proposal) { return item.status === "PENDING" || item.status === "REEXAMINATION_REQUIRED"; }
-  get nextDecision() { return this.book.decisions.find(d => this.pending(d)); }
-  get nextFile() { return this.nextDecision ? undefined : this.book.files.find(f => this.pending(f)); }
-  private discussing(ctx: Context) { return ctx.step?.endsWith("/proposal-review") === true; }
+  get nextDecision() {
+    return this.book.decisions.find(d => d.status === "PENDING" || d.status === "REEXAMINATION_REQUIRED");
+  }
 
-  canExamine(ctx: Context, kind: "decision" | "file") {
-    return this.discussing(ctx) || Boolean(kind === "decision" ? this.nextDecision : this.nextFile);
+  get nextFile() {
+    if (this.nextDecision) return undefined;
+    return this.book.files.find(f => f.status === "PENDING" || f.status === "REEXAMINATION_REQUIRED");
   }
 
   private examiningDecision(ctx: Context, id: string) {
-    if (this.discussing(ctx)) return this.require(this.book.decisions, id);
+    if (ctx.step?.endsWith("/proposal-review")) return this.require(this.book.decisions, id);
     const active = this.nextDecision;
     if (!active || active.id !== id) throw new Error("Not the current architectural decision");
     return active;
   }
 
   private examiningFile(ctx: Context, id: string) {
-    if (this.discussing(ctx)) return this.require(this.book.files, id);
+    if (ctx.step?.endsWith("/proposal-review")) return this.require(this.book.files, id);
     const active = this.nextFile;
     if (!active || active.id !== id) throw new Error("Not the current file operation");
     return active;
   }
 
-  private unfinished(file: Declaration) {
-    this.reconsider(file);
-    file.status = "PENDING";
-  }
-
-  async fileFinding(ctx: Context, { file_id, finding }: Submission<"set_file_finding">) {
-    const file = this.examiningFile(ctx, file_id);
-    const exam = { ...file.examination, ...finding };
-    if (equal(exam, file.examination)) return file_id;
-    file.examination = exam;
-    this.unfinished(file);
-    return this.commit(file_id);
-  }
-
-  async assess(ctx: Context, input: Submission<"assess_file_contribution">) {
-    const { file_id, contribution_id, ...evaluation } = input;
-    const file = this.examiningFile(ctx, file_id);
-    const claim = this.require(file.links, contribution_id);
-    const id = claim.finding?.id ?? this.next("assessment");
-    if (equal(claim.finding, { ...evaluation, id })) return id;
-    claim.finding = { ...evaluation, id };
-    this.unfinished(file);
-    return this.commit(id);
-  }
-
-  private missingFileFindings(file: Declaration) {
-    const absent = Object.keys(placement.properties).filter(k => !Object.hasOwn(file.examination ?? {}, k));
-    for (const claim of file.links) if (!claim.finding) absent.push("assessment for " + claim.id);
-    return absent;
-  }
-
   private proposalStatus(decision: Decision) {
-    return decision.status === "EXAMINED" && !this.outstandingFlags(decision).length ? "RESOLVED_BY_MODEL" : "PROPOSED";
+    return decision.status === "EXAMINED" && !this.outstandingDecisionFlags(decision).length ? "RESOLVED_BY_MODEL" : "PROPOSED";
   }
 
   private resolveProposals(decision: Decision) {
@@ -777,8 +761,8 @@ export class Questionnaire extends Artifact {
     const decision = this.examiningDecision(ctx, decision_id);
     if (flags.length) {
       for (const flag of flags) decision.flags.push({ ...flag, id: this.next("flag"), addressed: false });
-      this.reconsider(decision);
-      for (const file of this.filesFor([decision])) this.revisit(file);
+      this.reconsiderDecision(decision);
+      for (const file of this.filesFor([decision])) this.revisitFile(file);
     }
     decision.status = "EXAMINED";
     this.resolveProposals(decision);
@@ -793,27 +777,48 @@ export class Questionnaire extends Artifact {
     return this.commit(flag.id + (addressed ? ": addressed" : ": unaddressed"));
   }
 
-  finishFile(ctx: Context, id: string) {
-    const file = this.examiningFile(ctx, id);
-    const missing = this.missingFileFindings(file);
-    if (missing.length) throw new Error(missing.map(name => file.id + ": missing " + name).join("\n"));
-    if (file.approval !== "APPROVED") {
-      file.status = file.examination!.attention_required === null ? "EXAMINED" : "ATTENTION_REQUIRED";
+  finishFile(ctx: Context, { file_id, flags = [] }: Submission<"finish_file">) {
+    const file = this.examiningFile(ctx, file_id);
+    if (flags.length) {
+      for (const flag of flags) file.flags.push({ ...flag, id: this.next("flag"), addressed: false });
+      this.reconsiderFile(file);
     }
+    file.status = "EXAMINED";
     return this.commit(file.id + ": " + file.status);
+  }
+
+  setFileFlag({ file_id, flag_id, addressed }: Submission<"set_file_flag">) {
+    const file = this.require(this.book.files, file_id);
+    const flag = this.require(file.flags, flag_id);
+    flag.addressed = addressed;
+    return this.commit(flag.id + (addressed ? ": addressed" : ": unaddressed"));
+  }
+
+  private approveDecision(decision: Decision, approval: Approved["approval"]) {
+    if (approval === "APPROVED" && decision.status === "PENDING") {
+      throw new Error(decision.id + ": submit a complete examination before approval.");
+    }
+    decision.approval = approval;
+    return this.commit(decision.id + ": " + approval);
+  }
+
+  private approveFile(file: Declaration, approval: Approved["approval"]) {
+    if (approval === "APPROVED" && file.status === "PENDING") {
+      throw new Error(file.id + ": submit a complete examination before approval.");
+    }
+    file.approval = approval;
+    return this.commit(file.id + ": " + approval);
   }
 
   approve(ctx: Context, { id, approval }: Approved) {
     const { requirements, openDecisions, decisions, files } = this.book;
-    const records: (Requirement | Question | Proposal)[] = [...requirements, ...openDecisions];
-    if (this.discussing(ctx)) records.push(...decisions, ...files);
-    const entry = this.require(records, id);
-    if ("links" in entry && approval === "APPROVED") {
-      if (entry.status === "PENDING" || ("path" in entry && this.missingFileFindings(entry).length)) {
-        throw new Error(id + ": submit a complete examination before approval.");
-      }
-      if ("path" in entry) entry.status = "EXAMINED";
+    if (ctx.step?.endsWith("/proposal-review")) {
+      const decision = decisions.find(d => d.id === id);
+      if (decision) return this.approveDecision(decision, approval);
+      const file = files.find(f => f.id === id);
+      if (file) return this.approveFile(file, approval);
     }
+    const entry = this.require([...requirements, ...openDecisions], id);
     entry.approval = approval;
     return this.commit(id + ": " + approval);
   }
@@ -848,22 +853,15 @@ export class Questionnaire extends Artifact {
     return view.theme.fg("error", "! " + label);
   }
 
-  private renderTitle(view: View, item: Requirement | Question | Decision | Declaration, name: string) {
+  private renderTitle(view: View, item: Requirement | Question, name: string) {
     this.line(view, "\n" + view.theme.bold(item.id + "  " + name));
     let line = view.theme.fg("muted", "Approval: ") + this.renderStatus(view, item.approval);
-    if ("status" in item) line += view.theme.fg("muted", "   ·   " + ("question" in item ? "Resolution: " : "Examination: ")) + this.renderStatus(view, item.status);
-    if ("flags" in item && this.outstandingFlags(item).length) line += "   ·   " + this.renderStatus(view, "ATTENTION_REQUIRED");
+    if ("status" in item) line += view.theme.fg("muted", "   ·   Resolution: ") + this.renderStatus(view, item.status);
     this.line(view, line, 2);
-    if (!("examination" in item) || !item.examination) return;
-    if (item.status === "REEXAMINATION_REQUIRED") this.line(view, view.theme.fg("muted", "Previous examination · findings below may have changed"), 2);
-    const concern = item.examination.attention_required;
-    if (!concern) return;
-    if (item.status === "ATTENTION_REQUIRED") this.line(view, view.theme.fg("error", "! Attention required: ") + concern, 2);
-    else this.renderField(view, item.status === "EXAMINED" ? "Reviewed concern" : "Previous concern", concern, 2);
   }
 
-  private renderField(view: View, label: string, value: string | null | undefined, indent = 4, absent = "None") {
-    if (value !== undefined) this.line(view, view.theme.fg("muted", label + ": ") + (value ?? view.theme.fg("muted", absent)), indent);
+  private renderField(view: View, label: string, value: string | undefined, indent = 4) {
+    if (value !== undefined) this.line(view, view.theme.fg("muted", label + ": ") + value, indent);
   }
   private renderGroup(view: View, label: string) { this.line(view, view.theme.bold(label), 2); }
 
@@ -893,7 +891,11 @@ export class Questionnaire extends Artifact {
   }
 
   private renderDecision(view: View, d: Decision) {
-    this.renderTitle(view, d, d.mechanism);
+    this.line(view, "\n" + view.theme.bold(d.id + "  " + d.mechanism));
+    let line = view.theme.fg("muted", "Approval: ") + this.renderStatus(view, d.approval);
+    line += view.theme.fg("muted", "   ·   Examination: ") + this.renderStatus(view, d.status);
+    if (this.outstandingDecisionFlags(d).length) line += "   ·   " + this.renderStatus(view, "ATTENTION_REQUIRED");
+    this.line(view, line, 2);
     for (const flag of d.flags) {
       const state = flag.addressed ? view.theme.fg("success", "✓ Addressed") : view.theme.fg("error", "! Unaddressed");
       this.line(view, flag.id + " · " + state + " · " + flag.category.replaceAll("_", " ") + ": " + flag.reason, 2);
@@ -905,37 +907,19 @@ export class Questionnaire extends Artifact {
   }
 
   private renderFile(view: View, file: Declaration) {
-    this.renderTitle(view, file, file.operation + " " + [file.path, file.destination].filter(Boolean).join(" → "));
+    const path = [file.path, file.destination].filter(Boolean).join(" → ");
+    this.line(view, "\n" + view.theme.bold(file.id + "  " + file.operation + " " + path));
+    let line = view.theme.fg("muted", "Approval: ") + this.renderStatus(view, file.approval);
+    line += view.theme.fg("muted", "   ·   Examination: ") + this.renderStatus(view, file.status);
+    if (this.outstandingFileFlags(file).length) line += "   ·   " + this.renderStatus(view, "ATTENTION_REQUIRED");
+    this.line(view, line, 2);
+    for (const flag of file.flags) {
+      const state = flag.addressed ? view.theme.fg("success", "✓ Addressed") : view.theme.fg("error", "! Unaddressed");
+      this.line(view, flag.id + " · " + state + " · " + flag.category.replaceAll("_", " ") + ": " + flag.reason, 2);
+    }
     this.renderField(view, "Change", file.change, 2);
     this.renderGroup(view, "Contributions");
-    for (const claim of file.links) {
-      this.renderField(view, claim.id + " · Contribution to " + claim.decision_id, claim.contribution);
-      this.renderField(view, "Assessment", claim.finding?.assessment, 6);
-      this.renderField(view, "Discrepancies", claim.finding?.discrepancies, 6);
-    }
-    const exam = file.examination;
-    if (!exam) return;
-    if (exam.placement) {
-      this.renderGroup(view, "Placement");
-      this.line(view, exam.placement.assessment, 4);
-    }
-    if (exam.proportionality) {
-      this.renderGroup(view, "Proportionality");
-      this.renderField(view, "Investigation", exam.proportionality.investigation);
-      this.renderField(view, "Excess", exam.proportionality.excess);
-      this.renderField(view, "Simpler alternative", exam.proportionality.simpler_alternative, 4, "None found");
-    }
-    if (exam.scope_compliance) {
-      this.renderGroup(view, "Scope compliance");
-      this.renderField(view, "Additional changes beyond scope", exam.scope_compliance.additional_changes);
-    }
-    if (exam.existing_functionality) {
-      this.renderGroup(view, "Existing functionality");
-      this.renderField(view, "Investigation", exam.existing_functionality.investigation);
-      this.renderField(view, "Affected consumers", exam.existing_functionality.affected_consumers, 4, "None found");
-      this.renderField(view, "Behavior to preserve", exam.existing_functionality.behavior_to_preserve, 4, "None identified");
-      this.renderField(view, "Potential regressions", exam.existing_functionality.potential_regressions, 4, "None identified");
-    }
+    for (const claim of file.links) this.renderField(view, claim.id + " · Contribution to " + claim.decision_id, claim.contribution);
   }
 
   private line(view: View, text: string, indent = 0) { view.body.addChild(new Text(text, indent, 0)); }
@@ -1264,7 +1248,7 @@ class RemoveFileContribution extends ArtifactTool<typeof submissions.remove_file
   readonly scope = "WRITE";
   readonly parameters = submissions.remove_file_contribution;
   readonly description = new TextPrompt(
-    "Remove one file contribution and its assessment, retaining the file operation.",
+    "Remove one contribution by ID, retaining the file operation and its flags.",
   ).register("full.questionnaire.remove_file_contribution");
 
   run(ctx: ToolContext, input: Submission<"remove_file_contribution">) {
@@ -1278,7 +1262,7 @@ class SetApproval extends ArtifactTool<typeof submissions.set_approval> {
   readonly scope = "WRITE";
   readonly parameters = submissions.set_approval;
   readonly description = new TextPrompt(
-    "Record owner approval separately from edits. Approving an Architectural Decision does not examine it or address its flags. APPROVED confirms an existing file examination.",
+    "Record owner approval separately from edits. Approving a decision or file operation does not examine it or address its flags.",
   ).register("full.questionnaire.set_approval");
 
   run(ctx: ToolContext, input: Submission<"set_approval">) {
@@ -1297,7 +1281,7 @@ class FinishDecision extends ArtifactTool<typeof submissions.finish_decision> {
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.canExamine(ctx, "decision");
+    return ctx.step?.endsWith("/proposal-review") || questionnaire.nextDecision !== undefined;
   }
   run(ctx: ToolContext, input: Submission<"finish_decision">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
@@ -1320,39 +1304,17 @@ class SetDecisionFlag extends ArtifactTool<typeof submissions.set_decision_flag>
   }
 }
 
-class SetFileFinding extends ArtifactTool<typeof submissions.set_file_finding> {
+class SetFileFlag extends ArtifactTool<typeof submissions.set_file_flag> {
   readonly scope = "WRITE";
-  readonly parameters = submissions.set_file_finding;
+  readonly parameters = submissions.set_file_flag;
   readonly description = new TextPrompt(
-    "Record one file examination dimension or attention_required. Use null for absent findings.",
-  ).register("full.questionnaire.set_file_finding");
+    "Record the owner's direction for one file flag by file_id and flag_id. Set addressed to true to resolve it or false to reopen it. Does not examine or approve the file operation.",
+  ).register("full.questionnaire.set_file_flag");
 
-  override available(ctx: Context) {
-    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.canExamine(ctx, "file");
-  }
-  run(ctx: ToolContext, input: Submission<"set_file_finding">) {
+  run(ctx: ToolContext, input: Submission<"set_file_flag">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.fileFinding(ctx, input);
-  }
-}
-
-class AssessFileContribution extends ArtifactTool<typeof submissions.assess_file_contribution> {
-  readonly scope = "WRITE";
-  readonly parameters = submissions.assess_file_contribution;
-  readonly description = new TextPrompt(
-    "Assess one contribution by contribution_id. Preserve its assessment ID on revision.",
-  ).register("full.questionnaire.assess_file_contribution");
-
-  override available(ctx: Context) {
-    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.canExamine(ctx, "file");
-  }
-  run(ctx: ToolContext, input: Submission<"assess_file_contribution">) {
-    if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
-    const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.assess(ctx, input);
+    return questionnaire.setFileFlag(input);
   }
 }
 
@@ -1360,16 +1322,16 @@ class FinishFile extends ArtifactTool<typeof submissions.finish_file> {
   readonly scope = "WRITE";
   readonly parameters = submissions.finish_file;
   readonly description = new TextPrompt(
-    "Validate and finish the file examination without approving the file operation.",
+    "Mark one file operation examined. Append only new scope or contribution concerns (category and brief reason, up to 500 characters). Omit flags if none are new. Retains prior flags and their addressed states; does not grant approval.",
   ).register("full.questionnaire.finish_file");
 
   override available(ctx: Context) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.canExamine(ctx, "file");
+    return ctx.step?.endsWith("/proposal-review") || questionnaire.nextFile !== undefined;
   }
   run(ctx: ToolContext, input: Submission<"finish_file">) {
     if (!Check(this.parameters, input)) throw new Error("Invalid submission: " + this.description.static);
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
-    return questionnaire.finishFile(ctx, input.file_id);
+    return questionnaire.finishFile(ctx, input);
   }
 }

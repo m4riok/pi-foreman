@@ -43,19 +43,9 @@ const flags = [
   { category: "EXISTING_FUNCTIONALITY", reason: "The platform already formats the output." },
   { category: "NECESSITY", reason: "No requirement calls for automatic publishing." },
 ];
-const fileFinding = [
-  { placement: { assessment: "yes" } },
-  { proportionality: { investigation: "I", excess: null, simpler_alternative: null } },
-  { scope_compliance: { additional_changes: null } },
-  {
-    existing_functionality: {
-      investigation: "I",
-      affected_consumers: null,
-      behavior_to_preserve: null,
-      potential_regressions: null,
-    },
-  },
-  { attention_required: null },
+const fileFlags = [
+  { category: "SCOPE_COMPLIANCE", reason: "The change adds an undeclared queue." },
+  { category: "CONTRIBUTION_VALIDITY", reason: "C004 does not supply the output D001 needs." },
 ];
 
 for (const owner of ["full", "lightweight"])
@@ -106,6 +96,7 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
       "requirements",
       "architecture",
       "decisions",
+      "declarations",
       "proposal-review",
       "implementation",
       "sequential-review",
@@ -129,6 +120,7 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
   let sessions = 0,
     disposed = 0,
     decisionSends = 0,
+    fileSends = 0,
     reviewFollowUps = 0;
   const name = () => p.step?.id.split("/")[1];
   const see = (n) => selection.specifications(p).has(n);
@@ -145,6 +137,7 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
   const plan = (op, input) => call("foreman_plan_" + op, input);
   const approve = (id) => q("set_approval", { id, approval: "APPROVED" });
   const setFlag = (flag_id, addressed) => q("set_decision_flag", { decision_id: "D001", flag_id, addressed });
+  const setFileFlag = (flag_id, addressed) => q("set_file_flag", { file_id: "F001", flag_id, addressed });
   const advance = () => call("foreman_advance");
   const action = async (key) => {
     await p.observe("refresh");
@@ -184,17 +177,21 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
             // Owner intervention is possible even after the last assigned decision is finished.
             if (mixed) await setFlag("FL001", true);
           }
+          if (name() === "declarations" && ++fileSends === 1) {
+            assert.equal(p.step.value.name, "File Examination");
+            const { item, decisions } = JSON.parse(prompt.dynamic);
+            assert.deepEqual(item.links.map(link => link.id), ["C003", "C004"]);
+            assert.deepEqual(item.flags, []);
+            assert.equal(decisions[0].id, "D001");
+            assert.equal(decisions[0].flags.length, mixed ? 2 : 0);
+            assert.match(await advance(), /F001: finish the examination/);
+            return;
+          }
           if (name() === "declarations") {
-            for (const finding of fileFinding) await q("set_file_finding", { file_id: "F001", finding });
-            await assert.rejects(q("finish_file", { file_id: "F001" }), /missing assessment/);
-            for (const contribution_id of ["C003", "C004"])
-              await q("assess_file_contribution", {
-                file_id: "F001",
-                contribution_id,
-                assessment: "needed",
-                discrepancies: null,
-              });
-            await q("finish_file", { file_id: "F001" });
+            const file_id = "F001";
+            const result = await q("finish_file", mixed ? { file_id, flags: fileFlags } : { file_id });
+            assert.equal(result, "F001: EXAMINED");
+            if (mixed) await setFileFlag("FL003", true);
           }
         },
       };
@@ -359,6 +356,7 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     await amendArchitectureInFiles();
     await advance();
     await onEntry("decisions");
+    assert(!see("foreman_questionnaire_set_file_flag"));
     assert(!see("foreman_questionnaire_read_architecture_guidance"));
     assert(!see("foreman_questionnaire_create_architectural_decision"));
     await advance();
@@ -366,7 +364,13 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     assert(!see("foreman_questionnaire_set_decision_flag"));
     await advance();
     await onEntry("proposal-review");
-    const decision = p.context.artifacts.get("questionnaire").book.decisions[0];
+    const { decisions: [decision], files: [file] } = p.context.artifacts.get("questionnaire").book;
+    assert.equal(file.status, "EXAMINED");
+    assert.equal(file.approval, "PENDING");
+    assert.deepEqual(file.flags, mixed ? [
+      { ...fileFlags[0], id: "FL003", addressed: true },
+      { ...fileFlags[1], id: "FL004", addressed: false },
+    ] : []);
     assert.deepEqual(decision.flags, mixed ? [
       { ...flags[0], id: "FL001", addressed: true },
       { ...flags[1], id: "FL002", addressed: false },
@@ -379,14 +383,22 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     if (mixed) {
       const issues = await action("advance");
       assert.match(issues, /D001: ATTENTION_REQUIRED: FL002/);
-      assert.doesNotMatch(issues, /FL001/);
+      assert.match(issues, /F001: ATTENTION_REQUIRED: FL004/);
+      assert.doesNotMatch(issues, /FL001|FL003/);
       await setFlag("FL002", true);
       await setFlag("FL001", false);
       assert.match(await action("advance"), /D001: ATTENTION_REQUIRED: FL001/);
       await setFlag("FL001", true);
+      await setFileFlag("FL004", true);
+      await setFileFlag("FL003", false);
+      const remaining = await action("advance");
+      assert.match(remaining, /F001: ATTENTION_REQUIRED: FL003/);
+      assert.doesNotMatch(remaining, /D001|FL004/);
+      await setFileFlag("FL003", true);
     }
     assert.equal(await action("advance"), undefined);
     assert.equal(decisionSends, 2);
+    assert.equal(fileSends, 2);
   }
 
   async function deliverables() {
@@ -495,6 +507,8 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     if (mixed) {
       assert.match(questionnaire, /FL001 · ✓ Addressed · EXISTING FUNCTIONALITY: The platform already formats the output\./);
       assert.match(questionnaire, /FL002 · ✓ Addressed · NECESSITY: No requirement calls for automatic publishing\./);
+      assert.match(questionnaire, /FL003 · ✓ Addressed · SCOPE COMPLIANCE: The change adds an undeclared queue\./);
+      assert.match(questionnaire, /FL004 · ✓ Addressed · CONTRIBUTION VALIDITY: C004 does not supply the output D001 needs\./);
       assert.doesNotMatch(questionnaire, /ATTENTION REQUIRED/);
     }
     const report = render("review");
@@ -611,9 +625,12 @@ for (const owner of ["full", "lightweight"]) {
         assert.equal(await q("finish_decision", { decision_id }), decision_id + ": EXAMINED");
         await doc.approve(ctx, { id: decision_id, approval: "APPROVED" });
       }
-      for (const finding of fileFinding) await doc.fileFinding(ctx, { file_id: "F001", finding });
-      await doc.assess(ctx, { file_id: "F001", contribution_id, assessment: "Store", discrepancies: null });
-      await doc.finishFile(ctx, "F001");
+      const file_id = "F001";
+      assert.throws(() => doc.approve(ctx, { id: file_id, approval: "APPROVED" }), /complete examination/);
+      await assert.rejects(q("finish_file", { file_id, flags }), /Invalid submission/);
+      await assert.rejects(q("finish_file", { file_id, flags: [{ ...fileFlags[0], reason: " " }] }), /Invalid submission/);
+      await assert.rejects(q("set_file_flag", { file_id, flag_id: "FL001", addressed: true }), /Unknown record/);
+      assert.equal(await q("finish_file", { file_id }), "F001: EXAMINED");
       await q("finish_decision", { decision_id: "D004", flags: [] });
       assert.equal(storage.approval, "APPROVED");
       assert.equal(doc.book.files[0].status, "EXAMINED");
@@ -626,7 +643,7 @@ for (const owner of ["full", "lightweight"]) {
       assert.deepEqual(storage.flags, [{ ...classification, id: "FL003", addressed: false }]);
       await q("set_decision_flag", { decision_id: "D004", flag_id: "FL003", addressed: true });
       await doc.approve(ctx, { id: "D004", approval: "APPROVED" });
-      await doc.finishFile(ctx, "F001");
+      await q("finish_file", { file_id });
       const step_id = await plan.create({ title: "Storage", instructions: "Store", verification: "Read" });
       for (const reference of ["F001", "D004", "D003", "O001", "R001"]) await plan.link({ step_id, reference }, true);
       const stepIssues = () => plan.issues().filter(issue => issue.startsWith(step_id + ":"));
@@ -663,6 +680,26 @@ for (const owner of ["full", "lightweight"]) {
       ]);
       assert(doc.deficiencies().includes("D004: ATTENTION_REQUIRED: FL004"));
       assert.deepEqual(doc.fileEvidence(doc.book.files[0]).requirements.map(r => r.id), ["R002"]);
+
+      await q("finish_file", { file_id, flags: [fileFlags[0]] });
+      await q("set_file_flag", { file_id, flag_id: "FL005", addressed: true });
+      await doc.connectFile(file_id, { decision_id: "D004", contribution: "Store export data" }, contribution_id);
+      await doc.read();
+      const file = doc.book.files[0];
+      assert.deepEqual(doc.fileEvidence(file).item.flags, [{ ...fileFlags[0], id: "FL005", addressed: true }]);
+      await doc.approve(ctx, { id: file_id, approval: "APPROVED" });
+      await q("set_file_flag", { file_id, flag_id: "FL005", addressed: false });
+      assert.equal(file.status, "REEXAMINATION_REQUIRED");
+      assert.equal(file.approval, "APPROVED");
+      await q("finish_file", { file_id, flags: [fileFlags[1]] });
+      await q("set_file_flag", { file_id, flag_id: "FL005", addressed: true });
+      await q("finish_file", { file_id });
+      assert.equal(file.status, "EXAMINED");
+      assert.deepEqual(file.flags, [
+        { ...fileFlags[0], id: "FL005", addressed: true },
+        { ...fileFlags[1], id: "FL006", addressed: false },
+      ]);
+      assert(doc.deficiencies().includes("F001: ATTENTION_REQUIRED: FL006"));
       await doc.withdrawRequirement("R002");
       assert.deepEqual(doc.book.decisions, []);
       assert.deepEqual(doc.book.files, []);

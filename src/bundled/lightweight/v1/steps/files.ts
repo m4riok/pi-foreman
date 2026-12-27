@@ -53,7 +53,7 @@ Use foreman_questionnaire_create_file_operation once per file operation. Supply:
 - destination — The new, unoccupied path for a rename. Omit it otherwise.
 - change (1000 characters maximum) — The exact proposed change to this file.
 
-Use foreman_questionnaire_add_file_contribution separately for each relationship. Supply the file_id and a link containing one active decision_id and its specific contribution (500 characters maximum). Link files only to Architectural Decisions, never directly to requirements or Open Decisions. Leave detailed justification for File Justification.
+Use foreman_questionnaire_add_file_contribution separately for each relationship. Supply the file_id and a link containing one active decision_id and its specific contribution (500 characters maximum). Link files only to Architectural Decisions, never directly to requirements or Open Decisions. File Examination will compare the declared change and its contributions with the linked architecture. Describe the proposed work, not a defense of it.
 
 Correct an existing declaration with foreman_questionnaire_update_file_operation using its file_id and revised fields. Edit or remove individual contributions by contribution_id. Remove obsolete declarations with foreman_questionnaire_remove_file_operation, not by deleting files. On repeat, preserve operations already carried out if they still apply.
 
