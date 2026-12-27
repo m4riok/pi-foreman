@@ -9,8 +9,6 @@ import { TaskList } from "./task-list.ts";
 import { TaskView, type Selection } from "./task-view.ts";
 
 export class TaskNavigator {
-  readonly command = "foreman-tasks";
-  readonly description = "Browse and manage Foreman tasks";
   private readonly session: Participation;
 
   constructor(session: Participation) { this.session = session; }

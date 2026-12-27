@@ -17,11 +17,6 @@ class PackageOption {
 
   get upgrade() { return this.installed !== undefined && this.installed < this.pkg.version; }
 
-  get status() {
-    if (this.installed === undefined) return "Not installed";
-    return this.upgrade ? `v${this.installed} → v${this.pkg.version}` : "Installed · v" + this.installed;
-  }
-
   get actions() {
     if (this.installed === undefined) return ["Install"];
     return this.upgrade ? ["Upgrade", "Uninstall"] : ["Uninstall"];
@@ -30,16 +25,19 @@ class PackageOption {
 
 class PackagePicker extends Picker<PackageOption> {
   readonly title = "Packages";
-  protected label(option: PackageOption) { return Display.inline(option.pkg.name + "  ·  " + option.status); }
-  protected override preview(option: PackageOption) {
-    const help = option.installed ? "Manage installed package" : "Workflows start inactive. Activate them in /foreman-workflows.";
-    return [this.theme.bold(option.pkg.name), this.display.dim(option.pkg.id), this.display.muted(help)];
+  protected label({ pkg, installed, upgrade }: PackageOption) {
+    const name = Display.inline(pkg.name) + "  ·  ";
+    if (installed === undefined) return name + "Not installed";
+    if (upgrade) return name + `v${installed} → v${pkg.version}`;
+    return name + this.theme.fg("success", "Installed") + " · v" + installed;
+  }
+  protected override preview(option: PackageOption, width: number) {
+    const help = option.installed ? "Manage installed package" : "Workflows start inactive. Activate them in /foreman-settings → Workflows.";
+    return [this.theme.bold(option.pkg.name), ...this.display.preview(option.pkg.description, width), this.display.muted(help)];
   }
 }
 
 export class PackageBrowser {
-  readonly command = "foreman-packages";
-  readonly description = "Install, upgrade or uninstall Foreman packages";
   private readonly session: Participation;
 
   constructor(session: Participation) { this.session = session; }

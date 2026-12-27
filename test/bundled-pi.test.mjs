@@ -91,6 +91,55 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
   return { session, get host() { return host; }, get ctx() { return ctx; }, catalog, trace, settled, presented };
 }
 
+test("Foreman registers only the palette and settings; Esc returns each browser to settings", async t => {
+  const theme = {
+    fg: (color, value) => color === "success" ? `<success>${value}</success>` : value,
+    bold: value => value, style: value => value,
+  };
+  const tui = { terminal: { rows: 35 }, requestRender() {} };
+  const enter = "\r", down = "\x1b[B", escape = "\x1b";
+  const screens = [
+    ["Settings", enter], ["Tasks", escape],
+    ["Settings", down, enter], ["Workflows", escape],
+    ["Settings", down, enter], ["Packages", escape],
+    ["Settings", escape],
+  ];
+  const uiContext = {
+    setWidget() {},
+    notify(message) { assert.fail(message); },
+    custom(factory) {
+      return new Promise(resolve => {
+        const popup = factory(tui, theme, {}, resolve);
+        const [title, ...keys] = screens.shift();
+        const screen = popup.render(90).join("\n");
+        assert.ok(screen.includes("Foreman  ›  " + title), screen);
+        if (title === "Settings") assert.match(screen, /Tasks.*Workflows.*Packages/s);
+        if (title === "Packages") {
+          assert.match(screen, /Full  ·  <success>Installed<\/success> · v1/);
+          assert.match(screen, /Lightweight  ·  Not installed/);
+          const previews = [screen];
+          popup.handleInput(down);
+          previews.push(popup.render(90).join("\n"));
+          assert.ok(previews.some(text => text.includes("Draft a product requirements document")));
+          assert.ok(previews.some(text => text.includes("without a separate PRD")));
+          for (const text of previews) assert.doesNotMatch(text, /│\s*(full|lightweight)\s*│/);
+        }
+        for (const key of keys) popup.handleInput(key);
+      });
+    },
+  };
+  const { session, host, catalog } = await offlinePi(t, [], { uiContext });
+  try {
+    await host.workspace.storage(db => host.workspace.packages.install(db, catalog.packages.get("full")));
+    const commands = session.extensionRunner.getRegisteredCommands().map(command => command.invocationName);
+    assert.deepEqual(commands.filter(name => name.startsWith("foreman")).sort(), ["foreman", "foreman-settings"]);
+    await session.prompt("/foreman-settings");
+    assert.equal(screens.length, 0);
+  } finally {
+    session.dispose();
+  }
+});
+
 for (const isolated of [false, true]) {
   test(`${isolated ? "isolated" : "controlled"} automation pauses for chat, resumes in place and stops on exit`, async t => {
     let panel, closeMenu = true;
@@ -141,7 +190,7 @@ for (const isolated of [false, true]) {
       resume(ctx) { ctx.free(); }
     }
     const pkg = {
-      id: "automation", name: "Automation", version: 1,
+      id: "automation", name: "Automation", description: "Exercise background automation.", version: 1,
       register(api) {
         api.type("type", Type);
         api.phase("phase", Stage);
@@ -628,7 +677,7 @@ for (const boundary of [false, true]) {
         }
       }
       const pkg = {
-        id: "approval", name: "Approval", version: 1,
+        id: "approval", name: "Approval", description: "Exercise owner approvals.", version: 1,
         register(api) {
           api.type("approval", Type);
           api.phase("first", First);

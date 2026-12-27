@@ -69,8 +69,6 @@ class WorkflowList extends Popup<Configuration | "new" | undefined> {
 }
 
 export class WorkflowBrowser {
-  readonly command = "foreman-workflows";
-  readonly description = "Browse and edit workflows";
   private readonly session: Participation;
 
   constructor(session: Participation) { this.session = session; }

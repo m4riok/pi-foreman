@@ -1,4 +1,3 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Editor, Input, matchesKey, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Display } from "./display.ts";
 import { Popup } from "./screen.ts";
@@ -80,14 +79,4 @@ export class TextInput extends Popup<string | undefined> {
     if (matchesKey(data, "escape")) this.done(undefined);
     else this.field.handleInput(data);
   }
-}
-
-export class SettingsScreen extends Popup<void> {
-  readonly command = "foreman-settings";
-  readonly description = "Open Foreman settings";
-  readonly title = "Settings";
-  readonly hint = "Esc  Close";
-  open(ctx: ExtensionContext) { return this.show(ctx.ui); }
-  protected body() { return ["", this.display.dim("No settings yet."), ""]; }
-  protected input(data: string) { if (matchesKey(data, "escape")) this.done(); }
 }

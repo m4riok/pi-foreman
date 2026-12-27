@@ -25,6 +25,7 @@ class CodingTask extends TaskType<Work> {
 class Lightweight implements Package {
   readonly id = "lightweight";
   readonly name = "Lightweight";
+  readonly description = "Plan and implement changes without a separate PRD, then run a free-form review.";
   readonly version = 1;
 
   readonly schema = {

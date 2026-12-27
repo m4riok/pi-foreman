@@ -30,7 +30,7 @@ class Notes extends Step {
   resume(ctx) { ctx.free(); }
 }
 const notes = {
-  id: "notes", name: "Notes", version: 1,
+  id: "notes", name: "Notes", description: "Store task notes and logs.", version: 1,
   schema: { create: "DEFINE TABLE note SCHEMALESS; DEFINE TABLE log SCHEMALESS;", migrations: {} },
   register(api) { api.step("notes", Notes); },
 };

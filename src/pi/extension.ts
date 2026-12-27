@@ -1,11 +1,8 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Catalog } from "../engine/catalog.ts";
 import { CommandPalette } from "../ui/command-palette.ts";
-import { PackageBrowser } from "../ui/package-browser.ts";
-import { SettingsScreen } from "../ui/dialog.ts";
+import { SettingsScreen } from "../ui/settings-screen.ts";
 import { StatusPanel } from "../ui/status.ts";
-import { TaskNavigator } from "../ui/task-navigator.ts";
-import { WorkflowBrowser } from "../ui/workflow-browser.ts";
 import { InspectionTools } from "./inspection.ts";
 import { Participation } from "./session.ts";
 
@@ -40,9 +37,7 @@ export class Foreman {
 
   private commands() {
     const palette = new CommandPalette(this.session);
-    const screens = [palette, new PackageBrowser(this.session), new TaskNavigator(this.session),
-      new WorkflowBrowser(this.session), new SettingsScreen()];
-    for (const screen of screens) {
+    for (const screen of [palette, new SettingsScreen(this.session)]) {
       this.pi.registerCommand(screen.command, {
         description: screen.description, handler: (_args, ctx) => this.open(screen, ctx),
       });

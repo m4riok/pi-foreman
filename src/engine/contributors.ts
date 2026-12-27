@@ -86,6 +86,7 @@ export interface TaskData<S> {
 export interface Package extends Release {
   id: string;
   name: string;
+  description: string;
   /** Import each archived release separately, e.g. [() => import("./v1/index.ts")]. */
   archives?: Array<() => Promise<{ default: Release }>>;
   schema?: { create: string; migrations: Record<number, string> };

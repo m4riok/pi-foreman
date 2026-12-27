@@ -26,6 +26,7 @@ class CodingTask extends TaskType<Work> {
 class Full implements Package {
   readonly id = "full";
   readonly name = "Full";
+  readonly description = "Draft a product requirements document and implementation plan, then review the implementation in sequential and targeted passes.";
   readonly version = 1;
 
   readonly schema = {
