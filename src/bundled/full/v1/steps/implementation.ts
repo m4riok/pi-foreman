@@ -113,7 +113,15 @@ You coordinate delegated work. Give each worker relevant task context, instructi
     planning: new ReturnToPlanning(),
   };
 
-  enter(ctx: StepContext<Work>) { ctx.free(); }
+  private readonly start = new TextPrompt(
+    "Proceed with implementation according to the approved plan. Verify and record progress for each step, then report the results to the owner.",
+  ).register("full.implementation.start");
+
+  async enter(ctx: StepContext<Work>) {
+    if (!ctx.repeating) await ctx.controlled().send(this.start);
+    ctx.free();
+  }
+
   resume(ctx: StepContext<Work>) { ctx.free(); }
 
   intervalMs(ctx: Context<Work>) {

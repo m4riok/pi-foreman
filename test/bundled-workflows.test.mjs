@@ -150,9 +150,11 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
     if (e.destination) p = e.destination;
   };
   const proposalTurns = [];
+  const implementationTurns = [];
   const convo = {
     free() {
       if (name() === "proposal-review") proposalTurns.push("free");
+      if (name() === "implementation") implementationTurns.push("free");
     },
     controlled() {
       return {
@@ -164,6 +166,14 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
             assert(see("foreman_questionnaire_read"));
             assert(!see("foreman_advance"));
             proposalTurns.push("report");
+          }
+          if (name() === "implementation") {
+            assert.match(assignment, /Proceed with implementation according to the approved plan/);
+            assert(see("foreman_plan_read"));
+            assert(see("foreman_plan_progress"));
+            assert(!see("foreman_plan_edit_step"));
+            assert(!see("foreman_advance"));
+            implementationTurns.push("start");
           }
           if (name() === "decisions") assert(prompt.dynamic.includes("D001"));
           if (name() === "declarations") assert(prompt.dynamic.includes("F001"));
@@ -425,6 +435,9 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
 
   async function implementation() {
     await onEntry("implementation");
+    assert.deepEqual(implementationTurns, ["start", "free"]);
+    await new WorkflowExecution(p).resume(convo);
+    assert.deepEqual(implementationTurns, ["start", "free", "free"]);
     assert(!see("foreman_plan_edit_step"));
     assert(!see("foreman_advance"));
     assert(!see("foreman_review_read"));
@@ -518,6 +531,7 @@ async function exerciseWorkflow({ root, catalog, db, conn, owner, mixed }) {
   async function amendment() {
     await action("implementation");
     await onEntry("implementation");
+    assert.deepEqual(implementationTurns, ["start", "free", "free", "free"]);
     assert(see("foreman_review_read"));
     await action("planning");
     await onEntry("discussion");
