@@ -82,7 +82,8 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
     show(position, ...args);
     if (runs === 2) presented.resolve(position);
   });
-  return { session, host, ctx, catalog, trace, settled, presented };
+  // Reload creates a new extension and context for the same Pi session.
+  return { session, get host() { return host; }, get ctx() { return ctx; }, catalog, trace, settled, presented };
 }
 
 for (const isolated of [false, true]) {
@@ -274,6 +275,67 @@ test("Review announces once and lets the owner inspect progress and findings dur
     assert.match(panel.render(100)[0], /━━━━/);
   } finally {
     host.disconnect();
+    session.dispose();
+  }
+});
+
+test("Pi reload returns the editor to chat while Free Review resumes pending targets", async t => {
+  const initial = Promise.withResolvers(), resumed = Promise.withResolvers();
+  const paused = Promise.withResolvers(), assessment = Promise.withResolvers();
+  const theme = { fg: (_, value) => value, bold: value => value };
+  let panel;
+  const tui = {
+    terminal: { rows: 35 },
+    requestRender() {
+      if (panel?.render(100).some(line => line.includes("Paused"))) paused.resolve();
+    },
+  };
+  const uiContext = {
+    setWidget(_name, factory) { panel = factory?.(tui, theme); },
+    custom(factory) {
+      assessment.resolve();
+      return new Promise(resolve => factory(tui, theme, {}, resolve).handleInput("\x1b"));
+    },
+    notify(message, level) { assert.equal(level, "info", message); },
+  };
+  const pi = await offlinePi(t, [
+    { name: "foreman_review_finish", arguments: { kind: "requirement", id: "R001" } },
+    { untilAbort: initial.resolve }, { untilAbort: resumed.resolve },
+    { name: "foreman_review_status", arguments: {} }, null,
+    { name: "foreman_review_finish", arguments: { kind: "overall_scope", id: "overall" } }, null,
+  ], { uiContext });
+  const { session, catalog, trace } = pi;
+  try {
+    const { workspace } = pi.host;
+    await workspace.storage(db => workspace.packages.install(db, catalog.packages.get("lightweight")));
+    await workspace.workflows(store => store.activate("lightweight@1/coding", true));
+    const start = await pi.host.start(pi.ctx, "lightweight@1/coding", "Example", "");
+    const questionnaire = start.context.artifacts.get("questionnaire");
+    await questionnaire.requirement(start.context, { statement: "Build a tool", source: { quote: "Build a tool" } });
+    const plan = start.artifacts.access({ plan: {} }).get("plan");
+    await plan.read();
+    await plan.overview("Review fixture");
+    start.task.move(["lightweight@1/implementation"], false);
+    await workspace.tasks(pi.ctx, tasks => tasks.save(start.task));
+    const running = pi.host.owner(pi.ctx, "advance-phase");
+    await initial.promise;
+    await session.reload();
+    await running;
+    await resumed.promise;
+    assert.match(panel.render(100).join("\n"), /Running Free Review/);
+    await session.prompt("What remains?");
+    assert.match(JSON.stringify(trace[3].messages), /foreground conversation partner/);
+    const result = trace[4].messages.findLast(m => m.role === "toolResult");
+    assert.deepEqual(JSON.parse(result.content[0].text), {
+      strategy: "Free Review", completed: 1, total: 2, remaining: 1, flags: 0,
+    });
+    pi.host.pauseAutomation();
+    await paused.promise;
+    pi.host.resumeAutomation();
+    await assessment.promise;
+    assert.match(panel.render(100).join("\n"), /Review Assessment/);
+  } finally {
+    pi.host.disconnect();
     session.dispose();
   }
 });

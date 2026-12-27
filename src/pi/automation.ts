@@ -7,11 +7,13 @@ export interface Interrupt {
   abort: () => void;
 }
 
+type Caller = "command" | "restore";
+
 /** One participation owns its live sends and continuations, never the saved task. */
 export class Automation {
   private readonly status: StatusPanel;
   private readonly stopped = new Error("Foreman participation ended");
-  private readonly foreground = new Set<() => void>();
+  private readonly foreground = new Map<() => void, Caller>();
   private ended = false;
   private interrupt?: Interrupt;
   private release?: () => void;
@@ -26,11 +28,10 @@ export class Automation {
     if (this.ended || (position && position.entry?.id !== position.task.position[1])) throw this.stopped;
   }
 
-  /** A paused /foreman command must return so Pi can accept ordinary editor input. */
-  run<T>(ctx: ExtensionContext, work: () => Promise<T>, interrupted: T): Promise<T> {
+  run<T>(ctx: ExtensionContext, work: () => Promise<T>, interrupted: T, caller: Caller = "command"): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const detach = () => resolve(interrupted);
-      this.foreground.add(detach);
+      this.foreground.set(detach, caller);
       work().then(resolve, error => {
         if (error === this.stopped) resolve(interrupted);
         else if (this.foreground.has(detach)) reject(error);
@@ -39,13 +40,20 @@ export class Automation {
     });
   }
 
+  private detachForeground(only?: Caller) {
+    for (const [detach, caller] of this.foreground) {
+      if (only && caller !== only) continue;
+      detach();
+      this.foreground.delete(detach);
+    }
+  }
+
   private async pause() {
     this.check();
     await new Promise<void>(resolve => {
       this.release = resolve;
       this.status.setPaused(true);
-      for (const detach of this.foreground) detach();
-      this.foreground.clear();
+      this.detachForeground();
     });
     this.check();
   }
@@ -71,7 +79,11 @@ export class Automation {
       this.status.setWorking(true);
       let aborted: boolean;
       try {
-        aborted = await attempt(resuming);
+        const pending = attempt(resuming);
+        // Pi keeps the editor hidden until session restoration returns. Only release
+        // that caller; the workflow still awaits the isolated result and its successors.
+        if (interrupt.isolated) this.detachForeground("restore");
+        aborted = await pending;
       } finally {
         this.interrupt = undefined;
         if (!this.ended) this.status.setWorking(false);

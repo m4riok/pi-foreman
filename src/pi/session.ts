@@ -47,7 +47,7 @@ export class Participation implements ConversationHost {
     if (!id) return;
     const position = await this.join(ctx, id);
     if (!position) return this.disable(ctx);
-    await this.begin(ctx, position, false);
+    await this.begin(ctx, position, "restore");
   }
 
   async start(ctx: ExtensionContext, key: string, title: string, description: string) {
@@ -65,15 +65,16 @@ export class Participation implements ConversationHost {
     if (!position) throw new Error(`Task ${typeof target === "string" ? target : target.id} is not resumable`);
     if (this.selection.id) await this.disable(ctx);
     this.selection.start(position.task.id);
-    return this.begin(ctx, position, mode === "create");
+    return this.begin(ctx, position, mode);
   }
 
-  private begin(ctx: ExtensionContext, position: Position, created: boolean) {
+  private begin(ctx: ExtensionContext, position: Position, mode: "create" | "resume" | "reopen" | "restore") {
+    const created = mode === "create";
     const automation = new Automation(this.presentation.status);
     this.active = { task: position.task, artifacts: position.artifacts, automation };
     const run = new Run(this, ctx, position, automation);
     if (created && position.step) this.announceEntry(position);
-    return automation.run(ctx, () => run.begin(created), position);
+    return automation.run(ctx, () => run.begin(created), position, mode === "restore" ? "restore" : "command");
   }
 
   private join(ctx: ExtensionContext, target: string | Task, reopen = false) {
