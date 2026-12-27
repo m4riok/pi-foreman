@@ -13,6 +13,7 @@ import { TaskInspection } from "../src/engine/inspection.ts";
 import { WorkflowExecution } from "../src/engine/execution.ts";
 import { ToolSelection } from "../src/pi/tools.ts";
 import { SessionEnvironment } from "../src/pi/environment.ts";
+import { StatusPanel } from "../src/ui/status.ts";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -477,6 +478,33 @@ async function exerciseWorkflow({
       action: "remove",
     });
     await unlink(tree + "/unapproved");
+    await writeFile(tree + "/owner-edit", "owner change");
+    await p.observe("tick");
+    const panel = new StatusPanel();
+    const theme = { fg: (_, value) => value, bold: value => value };
+    panel.mount({ setWidget: (_, build) => build({ requestRender() {} }, theme) });
+    const status = () => {
+      panel.show(p, "Implementation");
+      return panel.render(100).join("\n");
+    };
+    assert.match(status(), /⚠ Unauthorized edits detected/);
+    assert.doesNotMatch(status(), /owner-edit|PENDING/);
+    panel.toggle();
+    assert.match(status(), /owner-edit \(PENDING\): Undeclared path/);
+    await call("foreman_deviation-history_acknowledge", {
+      id: h.pending[0].id,
+      response: "NOT_MINE",
+      explanation: "The owner made this change.",
+    });
+    await p.observe("tick");
+    assert.equal(h.pending.length, 0);
+    assert.match(status(), /owner-edit \(NOT_MINE\): The owner made this change\./);
+    panel.toggle();
+    assert.match(status(), /⚠ Unauthorized edits detected/);
+    assert.doesNotMatch(status(), /owner-edit|NOT_MINE|The owner made this change/);
+    await unlink(tree + "/owner-edit");
+    await p.observe("tick");
+    assert.doesNotMatch(status(), /Unauthorized edits detected/);
     await action("advance");
     assert.equal(p.navigation.next, "Foreman Review");
     await action("advance-phase");
@@ -517,6 +545,7 @@ async function exerciseWorkflow({
     assert.equal(taskView.artifacts.length, full ? 5 : 4);
     assert(taskView.artifacts.every((a) => a.content));
     assert(taskView.pages[0].content.includes("ACKNOWLEDGED"));
+    assert(taskView.pages[0].content.includes("NOT_MINE"));
     initTheme("dark");
     const theme = { fg: (_, value) => value, bold: (value) => value };
     const render = (id) =>

@@ -47,8 +47,13 @@ export class DeviationHistory extends Artifact {
 
   get pending() { return this.content.filter(item => item.response === "PENDING"); }
   get status() {
-    const active = this.content.filter(item => item.present && item.response !== "NOT_MINE");
-    return active.length ? "⚠ " + active.map(item => item.response + " " + item.path).join(", ") : "";
+    const active = this.content.filter(item => item.present);
+    if (!active.length) return "";
+    const details = active.map(item => {
+      const file = item.destination ? item.path + " → " + item.destination : item.path;
+      return `${file} (${item.response}): ${item.explanation ?? item.discrepancy}`;
+    });
+    return ["⚠ Unauthorized edits detected", ...details].join("\n");
   }
 
   private key(change: Discrepancy) {

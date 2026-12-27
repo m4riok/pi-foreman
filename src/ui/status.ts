@@ -33,7 +33,7 @@ class Activity {
   readonly model?: string;
   readonly description?: Notice;
   readonly pending?: Notice;
-  readonly warnings: Notice[] = [];
+  readonly warnings: { summary: Notice; details: Notice }[] = [];
 
   constructor(position: Position, phase: string, model?: ModelChoice) {
     const { task, workflow, step, decision } = position;
@@ -46,8 +46,13 @@ class Activity {
     if (decision && Object.keys(decision.choices).length) this.pending = new Notice("info", decision.title);
     const details: string[] = [];
     for (const text of position.statuses) {
-      if (text.startsWith("⚠")) this.warnings.push(new Notice("warning", text.slice(1).trim()));
-      else details.push(Display.inline(text));
+      if (text.startsWith("⚠")) {
+        const warning = text.slice(1).trim();
+        this.warnings.push({
+          summary: new Notice("warning", warning.split("\n", 1)[0]),
+          details: new Notice("warning", warning),
+        });
+      } else details.push(Display.inline(text));
     }
     this.progress = details.join(" · ");
   }
@@ -63,7 +68,8 @@ class Activity {
       : theme.fg("success", "● Active");
     const details = latest || this.warnings.length || pending || this.description;
     rows.push(state + (details ? dim("  ·  F9 " + (expanded ? "hide" : "details")) : ""));
-    for (const notice of [latest, ...this.warnings, pending, expanded && this.description]) {
+    const warnings = this.warnings.map(warning => expanded ? warning.details : warning.summary);
+    for (const notice of [latest, ...warnings, pending, expanded && this.description]) {
       if (notice) rows.push(...notice.lines(display, expanded, width));
     }
     return rows;
