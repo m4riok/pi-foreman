@@ -23,7 +23,7 @@ class Palette extends Popup<string | undefined> {
   private readonly actions: Command<string>[] = [];
   private readonly list: CommandList<string>;
 
-  constructor(active: Position | undefined, resumable: boolean, paused: boolean) {
+  constructor(active: Position | undefined, resumable: boolean, session: Participation) {
     super();
     this.active = active;
     this.controls = [
@@ -34,8 +34,11 @@ class Palette extends Popup<string | undefined> {
       { label: "Mark Task Complete", value: "complete", enabled: !!active?.task.finished },
       { label: "Abandon Task", value: "abandon", enabled: !!active, warning: true },
     ];
-    if (paused) this.actions.push({ label: "Resume Automation", value: "resume-automation", enabled: true });
-    else if (active) this.workflow(active);
+    if (session.paused) this.actions.push({ label: "Resume Automation", value: "resume-automation", enabled: true });
+    else if (active) {
+      this.workflow(active);
+      if (session.canPause) this.actions.push({ label: "Pause Automation", value: "pause-automation", enabled: true });
+    }
     this.list = new CommandList([...this.controls, ...this.actions]);
   }
 
@@ -91,12 +94,13 @@ export class CommandPalette {
     const navigator = new TaskNavigator(this.session);
     const active = await this.session.refresh(ctx);
     const inventory = active ? undefined : await navigator.inventory(ctx);
-    const command = await new Palette(active, !!inventory?.resumable, this.session.paused).show(ctx.ui);
+    const command = await new Palette(active, !!inventory?.resumable, this.session).show(ctx.ui);
     if (command === "create") return this.create(ctx);
     if (command === "resume" && inventory) return navigator.resume(ctx, inventory);
     if (!active || !command) return;
     const { task } = active;
     switch (command) {
+      case "pause-automation": return this.session.pauseAutomation();
       case "resume-automation": return this.session.resumeAutomation();
       case "view": return navigator.inspect(ctx, task.id);
       case "exit": return this.session.disable(ctx);

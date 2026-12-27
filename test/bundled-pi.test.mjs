@@ -87,16 +87,19 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
 
 for (const isolated of [false, true]) {
   test(`${isolated ? "isolated" : "controlled"} automation pauses for chat, resumes in place and stops on exit`, async t => {
-    let input, panel, overlay = false;
+    let panel, closeMenu = true;
     const theme = { fg: (_, value) => value, bold: value => value, style: value => value };
-    const tui = { terminal: { rows: 35 }, requestRender() {}, hasOverlay: () => overlay };
+    const tui = { terminal: { rows: 35 }, requestRender() {} };
     const uiContext = {
       setWidget(_name, factory) { if (factory) panel = factory(tui, theme); },
-      onTerminalInput(listener) { input = listener; return () => { input = undefined; }; },
+      onTerminalInput() { assert.fail("Automation must not intercept terminal input"); },
       custom(factory) {
         return new Promise(resolve => {
           const menu = factory(tui, theme, {}, resolve);
-          assert.match(menu.render(90).join("\n"), /Resume Automation/);
+          const options = menu.render(90).join("\n");
+          assert.match(options, host.paused ? /Resume Automation/ : /Pause Automation/);
+          assert.doesNotMatch(options, host.paused ? /Pause Automation/ : /Resume Automation/);
+          if (closeMenu) return menu.handleInput("\x1b");
           menu.handleInput("\x1b[A");
           menu.handleInput("\r");
         });
@@ -150,24 +153,27 @@ for (const isolated of [false, true]) {
       const tools = host.pi.getActiveTools();
       assert.match(panel.render(100).join("\n"), /● Running Loop/);
       assert.doesNotMatch(panel.render(100)[0], /━━━━/);
+      assert.equal(host.canPause, isolated);
       if (isolated) {
-        overlay = true;
-        assert.equal(input("\x1b"), undefined);
-        overlay = false;
-        assert.deepEqual(input("\x1b"), { consume: true });
+        await session.prompt("/foreman"); // Esc closes the palette without interrupting the send.
+        assert(!host.paused);
+        assert.match(panel.render(100).join("\n"), /Running Loop/);
+        closeMenu = false;
+        await session.prompt("/foreman"); // Pause Automation
       } else await session.abort();
       const position = await running;
       assert(host.paused);
       assert.match(panel.render(100).join("\n"), /Paused/);
       assert.match(panel.render(100)[0], /━━━━/);
-      assert.equal(input, undefined);
+      assert(!host.canPause);
       await session.prompt("Discuss the current item");
       assert.deepEqual(completed, [1]);
       assert.equal(trace.length, 3);
       assert.match(JSON.stringify(trace[2].messages), /Keep step guidance/);
       assert.deepEqual(host.pi.getActiveTools(), tools);
       assert(host.paused);
-      await session.prompt("/foreman");
+      closeMenu = false;
+      await session.prompt("/foreman"); // Resume Automation
       await third.promise;
       assert(!host.paused);
       assert.doesNotMatch(panel.render(100)[0], /━━━━/);
@@ -179,7 +185,7 @@ for (const isolated of [false, true]) {
       assert.deepEqual(completed, [1, 2]);
       assert.deepEqual(host.pi.getActiveTools(), original);
       assert.equal(host.selection.id, undefined);
-      assert.equal(input, undefined);
+      assert(!host.canPause);
       const saved = await host.workspace.tasks(ctx, tasks => tasks.get(position.task.id));
       assert.equal(saved.status, "ACTIVE");
       assert.deepEqual(saved.position, ["phase", position.entry.id]);
@@ -196,7 +202,7 @@ test("Review announces once and lets the owner inspect progress and findings dur
   const tui = { terminal: { rows: 35 }, requestRender() {} };
   const uiContext = {
     setWidget(_name, factory) { if (factory) panel = factory(tui, theme); },
-    onTerminalInput() { return () => {}; },
+    onTerminalInput() { assert.fail("An isolated review must not intercept terminal input"); },
     custom(factory) {
       return new Promise(resolve => factory(tui, theme, {}, resolve).handleInput("\x1b"));
     },
@@ -232,6 +238,8 @@ test("Review announces once and lets the owner inspect progress and findings dur
     assert.equal(chatInstructions().length, 2); // Sequential and Targeted
     assert.equal(announcements().length, 1);
     assert.match(announcements()[0].content, /run in the background/);
+    assert.match(announcements()[0].content, /F10 .*Pause Automation .*Resume Automation/);
+    assert.doesNotMatch(announcements()[0].content, /Esc/);
     assert.equal(announcements()[0].display, true);
     assert.equal(trace.length, 3);
     const reviewer = trace[2];

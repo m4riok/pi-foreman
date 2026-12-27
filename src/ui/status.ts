@@ -94,8 +94,6 @@ export class StatusPanel implements Component {
   private animation?: ReturnType<typeof setInterval>;
   private frame = 0;
 
-  get overlayOpen() { return this.tui?.hasOverlay() ?? false; }
-
   setWorking(working: boolean) {
     if (working) {
       this.animation ??= setInterval(() => {

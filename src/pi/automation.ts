@@ -1,7 +1,11 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { matchesKey } from "@earendil-works/pi-tui";
 import type { Position } from "../engine/position.ts";
 import type { StatusPanel } from "../ui/status.ts";
+
+export interface Interrupt {
+  isolated: boolean;
+  abort: () => void;
+}
 
 /** One participation owns its live sends and continuations, never the saved task. */
 export class Automation {
@@ -9,7 +13,7 @@ export class Automation {
   private readonly stopped = new Error("Foreman participation ended");
   private readonly foreground = new Set<() => void>();
   private ended = false;
-  private interrupt?: () => void;
+  private interrupt?: Interrupt;
   private release?: () => void;
   private unsubscribe?: () => void;
 
@@ -53,15 +57,13 @@ export class Automation {
     this.release = undefined;
   }
 
-  interruptIsolated(ctx: ExtensionContext, interrupt: () => void) {
-    return ctx.ui.onTerminalInput(data => {
-      if (!matchesKey(data, "escape") || this.status.overlayOpen || !ctx.isIdle()) return;
-      interrupt();
-      return { consume: true };
-    });
+  get canPause() { return this.interrupt?.isolated === true; }
+
+  requestPause() {
+    if (this.interrupt?.isolated) this.interrupt.abort();
   }
 
-  async send(position: Position, attempt: (resuming: boolean) => Promise<boolean>, interrupt: () => void) {
+  async send(position: Position, attempt: (resuming: boolean) => Promise<boolean>, interrupt: Interrupt) {
     let resuming = false;
     for (;;) {
       this.check(position);
@@ -99,6 +101,6 @@ export class Automation {
     this.ended = true;
     this.unsubscribe?.();
     this.resume();
-    this.interrupt?.();
+    this.interrupt?.abort();
   }
 }

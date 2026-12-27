@@ -26,6 +26,8 @@ export class Participation implements ConversationHost {
   private active?: Pick<Position, "task" | "artifacts"> & { automation: Automation };
 
   get paused() { return this.active?.automation.paused ?? false; }
+  get canPause() { return this.active?.automation.canPause ?? false; }
+  pauseAutomation() { this.active?.automation.requestPause(); }
   resumeAutomation() { this.active?.automation.resume(); }
 
   constructor(pi: ExtensionAPI, catalog: Catalog, home: string) {

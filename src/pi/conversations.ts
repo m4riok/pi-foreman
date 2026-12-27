@@ -5,7 +5,7 @@ import type { Conversations, ControlledConversation, ConversationResult, Isolate
   Prompt, ToolCall } from "../api.ts";
 import type { Position } from "../engine/position.ts";
 import { Settings } from "../settings.ts";
-import type { Automation } from "./automation.ts";
+import type { Automation, Interrupt } from "./automation.ts";
 import type { ToolSelection } from "./tools.ts";
 
 export interface ConversationHost {
@@ -36,7 +36,7 @@ class MainConversation implements ControlledConversation {
 
   send(prompt: Prompt) {
     const { pi, ctx } = this.binding;
-    return this.binding.send(prompt, () => ctx.abort(), async (content, result) => {
+    return this.binding.send(prompt, { isolated: false, abort: () => ctx.abort() }, async (content, result) => {
       const stopRecording = pi.on("turn_end", event => result.record(event));
       let stopWaiting: () => void;
       const settled = new Promise<boolean>(resolve => {
@@ -100,21 +100,19 @@ class IsolatedSession implements IsolatedConversation {
 
   async send(prompt: Prompt) {
     const session = await this.session;
-    const interrupt = () => {
+    const abort = () => {
       void session.abort().catch(error => this.binding.ctx.ui.notify(String(error), "error"));
     };
-    return this.binding.send(prompt, interrupt, async (content, result) => {
+    return this.binding.send(prompt, { isolated: true, abort }, async (content, result) => {
       let aborted = false;
       const unsubscribe = session.subscribe(event => {
         if (event.type === "turn_end") result.record(event);
         if (event.type === "agent_settled") aborted = event.aborted;
       });
-      const stopListening = this.binding.automation.interruptIsolated(this.binding.ctx, interrupt);
       try {
         await session.sendCustomMessage({ customType: "foreman.assignment", content, display: false }, { triggerTurn: true });
         return aborted;
       } finally {
-        stopListening();
         unsubscribe();
       }
     });
@@ -127,7 +125,7 @@ class IsolatedSession implements IsolatedConversation {
 export class PiConversations implements Conversations {
   private readonly host: ConversationHost;
   readonly ctx: ExtensionContext;
-  readonly automation: Automation;
+  private readonly automation: Automation;
   private readonly position: Position;
   private readonly prepare: () => Promise<void>;
   private guided = false;
@@ -144,7 +142,7 @@ export class PiConversations implements Conversations {
 
   get pi() { return this.host.pi; }
 
-  async send(prompt: Prompt, interrupt: () => void, attempt: (content: string, result: SendResult) => Promise<boolean>) {
+  async send(prompt: Prompt, interrupt: Interrupt, attempt: (content: string, result: SendResult) => Promise<boolean>) {
     const { context } = this.position;
     const content = context.render(prompt);
     this.automation.check(this.position);
