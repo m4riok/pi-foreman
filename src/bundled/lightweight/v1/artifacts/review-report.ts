@@ -5,27 +5,6 @@ import { Check } from "typebox/value";
 import { Artifact, ArtifactTool, TextPrompt, type Context, type ToolContext } from "../../../../api.ts";
 import type { Questionnaire } from "./questionnaire.ts";
 
-export const reviewChatGuidance = `You are the owner's foreground conversation partner. Foreman assigns the implementation review to an independent reviewer in a separate background conversation. You can chat with the owner while that work proceeds.
-Use foreman_review_status for current-pass progress and foreman_review_read for the full recorded findings, including earlier reviewers' contributions. Check the latest data before answering. Distinguish pending Architectural Decisions from reviewed ones and identify which reviewer raised each concern. The absence of an assignment or reviewer tools in this chat is intentional, not evidence that the review has stopped.
-Discuss findings and investigate specific questions at the owner's request, read-only. Do not perform or restart the assigned review, submit findings, modify the implementation or interfere with the reviewer.`;
-
-export const reviewGuidance = `Review only the assigned Architectural Decisions against the actual implementation. Each decision is one review, not a series of reviews of its files, requirements, Open Decisions or plan steps.
-
-Start with the decision's mechanism, operation, effects and contributions. Use its linked file declarations to locate the implementation. Consider the related files together, including how the decision supports or relies on other decisions. Use the approved requirements, Open Decision answers and relevant plan instructions as evidence. Consult additional material only to resolve a concrete question. The scratchpad is not authority, and acknowledging a deviation does not approve it.
-
-Report only these discrepancies:
-- FULFILLMENT: The collective implementation omits or materially contradicts an approved mechanism, contribution, requirement, constraint or Open Decision answer, including promised support for another decision.
-- SCOPE_EXPANSION: The implementation introduces unauthorized behavior, responsibilities or unrelated changes within the file set. Approval to modify a file is not permission to change everything in it. Check what other decisions authorize in shared files before flagging an addition.
-- UNDECLARED_ARCHITECTURE: The implementation introduces an undeclared mechanism or subsystem that could meaningfully have been challenged, rejected or replaced independently during planning. This includes mechanisms embedded in an approved file or distributed across files.
-
-File declarations describe intended work, not rigid placement rules. Allow ordinary implementation discretion, including moving a function or responsibility between related approved files when the result and architecture are materially unchanged. Enforce explicit owner constraints. Do not flag differences in placement, representation or technique alone.
-
-Do not conduct a code-quality review. Do not report defects, security vulnerabilities, robustness, performance, maintainability, style or test-quality concerns in their own right, regardless of severity. If an issue directly violates an approved obligation, report that specific mismatch, not a general engineering concern. Do not invent obligations or speculate about hypothetical failures.
-
-Follow implementation paths only as far as needed to answer these questions. Stop when you have enough evidence. Do not reopen design justification, reconstruct Git history, edit files, run tests, builds, linting or static analysis, or propose improvements.
-
-Call foreman_review_finish once per assigned decision with its id. The id alone is sufficient when there are no discrepancies. Otherwise supply all current flags for that decision, including any of your previous findings that still apply. Give each distinct concern one concise reason identifying the mismatch and where you observed it. Do not repeat the same finding for each file or link.`;
-
 const strategies = { free: "Free Review", sequential: "Sequential Review", targeted: "Targeted Review" };
 type Strategy = keyof typeof strategies;
 const empty = Type.Object({});
