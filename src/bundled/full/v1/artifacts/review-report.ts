@@ -128,19 +128,6 @@ export class ReviewReport extends Artifact {
     return decision + `Progress: ${completed}/${total} · ${Math.floor(100 * completed / total)}% · ${flags} ${flags === 1 ? "flag" : "flags"}`;
   }
 
-  summary() {
-    const lines = ["Inspect the Review Report in Task View or discuss the findings here."];
-    if (!this.hasFindings()) return lines.concat("No reviews recorded.").join("\n");
-    if (this.pending.length) lines.push("Pending decisions: " + this.pending.length);
-    const flagged = this.data.items.filter(item => item.contributions.some(c => c.flags.length));
-    if (!flagged.length) lines.push("No discrepancies flagged.");
-    for (const item of flagged) {
-      const categories = item.contributions.flatMap(c => c.flags.map(f => f.category));
-      lines.push(item.id + ": " + categories.join(", "));
-    }
-    return lines.join("\n");
-  }
-
   render(theme: Theme) {
     const body = new Container();
     const line = (text: string, indent = 0) => body.addChild(new Text(text, indent, 0));

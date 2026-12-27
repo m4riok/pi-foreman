@@ -49,7 +49,7 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
   modelRuntime.hasConfiguredAuth = provider => provider === model.provider;
   modelRuntime.streamSimple = (m, { messages }, options) => {
     const response = responses[trace.length];
-    const call = response?.untilAbort ? null : response;
+    const call = response?.untilAbort || response?.hold ? null : response;
     trace.push({ model: m.id, thinking: options.reasoning ?? "off", messages: structuredClone(messages),
       tools: getCurrentTools(messages).map(tool => tool.name), last: messages.at(-1) });
     const output = {
@@ -68,8 +68,12 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
       response.untilAbort();
       return stream;
     }
-    stream.push({ type: "done", reason: output.stopReason, message: output });
-    stream.end();
+    const finish = () => {
+      stream.push({ type: "done", reason: output.stopReason, message: output });
+      stream.end();
+    };
+    if (response?.hold) response.hold(finish);
+    else finish();
     return stream;
   };
   const sessionManager = SessionManager.inMemory(cwd);
@@ -231,9 +235,7 @@ test("Review announces once and lets the owner inspect progress and findings dur
   const uiContext = {
     setWidget(_name, factory) { if (factory) panel = factory(tui, theme); },
     onTerminalInput() { assert.fail("An isolated review must not intercept terminal input"); },
-    custom(factory) {
-      return new Promise(resolve => factory(tui, theme, {}, resolve).handleInput("\x1b"));
-    },
+    custom() { assert.fail("Review Assessment must not open a popup"); },
     notify(message) { assert.fail(message); },
   };
   const reviewing = Promise.withResolvers();
@@ -244,6 +246,7 @@ test("Review announces once and lets the owner inspect progress and findings dur
     { untilAbort: reviewing.resolve },
     { name: "foreman_review_status", arguments: {} }, { name: "foreman_review_read", arguments: {} }, null,
     { name: "foreman_review_finish", arguments: decision }, null,
+    { name: "foreman_review_read", arguments: {} }, null,
   ], { uiContext });
   try {
     const { workspace } = host;
@@ -300,6 +303,9 @@ test("Review announces once and lets the owner inspect progress and findings dur
     await running;
     await host.pick(ctx, start.task.id);
     assert.equal(chatInstructions().length, 3); // Rejoined Targeted
+    assert.match(JSON.stringify(trace[8].last), /Present the Review Assessment/);
+    const report = trace[9].messages.findLast(m => m.role === "toolResult");
+    assert.deepEqual(JSON.parse(report.content[0].text).items[0].contributions.map(c => c.flags), [flags, []]);
     assert.equal(announcements().length, 1);
     assert.match(panel.render(100).join("\n"), /Review Assessment/);
     assert.match(panel.render(100)[0], /━━━━/);
@@ -309,23 +315,59 @@ test("Review announces once and lets the owner inspect progress and findings dur
   }
 });
 
+test("Pi reload returns while a re-entered Review Assessment is still replying", async t => {
+  const started = Promise.withResolvers();
+  const settled = Promise.withResolvers();
+  const pi = await offlinePi(t, [{ hold: started.resolve }], { onSettled: settled.resolve });
+  const { session, catalog, trace } = pi;
+  try {
+    const { workspace } = pi.host;
+    await workspace.storage(db => workspace.packages.install(db, catalog.packages.get("full")));
+    await workspace.workflows(store => store.activate("full@1/coding", true));
+    const start = await pi.host.start(pi.ctx, "full@1/coding", "Example", "");
+    const phase = "full@1/review";
+    const assessment = start.workflow.getPhase(phase).steps.find(s => s.step === "full@1/review-assessment");
+    start.task.refresh({ ...start.task.snapshot(), reenter: true });
+    start.task.move([phase, assessment.id], false);
+    await workspace.tasks(pi.ctx, tasks => tasks.save(start.task));
+
+    const reload = session.reload();
+    const finish = await started.promise;
+    // Release even a blocked reload so the regression fails without hanging the suite.
+    const watchdog = setTimeout(finish, 2000);
+    try {
+      await reload;
+      assert.equal(pi.ctx.isIdle(), false, "Reload waited for the assessment reply");
+      assert.match(JSON.stringify(trace[0].last), /Present the Review Assessment/);
+    } finally {
+      clearTimeout(watchdog);
+      if (!pi.ctx.isIdle()) finish();
+    }
+    await settled.promise;
+    assert.equal(trace.length, 1);
+  } finally {
+    pi.host.disconnect();
+    session.dispose();
+  }
+});
+
 test("Pi reload returns the editor to chat while Free Review resumes pending decisions after nested codemode completions", async t => {
   const initial = Promise.withResolvers(), resumed = Promise.withResolvers();
   const paused = Promise.withResolvers(), assessment = Promise.withResolvers();
+  const chat = Promise.withResolvers(), entered = Promise.withResolvers();
+  const settlements = [];
   const theme = { fg: (_, value) => value, bold: value => value };
   let panel;
   const tui = {
     terminal: { rows: 35 },
     requestRender() {
       if (panel?.render(100).some(line => line.includes("Paused"))) paused.resolve();
+      if (panel?.render(100).some(line => line.includes("Review Assessment"))) entered.resolve();
     },
   };
   const uiContext = {
     setWidget(_name, factory) { panel = factory?.(tui, theme); },
-    custom(factory) {
-      assessment.resolve();
-      return new Promise(resolve => factory(tui, theme, {}, resolve).handleInput("\x1b"));
-    },
+    custom() { assert.fail("Review Assessment must not open a popup"); },
     notify(message, level) { assert.equal(level, "info", message); },
   };
   const pi = await offlinePi(t, [
@@ -335,8 +377,13 @@ test("Pi reload returns the editor to chat while Free Review resumes pending dec
     ` } },
     { untilAbort: initial.resolve }, { untilAbort: resumed.resolve },
     { name: "foreman_review_status", arguments: {} }, null,
+    { hold: chat.resolve },
     { name: "foreman_review_finish", arguments: { id: "D003" } }, null,
-  ], { uiContext });
+    { name: "foreman_review_read", arguments: {} }, null,
+  ], { uiContext, onSettled() {
+    settlements.push(trace.length);
+    if (trace.length >= 10) assessment.resolve();
+  } });
   const { session, catalog, trace } = pi;
   try {
     const { workspace } = pi.host;
@@ -370,8 +417,21 @@ test("Pi reload returns the editor to chat while Free Review resumes pending dec
     });
     pi.host.pauseAutomation();
     await paused.promise;
+    const reply = session.prompt("One more question before you finish");
+    const finishChat = await chat.promise;
+    const sends = t.mock.method(pi.host.pi, "sendMessage");
     pi.host.resumeAutomation();
+    await entered.promise;
+    // Let step entry run past the initial panel render while the reply is still streaming.
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(pi.ctx.isIdle(), false);
+    assert.equal(sends.mock.callCount(), 0, "Do not steer the foreground answer with assessment guidance or assignment");
+    finishChat();
+    await reply;
     await assessment.promise;
+    assert.deepEqual(settlements.slice(-2), [8, 10], "The chat and report must be separate foreground runs");
+    assert.match(JSON.stringify(trace[8].last), /Present the Review Assessment/);
+    assert.equal(trace[9].messages.findLast(m => m.role === "toolResult").isError, false);
     assert.match(panel.render(100).join("\n"), /Review Assessment/);
   } finally {
     pi.host.disconnect();

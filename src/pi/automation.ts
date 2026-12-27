@@ -84,9 +84,9 @@ export class Automation {
       let aborted: boolean;
       try {
         const pending = attempt(resuming);
-        // Pi keeps the editor hidden until session restoration returns. Only release
-        // that caller; the workflow still awaits the isolated result and its successors.
-        if (interrupt.isolated) this.detachForeground("restore");
+        // Pi keeps the editor hidden until restoration returns. Release only that
+        // caller; the workflow still awaits the foreground or isolated result.
+        this.detachForeground("restore");
         aborted = await pending;
       } finally {
         this.interrupt = undefined;
@@ -97,6 +97,20 @@ export class Automation {
       await this.pause();
       resuming = true;
     }
+  }
+
+  waitForForeground(pi: ExtensionAPI) {
+    return new Promise<void>((resolve, reject) => {
+      const off = pi.on("agent_settled", () => {
+        off();
+        this.unsubscribe = undefined;
+        resolve();
+      });
+      this.unsubscribe = () => {
+        off();
+        reject(this.stopped);
+      };
+    });
   }
 
   afterSettlement(pi: ExtensionAPI, ctx: ExtensionContext, proceed: () => Promise<Position>) {

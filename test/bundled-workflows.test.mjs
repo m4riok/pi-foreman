@@ -157,11 +157,13 @@ async function exerciseWorkflow({
   };
   const [firstFileFlag, secondFileFlag] = decisionConcerns ? ["FL003", "FL004"] : ["FL001", "FL002"];
   const fulfillmentFlags = fulfillmentFinding ? [reviewFlags[0]] : [];
+  const assessmentTurns = [];
   const proposalTurns = [];
   const implementationTurns = [];
   const convo = {
     free() {
       if (name() === "proposal-review") proposalTurns.push("free");
+      if (name() === "review-assessment") assessmentTurns.push("free");
       if (name() === "implementation") implementationTurns.push("free");
     },
     controlled() {
@@ -174,6 +176,14 @@ async function exerciseWorkflow({
             assert(see("foreman_questionnaire_read"));
             assert(!see("foreman_advance"));
             proposalTurns.push("report");
+          }
+          if (name() === "review-assessment") {
+            assert.match(assignment, /Present the Review Assessment/);
+            assert.match(p.mainGuidance, /underlying issue, citing affected Architectural Decision IDs and reviewers/);
+            assert(see("foreman_review_read"));
+            assert(!see("foreman_review_finish"));
+            assert(!see("foreman_advance"));
+            assessmentTurns.push("report");
           }
           if (name() === "implementation") {
             assert.match(assignment, /Proceed with implementation according to the approved plan/);
@@ -567,6 +577,10 @@ async function exerciseWorkflow({
     assert.equal(sessions, 1 + (full ? reviewDecisions.length : 0) + Number(interruptReview));
     assert.equal(reviewFollowUps, 1);
     await onEntry("review-assessment");
+    assert.equal(p.decision, undefined);
+    assert.deepEqual(assessmentTurns, ["report", "free"]);
+    await new WorkflowExecution(p).resume(convo);
+    assert.deepEqual(assessmentTurns, ["report", "free", "free"]);
     assert(see("foreman_review_read"));
     assert(!see("foreman_review_status"));
     const result = JSON.parse(await call("foreman_review_read"));
@@ -577,10 +591,6 @@ async function exerciseWorkflow({
       assert.deepEqual(item.contributions[0].flags, item.id === "D001" ? fulfillmentFlags : []);
       if (full) assert.deepEqual(item.contributions[1].flags, item.id === "D003" ? [reviewFlags[1]] : []);
     }
-    const summary = p.context.artifacts.get("review").summary();
-    if (full) assert.match(summary, /UNDECLARED_ARCHITECTURE/);
-    if (fulfillmentFinding) assert.match(summary, /FULFILLMENT/);
-    if (!fulfillmentFinding && !full) assert.match(summary, /No discrepancies flagged/);
   }
 
   async function inspection() {
@@ -617,10 +627,11 @@ async function exerciseWorkflow({
     assert.match(report, /D003/);
     assert.match(report, /No flags/);
     assert.match(report, full ? /Sequential Review/ : /Free Review/);
-    if (fulfillmentFinding) assert.match(report, /plain text instead of JSON/);
+    if (fulfillmentFinding) assert.match(report, /FULFILLMENT: The tool outputs plain text instead of JSON/);
+    if (!fulfillmentFinding && !full) assert.doesNotMatch(report, /FULFILLMENT|SCOPE_EXPANSION|UNDECLARED_ARCHITECTURE/);
     if (full) {
       assert.match(report, /Targeted Review/);
-      assert.match(report, /unauthorized cache/);
+      assert.match(report, /UNDECLARED_ARCHITECTURE: The implementation adds an unauthorized cache/);
     }
   }
 

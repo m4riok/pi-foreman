@@ -151,6 +151,11 @@ export class PiConversations implements Conversations {
     const { context } = this.position;
     const content = context.render(prompt);
     this.automation.check(this.position);
+    if (!interrupt.isolated && !this.ctx.isIdle()) {
+      await this.automation.waitForForeground(this.pi);
+      this.automation.check(this.position);
+      this.guideMain();
+    }
     await this.prepare();
     const result = new SendResult();
     await this.automation.send(this.position, resuming => {

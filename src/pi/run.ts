@@ -48,8 +48,11 @@ export class Run {
     await this.save();
     await this.session.present(this.ctx, this.position, "starting");
     this.automation.check();
-    this.conversations.guideMain();
+    // A background step can finish during a foreground reply. Let the next
+    // conversation deliver its guidance without steering that reply.
+    if (this.ctx.isIdle()) this.conversations.guideMain();
     await this.execution.enter(this.conversations);
+    this.conversations.guideMain();
     return this.finish();
   }
 
