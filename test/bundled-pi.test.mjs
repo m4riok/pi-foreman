@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -253,6 +253,54 @@ test("Settings edits static prompts by owner and group, preserves dynamic text a
   }
 });
 
+test("Install CLI writes the launcher and shell PATH only on request, and warns if node is absent",
+  { skip: process.platform === "win32" }, async t => {
+    const screens = [];
+    const notices = [];
+    const uiContext = { ...settingsDialogs(screens), notify: (message, level) => notices.push({ message, level }) };
+    const { session, host } = await offlinePi(t, [], { uiContext });
+    const launcher = join(host.home, "bin", "foreman");
+    const profile = join(host.home, process.platform === "darwin" ? ".zshrc" : ".bashrc");
+    const enter = "\r", escape = "\x1b";
+    const setup = async (...dialogs) => {
+      screens.push(...dialogs, [/Settings.*Re-install CLI/s, escape]);
+      await session.prompt("/foreman-settings");
+      assert.equal(screens.length, 0);
+    };
+    const original = process.env.PATH;
+    try {
+      await assert.rejects(access(launcher), { code: "ENOENT" });
+      await assert.rejects(access(profile), { code: "ENOENT" });
+      await setup(
+        [/Settings.*Install CLI/s, "\x1b[A", enter],
+        [/Foreman CLI installed successfully.*Open a new terminal/s, enter],
+      );
+      assert.match(notices.at(-1).message, /new terminal/);
+      const wrapper = await readFile(launcher, "utf8");
+      assert.match(wrapper, /exec node .*foreman\.mjs' "\$@"/);
+      const path = await readFile(profile, "utf8");
+      assert(path.includes(join(host.home, "bin")));
+      await writeFile(launcher, "previous launcher");
+      await setup([/Settings.*Install CLI/s, enter], [/Foreman CLI installed successfully/, escape]);
+      assert.equal(await readFile(launcher, "utf8"), wrapper);
+      process.env.PATH = host.home;
+      await setup(
+        [/Settings.*Re-install CLI/s, enter],
+        [/node is not on PATH.*Commands will not work/s, escape],
+      );
+      assert.equal(notices.at(-1).level, "warning");
+      assert.match(notices.at(-1).message, /node is not on PATH/);
+      assert.equal(await readFile(profile, "utf8"), path);
+      const { CliInstaller } = await import("../src/cli/installer.ts");
+      t.mock.method(CliInstaller.prototype, "install", async () => { throw new Error("Cannot update PATH"); });
+      await setup([/Settings.*Re-install CLI/s, enter], [/installation failed.*Cannot update PATH/s, enter]);
+      assert.equal(notices.at(-1).level, "error");
+    } finally {
+      process.env.PATH = original;
+      session.dispose();
+    }
+  });
+
 test("Logging dialogs persist independent levels and rotation, including for a running task", async t => {
   const { Settings } = await import("../src/settings.ts");
   const down = "\x1b[B", up = "\x1b[A", enter = "\r", escape = "\x1b";
@@ -269,7 +317,7 @@ test("Logging dialogs persist independent levels and rotation, including for a r
     await workspace.logging.flush();
     await assert.rejects(access(path("engine")), { code: "ENOENT" });
     screens.push(
-      [/Settings.*Logging/s, up, enter],
+      [/Settings.*Logging/s, up, up, enter],
       [/Log Levels.*Engine +NORMAL.*General +NORMAL.*Task Execution +NORMAL.*Maximum File Size +5 MiB.*Archived Files +3/s, enter],
       [/Engine.*NORMAL.*OFF.*DEBUG/s, down, down, enter],
       [/Engine +DEBUG/, down, enter], [/General.*NORMAL/s, down, enter],
@@ -348,7 +396,7 @@ test("Package Settings edits tools, booleans and numbers independently and reset
     const discussion = catalog.steps.get("full@1/discussion");
     const toMonitor = Array(12).fill(down);
     screens.push(
-      [/Settings.*Package Settings/s, up, up, enter], [/Package Settings.*Full/s, enter],
+      [/Settings.*Package Settings/s, up, up, up, enter], [/Package Settings.*Full/s, enter],
       [/Discussion Tools  ·  5 tools.*delegated workers.*Default: read, grep, find, ls, codemode/s, enter],
       [/Discussion Tools.*Pi built-in.*Space Toggle/s, enter, down, " ", escape],
       [/Discussion Tools  ·  5 tools/, enter],

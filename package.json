@@ -9,6 +9,7 @@
     "workflow"
   ],
   "type": "module",
+  "exports": "./src/api.ts",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -40,6 +41,7 @@
     "@surrealdb/node": "3.2.0",
     "@surrealdb/node-native": "4.0.1",
     "fs-native-extensions": "1.5.4",
+    "jiti": "2.7.0",
     "surrealdb": "2.2.2"
   },
   "devDependencies": {

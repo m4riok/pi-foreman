@@ -1,37 +1,53 @@
-import { readdir } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createJiti } from "jiti";
+import * as api from "../api.ts";
+import { PackageSources } from "../storage/package-sources.ts";
 import { Catalog } from "./catalog.ts";
 import type { Package, Release } from "./contributors.ts";
 import { PromptScope } from "./prompts.ts";
 
-/** Each directory contributes independent entry modules, never a shared registration script. */
+/** A discovery run shares the host API, not the contribution's development copy. */
 export class PackageDirectory {
-  private readonly path: string;
-
-  constructor(path: string) { this.path = path; }
-
-  async *packages() {
-    const files = await readdir(this.path, { withFileTypes: true }).catch((cause: NodeJS.ErrnoException) => {
+  private static async *entries(path: string) {
+    const files = await readdir(path, { withFileTypes: true }).catch((cause: NodeJS.ErrnoException) => {
       if (cause.code === "ENOENT") return [];
       throw cause;
     });
     for (const file of files) {
-      const entry = file.isDirectory() ? join(file.name, "index.ts") : file.name;
-      if (!entry.endsWith(".ts") || entry.endsWith(".d.ts")) continue;
-      const url = pathToFileURL(join(this.path, entry)).href;
-      const pkg = await PromptScope.load<Package>(() => import(url));
-      const archives: Release[] = [];
-      for (const load of pkg.archives ?? []) archives.push(await PromptScope.load(load));
-      yield { pkg, archives };
+      const target = join(path, file.name);
+      const entry = file.isSymbolicLink() ? await realpath(target) : target;
+      const directory = file.isSymbolicLink() ? (await stat(entry)).isDirectory() : file.isDirectory();
+      if (directory) yield join(entry, "index.ts");
+      else if (entry.endsWith(".ts") && !entry.endsWith(".d.ts")) yield entry;
     }
   }
 
+  private static async discover(catalog: Catalog, load: () => Promise<{ default: Package }>) {
+    const pkg = await PromptScope.load(load);
+    const archives: Release[] = [];
+    for (const archive of pkg.archives ?? []) archives.push(await PromptScope.load(archive));
+    catalog.discover(pkg, archives);
+    return pkg;
+  }
+
   static async catalog(home: string) {
+    const loader = createJiti(import.meta.url, {
+      moduleCache: false,
+      virtualModules: { "pi-foreman": api },
+    });
     const bundled = fileURLToPath(new URL("../bundled/", import.meta.url));
     const catalog = new Catalog();
-    for (const path of [bundled, join(home, "contributions")]) {
-      for await (const { pkg, archives } of new PackageDirectory(path).packages()) catalog.discover(pkg, archives);
+    for await (const entry of this.entries(bundled)) {
+      await this.discover(catalog, () => import(pathToFileURL(entry).href));
+    }
+    const external = (entry: string) => this.discover(catalog, () => loader.import(entry));
+    for await (const entry of this.entries(join(home, "contributions"))) await external(entry);
+    const sources = await PackageSources.load(home);
+    for (const source of sources.entries) {
+      const pkg = await external(source.entry);
+      catalog.managedSources.set(pkg.id, source.spec);
     }
     return catalog;
   }

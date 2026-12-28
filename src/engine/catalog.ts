@@ -21,6 +21,7 @@ interface Implementation extends PromptSource { type: ArtifactClass; tools: Arti
 /** Discovery describes available packages; resolution selects executable releases. */
 export class Catalog {
   readonly packages = new Map<string, Package>();
+  readonly managedSources = new Map<string, string>();
   readonly installed = new Map<string, number>();
   readonly prompts = new PromptDirectory();
   readonly types = new Map<string, Definition<TaskType>>();

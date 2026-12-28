@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { Step } from "pi-foreman";
+import { PackageDirectory } from "../src/engine/discovery.ts";
+import { PackageManager } from "../src/engine/packages.ts";
+import { Database } from "../src/storage/database.ts";
+import { PackageSources } from "../src/storage/package-sources.ts";
+import { TaskStore } from "../src/storage/tasks.ts";
+
+const run = promisify(execFile);
+const root = fileURLToPath(new URL("../", import.meta.url));
+const gitSource = "git:gitlab.example/team/private";
+const npmSource = "npm:@example/work";
+
+async function fixture(t) {
+  const user = await mkdtemp(join(tmpdir(), "foreman cli-"));
+  t.after(() => rm(user, { recursive: true, force: true }));
+  const home = join(user, ".pi", "foreman");
+  const repo = join(user, "private");
+  const env = {
+    ...process.env, HOME: user, USERPROFILE: user, PI_OFFLINE: "1",
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(user, ".gitconfig"), GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `url.${repo}.insteadOf`, GIT_CONFIG_VALUE_0: "https://gitlab.example/team/private",
+    npm_config_cache: join(user, "cache"), npm_config_userconfig: join(user, ".npmrc"),
+    npm_config_registry: "http://127.0.0.1:1/", npm_config_fetch_retries: "0",
+  };
+  const cli = (...args) => run(process.execPath, [join(root, "src/cli/foreman.mjs"), ...args], { cwd: user, env });
+  const git = (...args) => run("git", args, { cwd: repo, env });
+  await mkdir(repo);
+  await git("init", "-q");
+  const commit = async () => {
+    await git("add", ".");
+    await git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "package");
+  };
+  return { user, repo, home, env, cli, commit };
+}
+
+// Serve real npm tarballs without contacting a registry or installing into this checkout.
+async function registry(t, user, env) {
+  const routes = new Map();
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(request.url);
+    const result = routes.get(path);
+    if (!result) response.statusCode = 404;
+    response.end(result ?? "{}");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  env.npm_config_registry = url;
+  const project = join(user, "publish");
+  await mkdir(project);
+  return async (manifest, entry) => {
+    const { name, version } = manifest;
+    await writeFile(join(project, "package.json"), JSON.stringify(manifest));
+    await writeFile(join(project, "index.ts"), entry);
+    const { stdout } = await run("npm", ["pack", "--silent", "--ignore-scripts", "--pack-destination", user],
+      { cwd: project, env });
+    const tarball = stdout.trim();
+    routes.set(`/${tarball}`, await readFile(join(user, tarball)));
+    routes.set(`/${name}`, JSON.stringify({
+      name, "dist-tags": { latest: version }, versions: {
+        [version]: { ...manifest, dist: { tarball: url + tarball } },
+      },
+    }));
+  };
+}
+
+const manifest = {
+  type: "module", peerDependencies: { "pi-foreman": "*" }, devDependencies: { "not-for-production": "1.0.0" },
+  dependencies: { "sample-helper": "1.0.0" },
+};
+
+function contribution(id, name) {
+  return `import { Step, TextPrompt } from "pi-foreman";
+    import { label } from "sample-helper";
+    class Check extends Step {
+      name = label;
+      guidance = new TextPrompt("Check").register({key: "${id}.check", name: label, group: "Test"});
+    }
+    export default { id: "${id}", name: "${name}", version: 1, description: "Test",
+      register(api) { api.step("${id}@1/check", Check); } };`;
+}
+
+test("npm and Git acquisition stops at discovery; targeted and bulk updates leave manual packages alone", async t => {
+  const { user, home, repo, env, cli, commit } = await fixture(t);
+  const publish = await registry(t, user, env);
+  await publish({ name: "not-for-production", version: "1.0.0" }, "");
+  await publish({ name: "sample-helper", version: "1.0.0", main: "index.ts" }, 'export const label = "Check";');
+  const release = version => publish({ ...manifest, name: "@example/work", version }, contribution("work", version));
+  await release("1.0.0");
+  await writeFile(join(repo, "package.json"), JSON.stringify({ ...manifest, name: "private", version: "1.0.0" }));
+  await writeFile(join(repo, "index.ts"), contribution("private", "First"));
+  await commit();
+  await mkdir(join(home, "contributions"), { recursive: true });
+  await writeFile(join(home, "contributions/manual.ts"), 'export default { id: "manual", version: 1 };');
+  await cli("install", npmSource);
+  await cli("install", gitSource);
+  const catalog = await PackageDirectory.catalog(home);
+  assert.equal(catalog.installed.size, 0);
+  assert.equal(catalog.packages.get("work").name, "1.0.0");
+  assert.equal(catalog.packages.get("private").name, "First");
+  catalog.resolve(new Map([["private", 1], ["work", 1]]));
+  for (const id of ["work", "private"]) {
+    const step = catalog.steps.get(`${id}@1/check`).value;
+    assert(step instanceof Step);
+    assert.equal(step.name, "Check");
+  }
+  const sources = await PackageSources.load(home);
+  assert.deepEqual(sources.entries.map(item => item.spec), [npmSource, gitSource]);
+  for (const source of sources.entries) {
+    for (const name of ["pi-foreman", "not-for-production"]) {
+      await assert.rejects(access(join(source.directory, "node_modules", name)), { code: "ENOENT" });
+    }
+  }
+  await release("2.0.0");
+  await writeFile(join(repo, "index.ts"), contribution("private", "Second"));
+  await commit();
+  await cli("upgrade", gitSource);
+  const updated = await PackageDirectory.catalog(home);
+  assert.equal(updated.packages.get("private").name, "Second");
+  assert.equal(updated.packages.get("work").name, "1.0.0");
+  await writeFile(join(repo, "index.ts"), contribution("private", "Third"));
+  await commit();
+  await cli("upgrade");
+  const all = await PackageDirectory.catalog(home);
+  assert.equal(all.packages.get("work").name, "2.0.0");
+  assert.equal(all.packages.get("private").name, "Third");
+  assert(all.packages.has("manual"));
+  await assert.rejects(access(join(home, "db")), { code: "ENOENT" });
+  await cli("remove", npmSource);
+  await assert.rejects(access(sources.get(npmSource).directory), { code: "ENOENT" });
+  assert.deepEqual((await PackageSources.load(home)).entries.map(item => item.spec), [gitSource]);
+  assert((await PackageDirectory.catalog(home)).packages.has("manual"));
+});
+
+test("remove refuses an installed source until Foreman uninstalls it, without loading contributions", async t => {
+  const { home, repo, cli, commit } = await fixture(t);
+  await writeFile(join(repo, "index.ts"), `
+    import { TaskType, Phase, Step } from "pi-foreman";
+    class Private extends TaskType { name = "Private"; phases = ["planning"]; }
+    class Planning extends Phase { name = "Planning"; }
+    class Discuss extends Step { name = "Discuss"; }
+    export default { id: "custom", name: "Private Steps", version: 1, description: "Test",
+      register(api) {
+        api.type("private", Private);
+        api.phase("planning", Planning);
+        api.step("discuss", Discuss);
+        api.workflow({id: "flow", type: "private", name: "Example", steps: [["discuss"]]});
+      }
+    };`);
+  await commit();
+  await cli("install", gitSource);
+  const catalog = await PackageDirectory.catalog(home);
+  const db = new Database(home);
+  const manager = new PackageManager(catalog);
+  const task = await db.access(async conn => {
+    await manager.install(conn, catalog.packages.get("custom"));
+    const store = new TaskStore(conn, catalog, "project");
+    await store.workflows.activate("flow", true);
+    return store.create("flow", "Sample", "");
+  });
+  const source = (await PackageSources.load(home)).get(gitSource);
+  await mkdir(join(home, "contributions"));
+  await writeFile(join(home, "contributions/probe.ts"), 'throw new Error("CLI must not execute contributions");');
+  await assert.rejects(cli("remove", gitSource), error => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /installed in Foreman.*Uninstall it through \/foreman-settings → Packages first/);
+    return true;
+  });
+  await access(source.entry);
+  assert.equal((await PackageSources.load(home)).get(gitSource).entry, source.entry);
+  await db.access(async conn => {
+    await manager.sync(conn);
+    assert(catalog.installed.has("custom"));
+    assert.equal((await new TaskStore(conn, catalog, "project").get(task.id)).title, "Sample");
+    await manager.uninstall(conn, catalog.packages.get("custom"));
+  });
+  await access(source.entry);
+  const removed = await cli("remove", gitSource);
+  assert.match(removed.stdout, /Removed git:/);
+  await assert.rejects(access(source.directory), { code: "ENOENT" });
+  assert.deepEqual((await PackageSources.load(home)).entries, []);
+  await rm(join(home, "contributions/probe.ts"));
+  const fresh = await PackageDirectory.catalog(home);
+  await db.access(async conn => {
+    await new PackageManager(fresh).sync(conn);
+    assert(!fresh.installed.has("custom"));
+    assert.equal(await new TaskStore(conn, fresh, "project").find(task.id), undefined);
+  });
+});
