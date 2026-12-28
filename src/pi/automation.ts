@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ModelChoice } from "../api.ts";
 import type { Position } from "../engine/position.ts";
+import type { Logging } from "../storage/logging.ts";
 import type { StatusPanel } from "../ui/status.ts";
 
 export interface Interrupt {
@@ -23,7 +24,17 @@ export class Automation {
   // The isolated conversation outlives individual sends, including pauses.
   backgroundModel?: ModelChoice;
 
-  constructor(status: StatusPanel) { this.status = status; }
+  readonly logging: Logging;
+
+  constructor(status: StatusPanel, logging: Logging) {
+    this.status = status;
+    this.logging = logging;
+  }
+
+  private report(ctx: ExtensionContext, error: unknown) {
+    this.logging.error(error);
+    this.status.notify(ctx.ui, "error", String(error));
+  }
 
   get paused() { return !!this.release; }
 
@@ -39,7 +50,7 @@ export class Automation {
       work().then(resolve, error => {
         if (error === this.stopped) resolve(interrupted);
         else if (this.foreground.has(detach)) reject(error);
-        else this.status.notify(ctx.ui, "error", String(error));
+        else this.report(ctx, error);
       }).finally(() => this.foreground.delete(detach));
     });
   }
@@ -123,7 +134,7 @@ export class Automation {
       void this.run(ctx, async () => {
         if (controlled && event.aborted) await this.pause();
         await proceed();
-      }, undefined).catch(error => this.status.notify(ctx.ui, "error", String(error)));
+      }, undefined).catch(error => this.report(ctx, error));
     });
   }
 

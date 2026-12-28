@@ -3,9 +3,19 @@ import type { Setting, SettingValue, Workflow } from "./api.ts";
 import type { Catalog, Provider } from "./engine/catalog.ts";
 import { PromptScope, TextPrompt, type Prompt } from "./engine/prompts.ts";
 
+export type LogLevel = "OFF" | "NORMAL" | "DEBUG";
+export interface LogSettings {
+  engine: LogLevel;
+  general: LogLevel;
+  task: LogLevel;
+  maxMiB: number;
+  archives: number;
+}
+
 interface Preferences {
   settings: Record<string, SettingValue>;
   prompts: Record<string, string>;
+  logging?: LogSettings;
 }
 
 interface Controls {
@@ -14,6 +24,9 @@ interface Controls {
 }
 
 export class Settings {
+  static readonly defaultLogging: Readonly<LogSettings> = {
+    engine: "NORMAL", general: "NORMAL", task: "NORMAL", maxMiB: 5, archives: 3,
+  };
   private static readonly engine = new PromptScope("");
   static readonly instructions = this.engine.build(() => ({
     workflowContext: new TextPrompt(`You are participating in a workflow managed by Foreman.
@@ -86,20 +99,34 @@ You are responsible only for the current step. Do not anticipate or perform the 
     return this.catalog.prompts.render(prompt, this.preferences.prompts);
   }
 
+  get logging(): Readonly<LogSettings> {
+    return this.preferences.logging ?? Settings.defaultLogging;
+  }
+
+  async setLogging(db: Surreal, change: Partial<LogSettings>) {
+    this.preferences.logging = { ...this.logging, ...change };
+    await this.save(db);
+  }
+
   async set(db: Surreal, kind: "prompts", key: string, value?: string): Promise<void>;
   async set(db: Surreal, kind: "settings", key: string, value?: SettingValue): Promise<void>;
-  async set(db: Surreal, kind: keyof Preferences, key: string, value?: SettingValue) {
+  async set(db: Surreal, kind: "settings" | "prompts", key: string, value?: SettingValue) {
     if (value === undefined) delete this.preferences[kind][key];
     else if (kind === "prompts") this.preferences.prompts[key] = String(value);
     else this.preferences.settings[key] = value;
+    await this.save(db);
+  }
+
+  private async save(db: Surreal) {
     await db.query("UPSERT settings:preferences SET prefs = $prefs", { prefs: this.preferences });
   }
 
   without(owner: string): Preferences {
-    const { settings, prompts } = structuredClone(this.preferences);
+    const preferences = structuredClone(this.preferences);
+    const { settings, prompts } = preferences;
     const prefix = `[${JSON.stringify(owner)},`;
     for (const key of Object.keys(settings)) if (key.startsWith(prefix)) delete settings[key];
     for (const id of this.catalog.prompts.ownedBy(owner)) delete prompts[id];
-    return { settings, prompts };
+    return preferences;
   }
 }

@@ -133,6 +133,10 @@ export class StatusPanel implements Component {
     this.tui?.requestRender(true);
   }
 
+  warn(text: string) {
+    if (this.ui) this.notify(this.ui, "warning", text);
+  }
+
   notify(ui: ExtensionUIContext, level: Level, text: string) {
     this.notice(level, text);
     ui.notify(text, level);

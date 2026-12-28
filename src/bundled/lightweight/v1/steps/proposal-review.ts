@@ -12,6 +12,7 @@ class ApproveProposal extends OwnerAction {
       return "FOREMAN — Cannot advance\n\n" + issues.join("\n") + "\n\nResolve the outstanding issues or select Amend.";
     }
     ctx.complete();
+    ctx.logging.task.log("Completed Proposal Review");
   }
 }
 
@@ -61,11 +62,15 @@ Stay in conversation. Only the owner can select Advance or Amend in F10 or /fore
   ).register({ key: "lightweight.proposal-review.start", name: "Proposal Review Start", group: "Planning" });
 
   async enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Proposal Review");
     await ctx.controlled().send(this.start);
     ctx.free();
   }
 
-  resume(ctx: StepContext) { ctx.free(); }
+  resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Proposal Review");
+    ctx.free();
+  }
 
   selection(ctx: Context, original: string[]) {
     const configured = ctx.settings.planningTools as string[];

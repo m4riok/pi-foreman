@@ -58,7 +58,10 @@ export class Presentation {
     clearInterval(this.timer);
     this.interval = interval;
     if (interval) this.timer = setInterval(() => {
-      void this.tick(ctx).catch(error => this.notify(ctx, String(error), "error"));
+      void this.tick(ctx).catch(error => {
+        this.workspace.logging.error(error);
+        this.notify(ctx, String(error), "error");
+      });
     }, interval).unref();
   }
 }

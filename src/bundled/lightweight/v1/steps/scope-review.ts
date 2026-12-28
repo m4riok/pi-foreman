@@ -10,6 +10,7 @@ class FinishScope extends OwnerAction {
     const issues = await questionnaire.reviewIssues();
     if (issues.length) return "FOREMAN — Cannot advance\n\n" + issues.join("\n");
     ctx.complete();
+    ctx.logging.task.log("Completed Scope Review");
   }
 }
 
@@ -35,8 +36,14 @@ Use foreman_questionnaire_set_approval separately for each requirement and Open 
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },
   };
 
-  enter(ctx: StepContext) { ctx.free(); }
-  resume(ctx: StepContext) { ctx.free(); }
+  enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Scope Review");
+    ctx.free();
+  }
+  resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Scope Review");
+    ctx.free();
+  }
 
   selection(ctx: Context, original: string[]) {
     const configured = ctx.settings.planningTools as string[];

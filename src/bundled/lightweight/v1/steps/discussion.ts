@@ -2,7 +2,10 @@ import { OwnerAction, Step, TextPrompt, type Context, type StepContext, type Usa
 
 class FinishDiscussion extends OwnerAction {
   readonly label = "Finish discussion";
-  run(ctx: StepContext) { ctx.complete(); }
+  run(ctx: StepContext) {
+    ctx.complete();
+    ctx.logging.task.log("Completed Discussion");
+  }
 }
 
 export class Discussion extends Step {
@@ -29,8 +32,14 @@ Remain in discussion until the owner selects Finish discussion in /foreman.`,
     questionnaire: {}, scratchpad: {}, plan: { scopes: ["READ"] }, prd: { scopes: ["READ"] },
   };
 
-  enter(ctx: StepContext) { ctx.free(); }
-  resume(ctx: StepContext) { ctx.free(); }
+  enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Discussion");
+    ctx.free();
+  }
+  resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Discussion");
+    ctx.free();
+  }
 
   selection(ctx: Context, original: string[]) {
     const configured = ctx.settings.planningTools as string[];

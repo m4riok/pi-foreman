@@ -51,15 +51,19 @@ Call foreman_review_finish once per assigned decision with its id. The id alone 
   ).register({ key: "full.review.targeted.followUp", name: "Targeted Review Follow-Up", group: "Review" });
 
   async enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Targeted Review");
     const report: ReviewReport = ctx.artifacts.get("review");
     await this.review(ctx, report);
     ctx.complete();
+    ctx.logging.task.log("Completed Targeted Review");
   }
 
   async resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Targeted Review");
     const report: ReviewReport = ctx.artifacts.get("review");
     await this.review(ctx, report);
     ctx.complete();
+    ctx.logging.task.log("Completed Targeted Review");
   }
 
   private async review(ctx: StepContext, report: ReviewReport) {

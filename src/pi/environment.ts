@@ -23,17 +23,20 @@ export class SessionEnvironment extends PiHost implements Environment {
   readonly cwd: string;
   readonly tree?: string;
   readonly settings: Settings;
+  readonly logging: Environment["logging"];
   readonly query: Query;
   activeTools: string[];
   private readonly history: ExtensionContext["sessionManager"];
 
-  constructor(pi: ExtensionAPI, ctx: ExtensionContext, settings: Settings, query: Query, tree?: string) {
+  constructor(pi: ExtensionAPI, ctx: ExtensionContext, settings: Settings, query: Query,
+    logging: Environment["logging"], tree?: string) {
     super(pi, ctx);
     this.history = ctx.sessionManager;
     this.cwd = ctx.cwd;
     this.activeTools = pi.getActiveTools();
     this.tree = tree;
     this.settings = settings;
+    this.logging = logging;
     this.query = query;
   }
 

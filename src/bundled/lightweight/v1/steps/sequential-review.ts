@@ -50,15 +50,19 @@ Call foreman_review_finish once per assigned decision with its id. The id alone 
   ).register({ key: "lightweight.review.sequential.followUp", name: "Sequential Review Follow-Up", group: "Review" });
 
   async enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Sequential Review");
     const report: ReviewReport = ctx.artifacts.get("review");
     await this.review(ctx, report);
     ctx.complete();
+    ctx.logging.task.log("Completed Sequential Review");
   }
 
   async resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Sequential Review");
     const report: ReviewReport = ctx.artifacts.get("review");
     await this.review(ctx, report);
     ctx.complete();
+    ctx.logging.task.log("Completed Sequential Review");
   }
 
   private async review(ctx: StepContext, report: ReviewReport) {

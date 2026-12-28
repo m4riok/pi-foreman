@@ -50,15 +50,19 @@ Call foreman_review_finish once per assigned decision with its id. The id alone 
   ).register({ key: "full.review.free.followUp", name: "Free Review Follow-Up", group: "Review" });
 
   async enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Free Review");
     const report: ReviewReport = ctx.artifacts.get("review");
     await this.review(ctx, report);
     ctx.complete();
+    ctx.logging.task.log("Completed Free Review");
   }
 
   async resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Free Review");
     const report: ReviewReport = ctx.artifacts.get("review");
     await this.review(ctx, report);
     ctx.complete();
+    ctx.logging.task.log("Completed Free Review");
   }
 
   private async review(ctx: StepContext, report: ReviewReport) {

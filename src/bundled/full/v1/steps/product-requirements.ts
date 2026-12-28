@@ -34,8 +34,14 @@ Preserve section order, heading hierarchy, formatting, terminology and requireme
     "Carry out the current assignment now. When the work is complete, call foreman_advance.",
   ).register({ key: "full.prd.start", name: "Product Requirements Start", group: "Planning" });
 
-  async enter(ctx: StepContext) { await ctx.controlled().send(this.start); }
-  resume(ctx: StepContext) { ctx.free(); }
+  async enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Product requirements");
+    await ctx.controlled().send(this.start);
+  }
+  resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Product requirements");
+    ctx.free();
+  }
 
   advance(ctx: ToolContext) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
@@ -43,6 +49,7 @@ Preserve section order, heading hierarchy, formatting, terminology and requireme
     const prd: Prd = ctx.artifacts.get("prd");
     if (!prd.complete()) return "Missing PRD";
     ctx.complete();
+    ctx.logging.task.log("Completed Product requirements");
   }
 
   selection(ctx: Context, original: string[]) {

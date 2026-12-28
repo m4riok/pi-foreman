@@ -77,6 +77,7 @@ class FinishImplementation extends OwnerAction<Work> {
     if (this.monitor.pending(ctx)) errors.push(this.monitor.message(ctx));
     if (errors.length) return "FOREMAN — Cannot advance\n\n" + errors.join("\n");
     ctx.complete();
+    ctx.logging.task.log("Completed Implementation");
   }
 }
 
@@ -126,11 +127,15 @@ You coordinate delegated work. Give each worker relevant task context, instructi
   ).register({ key: "lightweight.implementation.start", name: "Implementation Start", group: "Implementation" });
 
   async enter(ctx: StepContext<Work>) {
+    ctx.logging.task.log("Entering Implementation");
     if (!ctx.repeating) await ctx.controlled().send(this.start);
     ctx.free();
   }
 
-  resume(ctx: StepContext<Work>) { ctx.free(); }
+  resume(ctx: StepContext<Work>) {
+    ctx.logging.task.log("Resuming Implementation");
+    ctx.free();
+  }
 
   intervalMs(ctx: Context<Work>) {
     if (this.monitor.enabled(ctx)) return Number(ctx.settings.interval) * 1000;

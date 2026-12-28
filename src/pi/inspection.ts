@@ -30,7 +30,7 @@ export class InspectionTools {
 
   async register(pi: ExtensionAPI) {
     const { workspace } = this;
-    const settings = await workspace.storage(db => Settings.load(db, workspace.catalog));
+    const settings = await workspace.storage(db => workspace.settings(db));
     const spec = (name: "foreman_list_tasks" | "foreman_inspect_task" | "foreman_read_artifact") => ({
       name, label: name, description: settings.render(Settings.instructions[name]), annotations: { readOnlyHint: true },
     });

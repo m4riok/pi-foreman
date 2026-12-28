@@ -50,6 +50,7 @@ Call foreman_questionnaire_finish_decision with decision_id. Append only genuine
   ).register({ key: "full.decisions.followUp", name: "Architectural Examination Follow-Up", group: "Planning" });
 
   async enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Architectural Examination");
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     const conversation = ctx.controlled();
     let decision = questionnaire.nextDecision;
@@ -69,13 +70,17 @@ Call foreman_questionnaire_finish_decision with decision_id. Append only genuine
     }
   }
 
-  resume(ctx: StepContext) { ctx.free(); }
+  resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Architectural Examination");
+    ctx.free();
+  }
 
   advance(ctx: ToolContext) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     const decision = questionnaire.nextDecision;
     if (decision) return decision.id + ": finish the examination before advancing";
     ctx.complete();
+    ctx.logging.task.log("Completed Architectural Examination");
   }
 
   status(ctx: Context) {

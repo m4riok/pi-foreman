@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 // Use Pi's real session and codemode, replacing only the provider with a scripted response stream.
 async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
+  let host, ctx, runs = 0;
   const cwd = await mkdtemp(join(tmpdir(), "foreman-pi-"));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(async () => {
+    await host?.workspace.logging.flush();
+    await rm(cwd, { recursive: true, force: true });
+  });
   const agentDir = join(cwd, ".pi");
   Object.assign(process.env, { HOME: cwd, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1" });
   const { createAgentSession, createCodemodeExtension, DefaultResourceLoader, ModelRuntime, SessionManager,
@@ -20,7 +24,6 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
   const settingsManager = SettingsManager.inMemory();
   const settled = Promise.withResolvers();
   const presented = Promise.withResolvers();
-  let host, ctx, runs = 0;
   const resourceLoader = new DefaultResourceLoader({
     cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true,
     noThemes: true, noContextFiles: true,
@@ -250,6 +253,53 @@ test("Settings edits static prompts by owner and group, preserves dynamic text a
   }
 });
 
+test("Logging dialogs persist independent levels and rotation, including for a running task", async t => {
+  const { Settings } = await import("../src/settings.ts");
+  const down = "\x1b[B", up = "\x1b[A", enter = "\r", escape = "\x1b";
+  const screens = [];
+  const { session, host, catalog, ctx } = await offlinePi(t, [], { uiContext: settingsDialogs(screens) });
+  const { workspace } = host;
+  const path = name => join(host.home, "logs", name + ".log");
+  try {
+    await workspace.storage(db => workspace.packages.install(db, catalog.packages.get("full")));
+    await workspace.workflows(store => store.activate("full@1/coding", true));
+    const active = await host.start(ctx, "full@1/coding", "Example", "");
+    const { logging } = active.context;
+    await assert.rejects(host.invoke(ctx, { name: "unknown", input: {} }, false));
+    await workspace.logging.flush();
+    await assert.rejects(access(path("engine")), { code: "ENOENT" });
+    screens.push(
+      [/Settings.*Logging/s, up, enter],
+      [/Log Levels.*Engine +NORMAL.*General +NORMAL.*Task Execution +NORMAL.*Maximum File Size +5 MiB.*Archived Files +3/s, enter],
+      [/Engine.*NORMAL.*OFF.*DEBUG/s, down, down, enter],
+      [/Engine +DEBUG/, down, enter], [/General.*NORMAL/s, down, enter],
+      [/General +OFF/, down, enter], [/Task Execution.*NORMAL/s, down, down, enter],
+      [/Task Execution +DEBUG/, down, enter], [/Maximum File Size \(MiB\)/, "\x05", "\x15", "2", enter],
+      [/Maximum File Size +2 MiB/, down, enter], [/Archived Files/, "\x05", "\x15", "4", enter],
+      [/Archived Files +4/, enter], [/Archived Files/, "9", escape],
+      [/Archived Files +4/, escape], [/Settings/, escape],
+    );
+    await session.prompt("/foreman-settings");
+    assert.equal(screens.length, 0);
+    const saved = await workspace.storage(db => Settings.load(db, catalog));
+    assert.deepEqual(saved.logging, { engine: "DEBUG", general: "OFF", task: "DEBUG", maxMiB: 2, archives: 4 });
+    assert.deepEqual(Object.keys(logging).sort(), ["general", "task"]);
+    assert(logging.task.isDebugOn());
+    assert(!logging.general.isDebugOn());
+    logging.general.log("ignored");
+    logging.task.log("developer message");
+    const failure = await host.invoke(ctx, { name: "unknown", input: {} }, false).catch(error => error);
+    assert(failure instanceof Error);
+    await workspace.logging.flush();
+    await assert.rejects(access(path("general")), { code: "ENOENT" });
+    assert((await readFile(path("task"), "utf8")).includes(`[Task ID: ${active.task.id}] developer message\n`));
+    assert((await readFile(path("engine"), "utf8")).includes(failure.stack));
+  } finally {
+    host.disconnect();
+    session.dispose();
+  }
+});
+
 test("Setting names and descriptions are required but display names do not identify settings", async () => {
   const { Catalog } = await import("../src/engine/catalog.ts");
   const { TaskType, Phase } = await import("../src/api.ts");
@@ -298,7 +348,7 @@ test("Package Settings edits tools, booleans and numbers independently and reset
     const discussion = catalog.steps.get("full@1/discussion");
     const toMonitor = Array(12).fill(down);
     screens.push(
-      [/Settings.*Package Settings/s, up, enter], [/Package Settings.*Full/s, enter],
+      [/Settings.*Package Settings/s, up, up, enter], [/Package Settings.*Full/s, enter],
       [/Discussion Tools  ·  5 tools.*delegated workers.*Default: read, grep, find, ls, codemode/s, enter],
       [/Discussion Tools.*Pi built-in.*Space Toggle/s, enter, down, " ", escape],
       [/Discussion Tools  ·  5 tools/, enter],

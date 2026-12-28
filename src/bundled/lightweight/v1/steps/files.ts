@@ -227,14 +227,21 @@ Correct missing declarations and inaccurate links before advancing. Never invent
     "Carry out the current assignment now. When the work is complete, call foreman_advance.",
   ).register({ key: "lightweight.files.start", name: "Files Start", group: "Planning" });
 
-  async enter(ctx: StepContext) { await ctx.controlled().send(this.start); }
-  resume(ctx: StepContext) { ctx.free(); }
+  async enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Files");
+    await ctx.controlled().send(this.start);
+  }
+  resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Files");
+    ctx.free();
+  }
 
   advance(ctx: ToolContext) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     const issues = [...questionnaire.architectureIssues(), ...questionnaire.fileIssues()];
     if (issues.length) return issues.join("\n");
     ctx.complete();
+    ctx.logging.task.log("Completed Files");
   }
 
   selection(ctx: Context, original: string[]) {

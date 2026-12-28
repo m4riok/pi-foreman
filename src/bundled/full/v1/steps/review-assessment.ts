@@ -12,7 +12,10 @@ class ReturnToImplementation extends OwnerAction {
 
 class FinishReview extends OwnerAction {
   readonly label = "Advance";
-  run(ctx: StepContext) { ctx.complete(); }
+  run(ctx: StepContext) {
+    ctx.complete();
+    ctx.logging.task.log("Completed Review Assessment");
+  }
 }
 
 export class ReviewAssessment extends Step {
@@ -36,11 +39,15 @@ export class ReviewAssessment extends Step {
   };
 
   async enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Review Assessment");
     await ctx.controlled().send(this.start);
     ctx.free();
   }
 
-  resume(ctx: StepContext) { ctx.free(); }
+  resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Review Assessment");
+    ctx.free();
+  }
 
   selection() { return ["read", "grep", "find", "ls", "codemode"]; }
 

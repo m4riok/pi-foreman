@@ -19,8 +19,9 @@ export class Foreman {
     this.commands();
     const { pi, session } = this;
     pi.on("session_start", async (_event, ctx) => this.start(ctx));
-    pi.on("session_shutdown", () => {
+    pi.on("session_shutdown", async () => {
       session.disconnect();
+      await session.workspace.logging.flush();
       session.presentation.status.unmount();
     });
     pi.on("session_tree", async (_event, ctx) => session.restore(ctx));
@@ -52,6 +53,7 @@ export class Foreman {
     try {
       await screen.open(ctx);
     } catch (error) {
+      this.session.workspace.logging.error(error);
       this.session.presentation.notify(ctx, String(error), "error");
     }
   }

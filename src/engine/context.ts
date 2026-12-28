@@ -8,6 +8,7 @@ import type { Prompt } from "./prompts.ts";
 
 export interface Environment {
   settings: Settings;
+  logging(taskId: string): Context["logging"];
   cwd: string;
   tree?: string;
   activeTools: string[];
@@ -31,6 +32,7 @@ export class ContributorContext implements Context {
   readonly artifacts: ArtifactAccess;
   readonly state: unknown;
   readonly settings;
+  readonly logging;
   readonly phaseSettings;
   readonly typeSettings;
 
@@ -43,6 +45,7 @@ export class ContributorContext implements Context {
     this.phase = phase;
     this.step = step;
     this.state = task.data[provider.owner];
+    this.logging = env.logging(task.id);
     this.artifacts = artifacts.access(usage);
     this.settings = env.settings.values(provider);
     this.typeSettings = env.settings.values(catalog.types.get(task.type));

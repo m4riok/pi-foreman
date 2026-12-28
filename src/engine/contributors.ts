@@ -19,7 +19,7 @@ export abstract class TaskType<S = unknown> extends Contributor<S> {
   abstract readonly phases: string[];
   readonly initialization?: Initializer<S>;
   readonly after: Record<string, OwnerAction<S>> = {};
-  join?(ctx: Pick<Context<S>, "task" | "state" | "cwd" | "tree" | "settings">, host: SessionHost): void | Promise<void>;
+  join?(ctx: Pick<Context<S>, "task" | "state" | "cwd" | "tree" | "settings" | "logging">, host: SessionHost): void | Promise<void>;
 }
 
 abstract class Producer<S> extends Contributor<S> {

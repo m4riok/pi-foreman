@@ -103,7 +103,10 @@ class IsolatedSession implements IsolatedConversation {
   async send(prompt: Prompt) {
     const session = await this.session;
     const abort = () => {
-      void session.abort().catch(error => this.binding.ctx.ui.notify(String(error), "error"));
+      void session.abort().catch(error => {
+        this.binding.automation.logging.error(error);
+        this.binding.ctx.ui.notify(String(error), "error");
+      });
     };
     return this.binding.send(prompt, { isolated: true, abort }, async (content, result) => {
       let aborted = false;

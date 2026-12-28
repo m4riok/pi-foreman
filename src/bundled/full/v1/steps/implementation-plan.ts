@@ -33,14 +33,21 @@ Preserve section order, heading hierarchy, formatting, terminology and requireme
     "Carry out the current assignment now. When the work is complete, call foreman_advance.",
   ).register({ key: "full.plan.start", name: "Implementation Plan Start", group: "Planning" });
 
-  async enter(ctx: StepContext) { await ctx.controlled().send(this.start); }
-  resume(ctx: StepContext) { ctx.free(); }
+  async enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Implementation plan");
+    await ctx.controlled().send(this.start);
+  }
+  resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Implementation plan");
+    ctx.free();
+  }
 
   advance(ctx: ToolContext) {
     const plan: ImplementationPlan = ctx.artifacts.get("plan");
     const issues = plan.issues();
     if (issues.length) return issues.join("\n");
     ctx.complete();
+    ctx.logging.task.log("Completed Implementation plan");
   }
 
   selection(ctx: Context, original: string[]) {

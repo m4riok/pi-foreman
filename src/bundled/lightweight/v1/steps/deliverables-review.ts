@@ -12,6 +12,7 @@ class AcceptDeliverables extends OwnerAction {
       return "FOREMAN — Cannot advance\n\n" + issues.join("\n") + "\n\nResolve the outstanding issues or select Amend.";
     }
     ctx.complete();
+    ctx.logging.task.log("Completed Deliverables Review");
   }
 }
 
@@ -42,8 +43,14 @@ Only the owner can end this discussion through /foreman: Advance validates the d
     questionnaire: {}, scratchpad: {}, plan: {}, prd: { scopes: ["READ"] },
   };
 
-  enter(ctx: StepContext) { ctx.free(); }
-  resume(ctx: StepContext) { ctx.free(); }
+  enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Deliverables Review");
+    ctx.free();
+  }
+  resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Deliverables Review");
+    ctx.free();
+  }
 
   status() { return "Review and discuss the plan here. Use /foreman to Advance or Amend."; }
 

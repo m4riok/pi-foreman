@@ -33,7 +33,7 @@ export class Participation implements ConversationHost {
   constructor(pi: ExtensionAPI, catalog: Catalog, home: string) {
     this.pi = pi;
     this.home = home;
-    this.workspace = new Workspace(pi, catalog, home);
+    this.workspace = new Workspace(pi, catalog, home, message => this.presentation.status.warn(message));
     this.selection = new SessionSelection(pi);
     this.tools = new ToolSelection(this);
     this.presentation = new Presentation(pi, this.workspace, this.selection, this.tools, ctx => this.refresh(ctx, "tick"));
@@ -70,7 +70,7 @@ export class Participation implements ConversationHost {
 
   private begin(ctx: ExtensionContext, position: Position, mode: "create" | "resume" | "reopen" | "restore") {
     const created = mode === "create";
-    const automation = new Automation(this.presentation.status);
+    const automation = new Automation(this.presentation.status, this.workspace.logging);
     this.active = { task: position.task, artifacts: position.artifacts, automation };
     const run = new Run(this, ctx, position, automation);
     if (created && position.step) this.announceEntry(position);
@@ -81,8 +81,8 @@ export class Participation implements ConversationHost {
     return this.workspace.tasks(ctx, async (tasks, db) => {
       const position = await this.workspace.load(tasks, db, ctx, target, undefined, reopen);
       if (!position) return;
-      const { task, state, cwd, tree, settings } = position.typeContext;
-      await position.type.value.join?.({ task, state, cwd, tree, settings }, this.workspace.host(ctx));
+      const { task, state, cwd, tree, settings, logging } = position.typeContext;
+      await position.type.value.join?.({ task, state, cwd, tree, settings, logging }, this.workspace.host(ctx));
       await tasks.save(position.task);
       return position;
     });
@@ -190,6 +190,7 @@ export class Participation implements ConversationHost {
       else this.afterSettlement(ctx, execution);
       return execution.message ?? "";
     } catch (error) {
+      this.workspace.logging.error(error);
       this.presentation.status.notice("error", String(error));
       throw error;
     }

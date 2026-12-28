@@ -11,22 +11,25 @@ import { Position } from "../engine/position.ts";
 import { Settings } from "../settings.ts";
 import { Checkout } from "../storage/checkout.ts";
 import { Database } from "../storage/database.ts";
+import { Logging } from "../storage/logging.ts";
 import { ProjectIdentity } from "../storage/project.ts";
 import { TaskStore } from "../storage/tasks.ts";
 
 /** A session knows the project and provider credentials. Only the store owns an open DB. */
 export class Workspace {
   readonly catalog: Catalog;
+  readonly logging: Logging;
   readonly packages: PackageManager;
   private readonly database: Database;
   private readonly pi: ExtensionAPI;
   private project?: string;
   private checkout?: Checkout;
 
-  constructor(pi: ExtensionAPI, catalog: Catalog, home: string) {
+  constructor(pi: ExtensionAPI, catalog: Catalog, home: string, warn: (message: string) => void) {
     this.pi = pi;
     this.catalog = catalog;
     this.database = new Database(home);
+    this.logging = new Logging(home, warn);
     this.packages = new PackageManager(catalog);
   }
 
@@ -68,9 +71,15 @@ export class Workspace {
 
   host(ctx: ExtensionContext) { return new PiHost(this.pi, ctx); }
 
-  async environment(db: Surreal, ctx: ExtensionContext): Promise<Environment> {
+  async settings(db: Surreal) {
     const settings = await Settings.load(db, this.catalog);
-    return new SessionEnvironment(this.pi, ctx, settings, this.database.query, this.checkout?.tree);
+    this.logging.configure(settings.logging);
+    return settings;
+  }
+
+  async environment(db: Surreal, ctx: ExtensionContext): Promise<Environment> {
+    const settings = await this.settings(db);
+    return new SessionEnvironment(this.pi, ctx, settings, this.database.query, id => this.logging.forTask(id), this.checkout?.tree);
   }
 
   async load(tasks: TaskStore, db: Surreal, ctx: ExtensionContext, target: string | Task, artifacts?: TaskArtifacts, reopen = false) {

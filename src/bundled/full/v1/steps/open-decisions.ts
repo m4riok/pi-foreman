@@ -223,14 +223,21 @@ Review the requirements and the Open Decisions you have recorded. Ask yourself:
     "Carry out the current assignment now. When the work is complete, call foreman_advance.",
   ).register({ key: "full.open-decisions.start", name: "Open Decisions Start", group: "Planning" });
 
-  async enter(ctx: StepContext) { await ctx.controlled().send(this.start); }
-  resume(ctx: StepContext) { ctx.free(); }
+  async enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering Open Decisions");
+    await ctx.controlled().send(this.start);
+  }
+  resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming Open Decisions");
+    ctx.free();
+  }
 
   advance(ctx: ToolContext) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     const issues = questionnaire.scopeIssues();
     if (issues.length) return issues.join("\n");
     ctx.complete();
+    ctx.logging.task.log("Completed Open Decisions");
   }
 
   selection(ctx: Context, original: string[]) {

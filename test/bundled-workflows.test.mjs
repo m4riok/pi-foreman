@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile, unlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile, unlink } from "node:fs/promises";
 import { Catalog } from "../src/engine/catalog.ts";
 import { PackageDirectory } from "../src/engine/discovery.ts";
 import { Database } from "../src/storage/database.ts";
@@ -8,6 +8,7 @@ import { TaskStore } from "../src/storage/tasks.ts";
 import { TaskArtifacts } from "../src/engine/artifacts.ts";
 import { PackageManager } from "../src/engine/packages.ts";
 import { Settings } from "../src/settings.ts";
+import { Logging } from "../src/storage/logging.ts";
 import { Position } from "../src/engine/position.ts";
 import { TaskInspection } from "../src/engine/inspection.ts";
 import { WorkflowExecution } from "../src/engine/execution.ts";
@@ -53,13 +54,18 @@ for (const owner of ["full", "lightweight"]) {
       t.after(() => rm(root, { recursive: true, force: true }));
       const catalog = await PackageDirectory.catalog(root);
       const db = new Database(root);
-      await db.access((conn) => exerciseWorkflow({ root, catalog, db, conn, owner, ...scenario }));
+      const logging = new Logging(root, assert.fail);
+      try {
+        await db.access((conn) => exerciseWorkflow({ root, catalog, db, conn, owner, logging, ...scenario }));
+      } finally {
+        await logging.flush();
+      }
     });
   }
 }
 
 async function exerciseWorkflow({
-  root, catalog, db, conn, owner, mixed = false, decisionConcerns, fileConcerns, fulfillmentFinding, interruptReview = false,
+  root, catalog, db, conn, owner, logging, mixed = false, decisionConcerns, fileConcerns, fulfillmentFinding, interruptReview = false,
 }) {
   const packages = new PackageManager(catalog);
   const selection = new ToolSelection({ pi: {} });
@@ -83,7 +89,8 @@ async function exerciseWorkflow({
     ],
   };
   const env = new SessionEnvironment(
-    { getActiveTools: () => [], getAllTools: () => [] }, { cwd: tree, sessionManager }, settings, db.query, tree,
+    { getActiveTools: () => [], getAllTools: () => [] }, { cwd: tree, sessionManager }, settings, db.query,
+    id => logging.forTask(id), tree,
   );
   const entry = (await store.workflows.all()).get(prefix + "coding");
   const flow = mixed ? entry.workflow.copy("combination") : entry.workflow;
@@ -672,6 +679,19 @@ async function exerciseWorkflow({
   await review();
   await inspection();
   await amendment();
+
+  await logging.flush();
+  const lines = (await readFile(join(root, "logs", "task.log"), "utf8")).trimEnd().split("\n");
+  const prefixText = `[Task ID: ${task.id}] `;
+  const messages = lines.map(line => {
+    assert(line.slice(20).startsWith(prefixText));
+    return line.slice(20 + prefixText.length);
+  });
+  assert.deepEqual(messages.slice(0, 3), ["Entering Discussion", "Completed Discussion", "Entering Architectural user requirements"]);
+  assert.deepEqual(messages.filter(message => message.endsWith(" Implementation")), [
+    "Entering Implementation", "Resuming Implementation", "Completed Implementation", "Entering Implementation",
+  ]);
+  assert.equal(messages.at(-1), "Entering Discussion");
 }
 
 for (const owner of ["full", "lightweight"]) {
@@ -906,6 +926,7 @@ test("archived v1 tasks retain their guidance, artifacts and routing after a pac
   const root = await mkdtemp(join(tmpdir(), "foreman-archives-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const db = new Database(root);
+  const logging = new Logging(root, assert.fail);
   const original = await PackageDirectory.catalog(root);
   const upgraded = new Catalog();
   const tasks = new Map();
@@ -913,7 +934,8 @@ test("archived v1 tasks retain their guidance, artifacts and routing after a pac
     async function discussion(catalog, task) {
       const store = new TaskStore(conn, catalog, "project");
       const { workflow } = (await store.workflows.all()).get(task.workflow);
-      const env = { settings: await Settings.load(conn, catalog), cwd: root, activeTools: [], query: db.query };
+      const env = { settings: await Settings.load(conn, catalog), cwd: root, activeTools: [], query: db.query,
+        logging: id => logging.forTask(id) };
       const artifacts = new TaskArtifacts(catalog, task, db.query);
       const position = new Position({ catalog, task, env, artifacts }, workflow);
       await position.observe("refresh");
@@ -953,4 +975,5 @@ test("archived v1 tasks retain their guidance, artifacts and routing after a pac
       assert.equal(run.destination.step.id, id + "@1/requirements");
     }
   });
+  await logging.flush();
 });

@@ -40,6 +40,7 @@ Call foreman_questionnaire_finish_file with file_id. Append only genuinely new c
   ).register({ key: "lightweight.declarations.followUp", name: "File Examination Follow-Up", group: "Planning" });
 
   async enter(ctx: StepContext) {
+    ctx.logging.task.log("Entering File Examination");
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
     const conversation = ctx.controlled();
     let file = questionnaire.nextFile;
@@ -59,7 +60,10 @@ Call foreman_questionnaire_finish_file with file_id. Append only genuinely new c
     }
   }
 
-  resume(ctx: StepContext) { ctx.free(); }
+  resume(ctx: StepContext) {
+    ctx.logging.task.log("Resuming File Examination");
+    ctx.free();
+  }
 
   advance(ctx: ToolContext) {
     const questionnaire: Questionnaire = ctx.artifacts.get("questionnaire");
@@ -68,6 +72,7 @@ Call foreman_questionnaire_finish_file with file_id. Append only genuinely new c
     const file = questionnaire.nextFile;
     if (file) return file.id + ": finish the examination before advancing";
     ctx.complete();
+    ctx.logging.task.log("Completed File Examination");
   }
 
   status(ctx: Context) {

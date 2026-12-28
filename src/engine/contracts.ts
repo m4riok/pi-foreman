@@ -88,8 +88,14 @@ export interface Conversations {
   isolated(options?: IsolatedOptions): IsolatedConversation;
 }
 
+export interface Logger {
+  log(message: string): void;
+  isDebugOn(): boolean;
+}
+
 /** Read access does not imply an execution or a conversation (e.g. Task View). */
 export interface Context<S = unknown> {
+  readonly logging: { readonly general: Logger; readonly task: Logger };
   readonly task: Readonly<TaskInfo>;
   readonly state: S;
   readonly artifacts: ArtifactAccess;
