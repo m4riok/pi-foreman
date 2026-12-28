@@ -85,7 +85,8 @@ export class Position implements TaskResources {
 
   get mainGuidance() {
     if (!this.step) return "";
-    return [`## Task\n${this.task.title}`, this.task.description, this.guidance()].filter(Boolean).join("\n\n");
+    return [`## Task\n${this.task.title}`, `Task ID: ${this.task.id}`, this.task.description, this.guidance()]
+      .filter(Boolean).join("\n\n");
   }
 
   observe(event: Observation) {

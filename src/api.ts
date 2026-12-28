@@ -1,7 +1,7 @@
 export { Workflow } from "./engine/workflow.ts";
 export { TaskType, Initializer, Phase, Step } from "./engine/contributors.ts";
 export type { Package, Release, Registration, TaskData, PhaseEnd, PhaseResult } from "./engine/contributors.ts";
-export { Prompt, TextPrompt } from "./engine/prompts.ts";
+export { Prompt, PromptScope, TextPrompt } from "./engine/prompts.ts";
 export { ModelTool, ArtifactTool, OwnerAction } from "./engine/commands.ts";
 export type { Reply, ToolScope } from "./engine/commands.ts";
 export { Artifact } from "./engine/artifact.ts";

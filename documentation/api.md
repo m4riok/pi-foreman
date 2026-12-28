@@ -413,6 +413,8 @@ interface TaskInfo {
 | `render(prompt: Prompt): string` | Render registered instructions, the user's override if present and dynamic content. |
 | `logging.general`, `logging.task` | General and task-bound [loggers](#logging). |
 
+When Foreman sends step guidance to the foreground conversation, it includes the task title, `Task ID: <uuid>` and description. The model can use that ID with `foreman_inspect_task` to discover exposed artifacts. In package code, use `ctx.task.id` directly.
+
 For example, `ctx.task.position` is `[phaseId, occurrenceId]` during a step, `[phaseId]` at a phase boundary and `[]` outside the workflow. Two uses of the same step have different occurrence IDs.
 
 ### ToolContext and StepContext
@@ -794,6 +796,25 @@ Set dynamic content before sending a registered prompt. For example, inside a st
 this.followUp.dynamic = JSON.stringify(pending);
 await ctx.controlled().send(this.followUp);
 ```
+
+### Standalone tests with PromptScope
+
+Use `PromptScope` to construct steps with real registered prompts in tests without starting Pi. For example, to test the [Prototype Check step](../README.md#write-the-step) from a test file in your package root:
+
+```ts
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Prompt, PromptScope } from "@m4riok/pi-foreman";
+import { PrototypeCheck } from "./steps/prototype-check.ts";
+
+test("Prototype Check registers its guidance", () => {
+  const scope = new PromptScope("test");
+  const step = scope.build(() => new PrototypeCheck());
+  assert.equal(Prompt.address(step.guidance).key, "prototype.check");
+});
+```
+
+`build<T>(construct: () => T): T` runs the callback in the scope and returns its result. You can also wrap `pkg.register(api)` if your test registration object constructs the contributors. Each scope keeps its own `entries` map and rejects duplicate keys. If a module creates prompts at import time, use `await scope.build(() => import("./index.ts"))` so registration runs inside the scope.
 
 ## Settings
 

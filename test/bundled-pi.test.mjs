@@ -901,7 +901,11 @@ test("Finish discussion starts Requirements; codemode records owner evidence bef
     const { getCurrentSystemPrompt } = await import("@earendil-works/pi-ai");
     const requirements = trace[2].messages;
     const decisions = trace[3].messages;
+    const taskHeader = `## Task\nExample\n\nTask ID: ${start.task.id}\n\nPlanning`;
+    assert(requirements.some(({ content }) => typeof content === "string"
+      ? content.includes(taskHeader) : content.some(part => part.type === "text" && part.text.includes(taskHeader))));
     assert(getCurrentSystemPrompt(decisions).includes(start.system));
+    assert(!getCurrentSystemPrompt(decisions).includes(start.task.id));
     assert.deepEqual(decisions.slice(0, requirements.length), requirements);
     assert.equal(scope.context.artifacts.get("questionnaire").book.requirements[0].id, "R001");
     await host.disable(ctx);

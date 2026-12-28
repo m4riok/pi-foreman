@@ -6,11 +6,24 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Prompt, Step } from "@m4riok/pi-foreman";
+import { Prompt, PromptScope, Step, TextPrompt } from "@m4riok/pi-foreman";
 import { PackageDirectory } from "../src/engine/discovery.ts";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("../", import.meta.url));
+
+test("standalone step tests can register and validate real prompts through the public API", () => {
+  class Review extends Step {
+    guidance = new TextPrompt("Review the changes.").register({ key: "sample.review", name: "Review", group: "Test" });
+  }
+
+  const scope = new PromptScope("standalone");
+  const step = scope.build(() => new Review());
+  assert.equal(Prompt.address(step.guidance).scope, "standalone");
+  assert.equal(scope.entries.get("sample.review"), step.guidance);
+  assert.throws(() => scope.build(() => new Review()), /Duplicate prompt key/);
+  assert.throws(() => new Review(), /Define and register prompts/);
+});
 
 test("a linked TypeScript checkout sees the public API, local dependencies and host prompt scopes across reloads", async t => {
   const home = await mkdtemp(join(tmpdir(), "foreman-contribution-"));
