@@ -27,7 +27,7 @@ export class Cli {
       await sources.remove(source);
       console.log(`Removed ${spec}. Reload Pi to refresh Packages.`);
     } else {
-      throw new Error("Usage: foreman install <source> | upgrade [source] | remove <source>\nSource: npm:package-name or git:host/owner/repository");
+      throw new Error("Usage: foreman install <source> | upgrade [source] | remove <source>\nSource: npm:package-name, git:host/owner/repository or git:user@host:owner/repository.git");
     }
   }
 

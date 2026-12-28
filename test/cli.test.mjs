@@ -145,6 +145,23 @@ test("npm and Git acquisition stops at discovery; targeted and bulk updates leav
   assert((await PackageDirectory.catalog(home)).packages.has("manual"));
 });
 
+test("SSH acquisition preserves the Git remote for upgrades", async t => {
+  const { home, repo, env, cli, commit } = await fixture(t);
+  const remote = "git@gitlab.example:team/private.git";
+  const spec = `git:${remote}`;
+  env.GIT_CONFIG_VALUE_0 = remote;
+  await writeFile(join(repo, "index.ts"), 'export default { id: "private", version: 1 };');
+  await commit();
+  await cli("install", spec);
+  const source = (await PackageSources.load(home)).get(spec);
+  const origin = await run("git", ["config", "--get", "remote.origin.url"], { cwd: source.directory, env });
+  assert.equal(origin.stdout.trim(), remote);
+  await writeFile(join(repo, "index.ts"), 'export default { id: "private", version: 2 };');
+  await commit();
+  await cli("upgrade", spec);
+  assert.equal((await PackageDirectory.catalog(home)).packages.get("private").version, 2);
+});
+
 test("remove refuses an installed source until Foreman uninstalls it, without loading contributions", async t => {
   const { home, repo, cli, commit } = await fixture(t);
   await writeFile(join(repo, "index.ts"), `

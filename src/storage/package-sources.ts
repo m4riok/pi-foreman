@@ -12,7 +12,7 @@ export class PackageSource {
   constructor(home: string, spec: string) {
     if (/^npm:(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(spec)) this.kind = "npm";
     else if (/^git:[^\s/]+\/.+/.test(spec)) this.kind = "git";
-    else throw new Error("Expected npm:package-name or git:host/owner/repository");
+    else throw new Error("Expected npm:package-name, git:host/owner/repository or git:user@host:owner/repository.git");
     this.spec = spec;
     this.name = spec.slice(4);
     this.directory = join(home, "packages", encodeURIComponent(spec));

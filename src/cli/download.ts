@@ -13,7 +13,10 @@ export class Download {
   async install() {
     const { directory, kind, name } = this.source;
     await mkdir(directory, { recursive: true });
-    if (kind === "git") await this.run("git", ["clone", `https://${name}`, "."]);
+    if (kind === "git") {
+      const remote = /^[^@/:\s]+@[^/:\s]+:/.test(name) ? name : `https://${name}`;
+      await this.run("git", ["clone", remote, "."]);
+    }
     await this.dependencies();
   }
 
