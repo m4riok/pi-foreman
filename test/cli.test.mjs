@@ -63,7 +63,9 @@ async function registry(t, user, env) {
     const { name, version } = manifest;
     await writeFile(join(project, "package.json"), JSON.stringify(manifest));
     await writeFile(join(project, "index.ts"), entry);
-    const { stdout } = await run("npm", ["pack", "--silent", "--ignore-scripts", "--pack-destination", user],
+    const args = ["pack", "--silent", "--ignore-scripts", "--pack-destination", user];
+    const windows = process.platform === "win32";
+    const { stdout } = await run(windows ? "cmd.exe" : "npm", windows ? ["/d", "/c", "npm.cmd", ...args] : args,
       { cwd: project, env });
     const tarball = stdout.trim();
     routes.set(`/${tarball}`, await readFile(join(user, tarball)));
