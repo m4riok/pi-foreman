@@ -35,7 +35,7 @@ export class PackageDirectory {
   static async catalog(home: string) {
     const loader = createJiti(import.meta.url, {
       moduleCache: false,
-      virtualModules: { "pi-foreman": api },
+      virtualModules: { "@m4riok/pi-foreman": api },
     });
     const bundled = fileURLToPath(new URL("../bundled/", import.meta.url));
     const catalog = new Catalog();

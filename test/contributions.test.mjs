@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Prompt, Step } from "pi-foreman";
+import { Prompt, Step } from "@m4riok/pi-foreman";
 import { PackageDirectory } from "../src/engine/discovery.ts";
 
 const run = promisify(execFile);
@@ -16,8 +16,8 @@ test("a linked TypeScript checkout sees the public API, local dependencies and h
   const home = await mkdtemp(join(tmpdir(), "foreman-contribution-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const repo = join(home, "my-steps");
-  await mkdir(join(repo, "node_modules"), { recursive: true });
-  await symlink(root, join(repo, "node_modules", "pi-foreman"), "junction");
+  await mkdir(join(repo, "node_modules", "@m4riok"), { recursive: true });
+  await symlink(root, join(repo, "node_modules", "@m4riok/pi-foreman"), "junction");
   await mkdir(join(home, "contributions"));
   await symlink(repo, join(home, "contributions", "linked"), "junction");
   await writeFile(join(repo, "package.json"), JSON.stringify({ type: "module" }));
@@ -27,7 +27,7 @@ test("a linked TypeScript checkout sees the public API, local dependencies and h
   await writeFile(join(helper, "index.js"), 'exports.name = "My Step";');
   await writeFile(join(helper, "index.d.ts"), 'export declare const name: string;');
   await writeFile(join(repo, "step.ts"), `
-    import { Step, TextPrompt, type StepContext } from "pi-foreman";
+    import { Step, TextPrompt, type StepContext } from "@m4riok/pi-foreman";
     import { name } from "my-helper";
     export class MyStep extends Step {
       name = name;
@@ -38,11 +38,11 @@ test("a linked TypeScript checkout sees the public API, local dependencies and h
     }`);
   await writeFile(join(repo, "v1.ts"), `
     import { MyStep } from "./step.ts";
-    import type { Release } from "pi-foreman";
+    import type { Release } from "@m4riok/pi-foreman";
     export default {version: 1, register(api) { api.step("sample@1/check", MyStep); }} satisfies Release;`);
   const source = `
     import { MyStep } from "./step.ts";
-    import type { Package } from "pi-foreman";
+    import type { Package } from "@m4riok/pi-foreman";
     export default {
       id: "sample", name: "Sample", description: "Example", version: 2,
       archives: [() => import("./v1.ts")],

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Step } from "pi-foreman";
+import { Step } from "@m4riok/pi-foreman";
 import { PackageDirectory } from "../src/engine/discovery.ts";
 import { PackageManager } from "../src/engine/packages.ts";
 import { Database } from "../src/storage/database.ts";
@@ -76,12 +76,12 @@ async function registry(t, user, env) {
 }
 
 const manifest = {
-  type: "module", peerDependencies: { "pi-foreman": "*" }, devDependencies: { "not-for-production": "1.0.0" },
+  type: "module", peerDependencies: { "@m4riok/pi-foreman": "*" }, devDependencies: { "not-for-production": "1.0.0" },
   dependencies: { "sample-helper": "1.0.0" },
 };
 
 function contribution(id, name) {
-  return `import { Step, TextPrompt } from "pi-foreman";
+  return `import { Step, TextPrompt } from "@m4riok/pi-foreman";
     import { label } from "sample-helper";
     class Check extends Step {
       name = label;
@@ -118,7 +118,7 @@ test("npm and Git acquisition stops at discovery; targeted and bulk updates leav
   const sources = await PackageSources.load(home);
   assert.deepEqual(sources.entries.map(item => item.spec), [npmSource, gitSource]);
   for (const source of sources.entries) {
-    for (const name of ["pi-foreman", "not-for-production"]) {
+    for (const name of ["@m4riok/pi-foreman", "not-for-production"]) {
       await assert.rejects(access(join(source.directory, "node_modules", name)), { code: "ENOENT" });
     }
   }
@@ -146,7 +146,7 @@ test("npm and Git acquisition stops at discovery; targeted and bulk updates leav
 test("remove refuses an installed source until Foreman uninstalls it, without loading contributions", async t => {
   const { home, repo, cli, commit } = await fixture(t);
   await writeFile(join(repo, "index.ts"), `
-    import { TaskType, Phase, Step } from "pi-foreman";
+    import { TaskType, Phase, Step } from "@m4riok/pi-foreman";
     class Private extends TaskType { name = "Private"; phases = ["planning"]; }
     class Planning extends Phase { name = "Planning"; }
     class Discuss extends Step { name = "Discuss"; }

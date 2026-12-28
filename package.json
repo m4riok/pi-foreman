@@ -1,8 +1,7 @@
 {
-  "name": "pi-foreman",
-  "version": "0.0.0",
-  "private": true,
-  "description": "A Pi coding agent workflow extension for structured planning, architectural approval, and scope-bound implementation",
+  "name": "@m4riok/pi-foreman",
+  "version": "0.1.0",
+  "description": "A workflow engine for Pi that lets you build custom workflows with rules enforced by code, not prompts.",
   "keywords": [
     "pi-package",
     "planning",
@@ -15,9 +14,15 @@
     "type": "git",
     "url": "git+https://github.com/m4riok/pi-foreman.git"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "index.ts",
-    "src/"
+    "src/",
+    "documentation/api.md",
+    "assets/",
+    "pi-foreman.png"
   ],
   "engines": {
     "node": ">=22.19"
@@ -25,7 +30,8 @@
   "pi": {
     "extensions": [
       "./index.ts"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/m4riok/pi-foreman/main/pi-foreman.png"
   },
   "scripts": {
     "check": "tsc --noEmit",
