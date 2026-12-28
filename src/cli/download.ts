@@ -1,7 +1,8 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { access, mkdir } from "node:fs/promises";
+import { access, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type { PackageSource } from "../storage/package-sources.ts";
 
 /** Each download has its own checkout or npm prefix and its own dependencies. */
@@ -13,15 +14,29 @@ export class Download {
   async install() {
     const { directory, kind, name } = this.source;
     await mkdir(directory, { recursive: true });
-    if (kind === "git") {
-      const remote = /^[^@/:\s]+@[^/:\s]+:/.test(name) ? name : `https://${name}`;
+    if (kind === "npm") return this.dependencies();
+    if ((await readdir(directory)).length) throw new Error(`Git installation directory is not empty: ${directory}`);
+    const remote = /^[^@/:\s]+@[^/:\s]+:/.test(name) ? name : `https://${name}`;
+    try {
       await this.run("git", ["clone", remote, "."]);
+      await this.dependencies();
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true });
+      throw error;
     }
-    await this.dependencies();
   }
 
   async upgrade() {
-    if (this.source.kind === "git") await this.run("git", ["pull"]);
+    if (this.source.kind === "git") {
+      await this.run("git", ["fetch", "origin"]);
+      const { stdout } = await promisify(execFile)("git", ["rev-parse", "HEAD", "@{upstream}"],
+        { cwd: this.source.directory });
+      const [head, upstream] = stdout.trim().split(/\r?\n/);
+      if (head !== upstream) {
+        await this.run("git", ["reset", "--hard", upstream]);
+        await this.run("git", ["clean", "-fdx"]);
+      }
+    }
     await this.dependencies();
   }
 

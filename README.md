@@ -215,7 +215,9 @@ foreman upgrade git:gitlab.com/team/workflows
 foreman upgrade
 ```
 
-The first two commands update one source. The last updates all CLI-managed sources. The CLI fetches the latest npm package or pulls the Git checkout. Reload Pi to pick up the changes. Code changes within the same Foreman release take effect on reload. If the author supplied a newer Foreman release, choose **Upgrade** in **Packages** to run its migrations and install it. Existing tasks use the archived implementations of the versions they were created with.
+The first two commands update one source. The last updates all CLI-managed sources. For npm packages, the CLI downloads the latest release. For Git packages, it fetches the tracked upstream branch. If the commit has changed, Foreman resets the managed checkout to that commit, **discarding local edits and removing untracked and ignored files** before reinstalling dependencies. Use a separate checkout for development.
+
+Reload Pi to pick up the changes. Code changes within the same Foreman release take effect on reload. If the author supplied a newer Foreman release, choose **Upgrade** in **Packages** to run its migrations and install it. Existing tasks use the archived implementations of the versions they were created with.
 
 ### Remove a package
 

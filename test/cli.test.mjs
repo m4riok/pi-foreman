@@ -12,7 +12,7 @@ import { Step } from "@m4riok/pi-foreman";
 import { PackageDirectory } from "../src/engine/discovery.ts";
 import { PackageManager } from "../src/engine/packages.ts";
 import { Database } from "../src/storage/database.ts";
-import { PackageSources } from "../src/storage/package-sources.ts";
+import { PackageSource, PackageSources } from "../src/storage/package-sources.ts";
 import { TaskStore } from "../src/storage/tasks.ts";
 
 const run = promisify(execFile);
@@ -143,6 +143,57 @@ test("npm and Git acquisition stops at discovery; targeted and bulk updates leav
   await assert.rejects(access(sources.get(npmSource).directory), { code: "ENOENT" });
   assert.deepEqual((await PackageSources.load(home)).entries.map(item => item.spec), [gitSource]);
   assert((await PackageDirectory.catalog(home)).packages.has("manual"));
+});
+
+test("failed Git installs remove the checkout and leave the source available for retry", async t => {
+  const { home, repo, env, cli, commit } = await fixture(t);
+  const { directory } = new PackageSource(home, gitSource);
+  const original = env.GIT_CONFIG_KEY_0;
+  env.GIT_CONFIG_KEY_0 = `url.${join(repo, "missing")}.insteadOf`;
+  await assert.rejects(cli("install", gitSource), /git failed/);
+  await assert.rejects(access(directory), { code: "ENOENT" });
+
+  env.GIT_CONFIG_KEY_0 = original;
+  await writeFile(join(repo, "README.md"), "No entry point yet");
+  await commit();
+  await assert.rejects(cli("install", gitSource), /index\.ts/);
+  await assert.rejects(access(directory), { code: "ENOENT" });
+  assert.equal((await PackageSources.load(home)).entries.length, 0);
+
+  await writeFile(join(repo, "index.ts"), 'export default { id: "private", version: 1 };');
+  await commit();
+  await cli("install", gitSource);
+  await access(join(directory, "index.ts"));
+});
+
+test("Git upgrades replace a modified lockfile and clean ignored and untracked files only on a new commit", async t => {
+  const { home, repo, cli, commit } = await fixture(t);
+  const { directory } = new PackageSource(home, gitSource);
+  const lock = join(directory, "package-lock.json");
+  const ignored = join(directory, "generated");
+  const untracked = join(directory, "local.txt");
+  const release = async version => {
+    const pkg = { name: "private", version };
+    await writeFile(join(repo, "package.json"), JSON.stringify(pkg));
+    await writeFile(join(repo, "package-lock.json"), JSON.stringify({ ...pkg, lockfileVersion: 3, packages: { "": pkg } }));
+    await commit();
+  };
+  await writeFile(join(repo, ".gitignore"), "generated\n");
+  await writeFile(join(repo, "index.ts"), 'export default { id: "private", version: 1 };');
+  await release("1.0.0");
+  await cli("install", gitSource);
+  await writeFile(ignored, "generated");
+  await writeFile(untracked, "local");
+  await cli("upgrade", gitSource);
+  await access(ignored);
+  await access(untracked);
+
+  await writeFile(lock, "{}\n");
+  await release("2.0.0");
+  await cli("upgrade", gitSource);
+  assert.equal(JSON.parse(await readFile(lock, "utf8")).version, "2.0.0");
+  await assert.rejects(access(ignored), { code: "ENOENT" });
+  await assert.rejects(access(untracked), { code: "ENOENT" });
 });
 
 test("SSH acquisition preserves the Git remote for upgrades", async t => {
