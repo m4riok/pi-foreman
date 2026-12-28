@@ -29,6 +29,7 @@ class Palette extends Popup<string | undefined> {
     this.controls = [
       { label: "Create Task", value: "create", enabled: !active },
       { label: "Resume Task", value: "resume", enabled: resumable },
+      { label: "Browse Tasks", value: "browse", enabled: true },
       { label: "View Current Task", value: "view", enabled: !!active },
       { label: "Exit Task", value: "exit", enabled: !!active },
       { label: "Mark Task Complete", value: "complete", enabled: !!active?.task.finished },
@@ -92,24 +93,31 @@ export class CommandPalette {
 
   async open(ctx: ExtensionContext) {
     const navigator = new TaskNavigator(this.session);
-    const active = await this.session.refresh(ctx);
-    const inventory = active ? undefined : await navigator.inventory(ctx);
-    const command = await new Palette(active, !!inventory?.resumable, this.session).show(ctx.ui);
-    if (command === "create") return this.create(ctx);
-    if (command === "resume" && inventory) return navigator.resume(ctx, inventory);
-    if (!active || !command) return;
-    const { task } = active;
-    switch (command) {
-      case "pause-automation": return this.session.pauseAutomation();
-      case "resume-automation": return this.session.resumeAutomation();
-      case "view": return navigator.inspect(ctx, task.id);
-      case "exit": return this.session.disable(ctx);
-      case "complete": return this.session.maintainTask(ctx, task.id, "COMPLETE");
-      case "abandon":
-        if (await Confirmation.task(task.title, "abandon").show(ctx.ui)) await this.session.maintainTask(ctx, task.id, "ABANDONED");
-        return;
-      case "decision": return this.session.inspect(ctx, active);
-      default: await this.session.owner(ctx, command.slice("owner:".length));
+    for (;;) {
+      const active = await this.session.refresh(ctx);
+      const inventory = active ? undefined : await navigator.inventory(ctx);
+      const command = await new Palette(active, !!inventory?.resumable, this.session).show(ctx.ui);
+      if (command === "browse") {
+        await navigator.open(ctx);
+        continue;
+      }
+      if (command === "create") return this.create(ctx);
+      if (command === "resume" && inventory) return navigator.resume(ctx, inventory);
+      if (!active || !command) return;
+      const { task } = active;
+      switch (command) {
+        case "pause-automation": return this.session.pauseAutomation();
+        case "resume-automation": return this.session.resumeAutomation();
+        case "view": return navigator.inspect(ctx, task.id);
+        case "exit": return this.session.disable(ctx);
+        case "complete": return this.session.maintainTask(ctx, task.id, "COMPLETE");
+        case "abandon":
+          if (await Confirmation.task(task.title, "abandon").show(ctx.ui)) await this.session.maintainTask(ctx, task.id, "ABANDONED");
+          return;
+        case "decision": return this.session.inspect(ctx, active);
+        default: await this.session.owner(ctx, command.slice("owner:".length));
+      }
+      return;
     }
   }
 

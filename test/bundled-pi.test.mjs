@@ -176,6 +176,32 @@ function settingsDialogs(screens) {
   };
 }
 
+test("Browse Tasks returns to the command palette with or without an active task", async t => {
+  const down = "\x1b[B", enter = "\r", escape = "\x1b";
+  const screens = [
+    [/Resume Task.*Browse Tasks.*View Current Task/s, down, enter],
+    [/Foreman  ›  Tasks/, escape], [/Command palette.*No active task/s, escape],
+  ];
+  const { session, host, catalog, ctx } = await offlinePi(t, [], { uiContext: settingsDialogs(screens) });
+  try {
+    await session.prompt("/foreman");
+    assert.equal(screens.length, 0);
+    await host.workspace.storage(db => host.workspace.packages.install(db, catalog.packages.get("full")));
+    await host.workspace.workflows(store => store.activate("full@1/coding", true));
+    const active = await host.start(ctx, "full@1/coding", "Example", "");
+    screens.push(
+      [/Command palette.*Browse Tasks/s, enter], [/Foreman  ›  Tasks.*Example/s, escape],
+      [/Command palette.*View Current Task/s, escape],
+    );
+    await session.prompt("/foreman");
+    assert.equal(screens.length, 0);
+    assert.equal(host.selection.id, active.task.id);
+  } finally {
+    host.disconnect();
+    session.dispose();
+  }
+});
+
 test("Settings edits static prompts by owner and group, preserves dynamic text and resets overrides", async t => {
   const { Settings } = await import("../src/settings.ts");
   const down = "\x1b[B", enter = "\r", escape = "\x1b";
