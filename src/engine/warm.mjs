@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { workerData } from "node:worker_threads";
 import { createJiti } from "jiti";
@@ -10,7 +10,8 @@ const jiti = createJiti(import.meta.url, { moduleCache: false });
 function warm(filename) {
   if (!/\.(?:[mc]?ts|tsx)$/.test(filename) || /\.d\.[mc]?ts$/.test(filename)) return;
   try {
-    jiti.transform({ filename, source: readFileSync(filename, "utf8"), ts: true, async: true });
+    // jiti hashes the slash-normalized filename used by its import resolver.
+    jiti.transform({ filename: filename.replaceAll(sep, "/"), source: readFileSync(filename, "utf8"), ts: true, async: true });
   } catch {
     // Unused files need not compile. Actual imports report errors on the main thread.
   }

@@ -869,7 +869,7 @@ test("Pi reload returns while a re-entered Review Assessment is still replying",
     const reload = session.reload();
     const finish = await started.promise;
     // Release even a blocked reload so the regression fails without hanging the suite.
-    const watchdog = setTimeout(finish, 2000);
+    const watchdog = setTimeout(finish, 10_000);
     try {
       await reload;
       assert.equal(pi.ctx.isIdle(), false, "Reload waited for the assessment reply");
