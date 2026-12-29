@@ -3,7 +3,7 @@ import type { Task } from "./task.ts";
 import type { TaskArtifacts } from "./artifacts.ts";
 import type { Catalog, Definition } from "./catalog.ts";
 import { ContributorContext, type Environment, type TaskResources } from "./context.ts";
-import type { Phase, Step, TaskType } from "./contributors.ts";
+import { Step, type Phase, type TargetContribution, type TaskType } from "./contributors.ts";
 import type { Interaction, IsolatedOptions, ModelChoice, Observation, StepEntry } from "./contracts.ts";
 import type { Workflow } from "./workflow.ts";
 
@@ -19,6 +19,8 @@ export class Position implements TaskResources {
   readonly entry?: StepEntry;
   readonly model?: ModelChoice;
   readonly toolChanges = new Map<string, boolean>();
+  readonly phaseContributions: TargetContribution[] = [];
+  readonly stepContributions: TargetContribution[] = [];
   readonly context: ContributorContext;
   readonly phaseContext?: ContributorContext;
   readonly typeContext: ContributorContext;
@@ -42,6 +44,15 @@ export class Position implements TaskResources {
       for (const [name, on] of Object.entries(this.entry.toolOverrides ?? {})) this.toolChanges.set(name, on);
       for (const name of workflow.tools ?? []) this.toolChanges.set(name, true);
       for (const name of section?.tools ?? []) this.toolChanges.set(name, true);
+    }
+    if (this.phase) {
+      for (const { value } of catalog.providers(workflow)) {
+        if (!(value instanceof Step) || !value.contributions) continue;
+        const forPhase = value.contributions.phases?.[this.phase.id];
+        const forStep = this.step && value.contributions.steps?.[this.step.id];
+        if (forPhase) this.phaseContributions.push(forPhase);
+        if (forStep) this.stepContributions.push(forStep);
+      }
     }
     this.typeContext = new ContributorContext(this, this.type);
     if (this.phase) this.phaseContext = new ContributorContext(this, this.phase, phase);
@@ -74,12 +85,21 @@ export class Position implements TaskResources {
 
   guidance({ phase_guidance = true, step_guidance = true }: IsolatedOptions = {}) {
     if (!this.step) return "";
-    const phase = this.phase!.value;
-    const step = this.step.value;
     const parts: string[] = [];
-    if (phase_guidance && phase.guidance) parts.push(`## Phase guidance\n${this.context.render(phase.guidance)}`);
-    if (phase_guidance && this.task.repeating) parts.push(`## Repeat guidance\n${this.context.render(phase.repeatPrompt!)}`);
-    if (step_guidance && step.guidance) parts.push(`## Step guidance\n${this.context.render(step.guidance)}`);
+    const append = (heading: string, sources: TargetContribution[], field: "guidance" | "repeatPrompt") => {
+      const prompts = sources.flatMap(source => source[field] ? [this.context.render(source[field])] : []);
+      if (prompts.length) parts.push(`## ${heading}\n${prompts.join("\n\n")}`);
+    };
+    if (phase_guidance) {
+      const sources = [this.phase!.value, ...this.phaseContributions];
+      append("Phase guidance", sources, "guidance");
+      if (this.task.repeating) append("Repeat guidance", sources, "repeatPrompt");
+    }
+    if (step_guidance) {
+      const sources = [this.step.value, ...this.stepContributions];
+      append("Step guidance", sources, "guidance");
+      if (this.task.repeating) append("Step repeat guidance", sources, "repeatPrompt");
+    }
     return parts.join("\n\n");
   }
 
@@ -100,7 +120,6 @@ export class Position implements TaskResources {
   }
 
   tools(selection: "enabled" | "declared" = "enabled") {
-    const usage = { ...this.phase?.value.usage, ...this.step?.value.usage };
-    return new Map([...Object.entries(this.step?.value.tools ?? {}), ...this.artifacts.tools(usage, selection)]);
+    return new Map([...Object.entries(this.step?.value.tools ?? {}), ...this.artifacts.tools(this.context.usage, selection)]);
   }
 }

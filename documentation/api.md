@@ -328,6 +328,67 @@ decision?(ctx: Context<S>): Interaction | undefined;
 
 On entry, Foreman calls `observe(ctx, "entry")` before `enter`. On resumption it calls `observe(ctx, "refresh")` before `resume`. Returning from either lifecycle method leaves the task at its current position unless your code requested a transition.
 
+### Step guidance and repeat guidance
+
+A step can declare two optional [registered prompts](#prompts). `guidance` applies on ordinary and repeat entries. `repeatPrompt` adds instructions only when `ctx.repeating` is true, for example after `ctx.routeTo!("research@1/discuss", true)`. Unlike a phase, a step has no default repeat prompt.
+
+```ts
+readonly guidance = new TextPrompt("Agree on the research question with the owner.")
+  .register({ key: "research.discuss.guidance", name: "Question Guidance", group: "Research" });
+
+readonly repeatPrompt = new TextPrompt("Start with the existing question and identify what needs to change.")
+  .register({ key: "research.discuss.repeat", name: "Question Repeat Instructions", group: "Research" });
+```
+
+Foreman delivers these as conversation guidance. They do not start a model run, change what `enter` or `resume` does, or modify assignments passed to `send()`.
+
+### Contributing to phases and steps
+
+A review step can give another package's Implementation step access to its report and tell the model how to use it. The receiving package need not know about the review step. Declare `readonly contributions` on the **contributing step**. Its optional `phases` and `steps` maps are keyed by **registration ID**, not by routing ID or occurrence UUID. Full uses `full@1/implementation` for both a phase and a step; the two maps address them independently.
+
+For example, suppose your review step already [declares](#phase-and-step-declarations) an artifact named `quality-report`. Import `TextPrompt` and `type StepContributions` from `@m4riok/pi-foreman` and add this field to that step:
+
+```ts
+readonly contributions = {
+  phases: {
+    "full@1/implementation": {
+      repeatPrompt: new TextPrompt("Revisit the quality findings agreed upon with the owner.")
+        .register({ key: "quality.full.phase.repeat", name: "Implementation Phase Repeat", group: "Full" }),
+    },
+  },
+  steps: {
+    "full@1/implementation": {
+      guidance: new TextPrompt("Consult the quality report when available.")
+        .register({ key: "quality.full.guidance", name: "Implementation Guidance", group: "Full" }),
+      repeatPrompt: new TextPrompt("Check the revised implementation against the agreed findings.")
+        .register({ key: "quality.full.repeat", name: "Implementation Repeat", group: "Full" }),
+      usage: { "quality-report": { scopes: ["READ"] } },
+    },
+    "lightweight@1/implementation": {
+      guidance: new TextPrompt("Consult the quality report when available.")
+        .register({ key: "quality.lightweight.guidance", name: "Implementation Guidance", group: "Lightweight" }),
+      usage: { "quality-report": { scopes: ["READ"] } },
+    },
+  },
+} satisfies StepContributions;
+```
+
+Foreman resolves contributions from the steps in the composed workflow. Installing the contributor's package alone has no effect on other workflows. The contributor can come **after** its targets. Each contributing registration supplies its declarations once, in workflow order, and every matching occurrence receives them. A missing target is silently ignored. In a Lightweight-only workflow, only the Lightweight entry above applies.
+
+Each map entry is a `TargetContribution` with three optional fields:
+
+| Field | Effect |
+| --- | --- |
+| `guidance?: Prompt` | Append instructions after the target's ordinary guidance. |
+| `repeatPrompt?: Prompt` | Append instructions after the target's repeat guidance in repeat mode. This works even if the step has no repeat prompt of its own. |
+| `usage?: Usage` | Grant access through `ctx.artifacts` and expose the artifact's enabled tools in the specified scopes. This does not declare or replace the artifact. |
+
+Foreman assembles phase guidance, phase repeat guidance, step guidance and step repeat guidance in that order, omitting repeat sections outside repeat mode. Each section includes its contributions even when the target supplies no text. The [isolated conversation options](#conversations) `phase_guidance` and `step_guidance` apply to the corresponding contributions too.
+
+At each target, contributed scopes for the same artifact add to existing scopes. As with ordinary [artifact usage](#retrieving-artifacts-across-packages), a step's own usage entry replaces the inherited phase entry for that ID before step contributions are added. Tool availability still applies.
+
+Register contributed prompts in the contributing package. Users edit them under that package in **Prompts**, not under the target package. For an existing installation, enroll new keys through a [package upgrade](#installation-and-releases); reloading code alone does not enroll them.
+
 ### Who decides when to advance?
 
 - **Your code:** Call `ctx.complete()` once your checks pass. With the default `advancement = "automatic"`, Foreman proceeds to the next step or phase boundary. Set `readonly advancement = "manual"` to require the owner's **Advance** after completion.

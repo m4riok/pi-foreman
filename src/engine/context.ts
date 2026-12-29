@@ -4,6 +4,7 @@ import type { ArtifactAccess, Usage } from "./artifact.ts";
 import type { Query, TaskArtifacts } from "./artifacts.ts";
 import type { Catalog, Provider } from "./catalog.ts";
 import type { Context, Conversations, Interaction, IsolatedOptions, StepContext, ToolContext } from "./contracts.ts";
+import type { TargetContribution } from "./contributors.ts";
 import type { Prompt } from "./prompts.ts";
 
 export interface Environment {
@@ -23,6 +24,8 @@ export interface TaskResources {
   task: Task;
   artifacts: TaskArtifacts;
   env: Environment;
+  phaseContributions?: readonly TargetContribution[];
+  stepContributions?: readonly TargetContribution[];
 }
 
 export class ContributorContext implements Context {
@@ -30,6 +33,7 @@ export class ContributorContext implements Context {
   readonly phase?: string;
   readonly step?: string;
   readonly artifacts: ArtifactAccess;
+  readonly usage: Usage;
   readonly state: unknown;
   readonly settings;
   readonly logging;
@@ -39,17 +43,31 @@ export class ContributorContext implements Context {
   constructor(resources: TaskResources, provider: Provider, phase?: string, step?: string) {
     const { task, env, catalog, artifacts } = resources;
     const parent = phase ? catalog.phases.get(phase) : undefined;
-    const usage: Usage = { ...parent?.value.usage };
-    if ("usage" in provider.value) Object.assign(usage, provider.value.usage);
+    this.usage = { ...parent?.value.usage };
+    if (parent) this.extendUsage(resources.phaseContributions);
+    if (step && "usage" in provider.value) {
+      Object.assign(this.usage, provider.value.usage);
+      this.extendUsage(resources.stepContributions);
+    }
     this.resources = resources;
     this.phase = phase;
     this.step = step;
     this.state = task.data[provider.owner];
     this.logging = env.logging(task.id);
-    this.artifacts = artifacts.access(usage);
+    this.artifacts = artifacts.access(this.usage);
     this.settings = env.settings.values(provider);
     this.typeSettings = env.settings.values(catalog.types.get(task.type));
     this.phaseSettings = env.settings.values(parent);
+  }
+
+  private extendUsage(contributions: readonly TargetContribution[] = []) {
+    for (const { usage } of contributions) {
+      for (const [id, grant] of Object.entries(usage ?? {})) {
+        const current = this.usage[id];
+        if (!current || !grant.scopes) this.usage[id] = grant;
+        else if (current.scopes) this.usage[id] = { scopes: [...new Set([...current.scopes, ...grant.scopes])] };
+      }
+    }
   }
 
   get task() { return this.resources.task.info; }

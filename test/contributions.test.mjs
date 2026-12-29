@@ -6,7 +6,15 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Prompt, PromptScope, Step, TextPrompt } from "@m4riok/pi-foreman";
+import { Artifact, ArtifactTool, Phase, Prompt, PromptScope, Step, TaskType, TextPrompt, Workflow } from "@m4riok/pi-foreman";
+import { TaskArtifacts } from "../src/engine/artifacts.ts";
+import { Catalog } from "../src/engine/catalog.ts";
+import { WorkflowExecution } from "../src/engine/execution.ts";
+import { PackageManager } from "../src/engine/packages.ts";
+import { Position } from "../src/engine/position.ts";
+import { Task } from "../src/engine/task.ts";
+import { Settings } from "../src/settings.ts";
+import { Database } from "../src/storage/database.ts";
 import { PackageDirectory } from "../src/engine/discovery.ts";
 
 const run = promisify(execFile);
@@ -23,6 +31,141 @@ test("standalone step tests can register and validate real prompts through the p
   assert.equal(scope.entries.get("sample.review"), step.guidance);
   assert.throws(() => scope.build(() => new Review()), /Duplicate prompt key/);
   assert.throws(() => new Review(), /Define and register prompts/);
+});
+
+test("registration rejects unregistered step and contributed prompts", () => {
+  for (const field of ["guidance", "repeatPrompt"]) {
+    for (const target of ["native", "phases", "steps"]) {
+      class Invalid extends Step {
+        constructor() {
+          super();
+          const prompt = new TextPrompt("Not registered");
+          if (target === "native") this[field] = prompt;
+          else this.contributions = { [target]: { work: { [field]: prompt } } };
+        }
+      }
+      const catalog = new Catalog();
+      catalog.discover({ id: "sample", version: 1, register(api) { api.step("sample/check", Invalid); } }, []);
+      assert.throws(() => catalog.resolve(new Map([["sample", 1]])), /Expected a registered Prompt/);
+    }
+  }
+});
+
+test("steps extend phase and step guidance and artifact access only in workflows that include them", async t => {
+  const home = await mkdtemp(join(tmpdir(), "foreman-targets-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const db = new Database(home);
+  const catalog = new Catalog();
+  const prompt = key => new TextPrompt(key).register({ key, name: key, group: "Test" });
+  class Work extends TaskType { phases = ["work", "review"]; }
+  class WorkPhase extends Phase {
+    guidance = prompt("phase");
+    repeatPrompt = prompt("phase-repeat");
+  }
+  class ReviewPhase extends Phase { name = "Review"; }
+  class Implement extends Step {
+    routingId = "return-to-work";
+    guidance = prompt("step");
+    repeatPrompt = prompt("step-repeat");
+    enter(ctx) { assert.equal(ctx.artifacts.get("report").id, "report"); }
+  }
+  class Verify extends Step {}
+  catalog.discover({ id: "host", version: 1, register(api) {
+    api.type("task", Work);
+    api.phase("work", WorkPhase);
+    api.phase("review", ReviewPhase);
+    api.step("work", Implement);
+    api.step("verify", Verify);
+  } }, []);
+
+  class ReadReport extends ArtifactTool {
+    scope = "READ";
+    description = prompt("read-report");
+    run(ctx) { return ctx.artifacts.get("report").id; }
+  }
+  class WriteReport extends ArtifactTool {
+    scope = "WRITE";
+    description = prompt("write-report");
+  }
+  class Report extends Artifact {
+    static tools() { return { read: new ReadReport(), write: new WriteReport() }; }
+  }
+  class Review extends Step {
+    routes = true;
+    artifacts = { report: Report };
+    contributions = {
+      phases: { work: { guidance: prompt("extra-phase"), repeatPrompt: prompt("extra-phase-repeat"),
+        usage: { report: { scopes: ["READ"] } } } },
+      steps: {
+        work: { guidance: prompt("extra-step"), repeatPrompt: prompt("extra-step-repeat"),
+          usage: { report: { scopes: ["WRITE"] } } },
+        verify: { repeatPrompt: prompt("repeat-only") },
+        "return-to-work": { guidance: prompt("not-a-registration") },
+      },
+    };
+    enter(ctx) { ctx.routeTo("return-to-work", true); }
+  }
+  class SecondReview extends Step {
+    contributions = { steps: { work: { guidance: prompt("second-review"), usage: { report: { scopes: ["READ"] } } } } };
+  }
+  catalog.discover({ id: "addon", version: 1, register(api) {
+    api.step("review", Review);
+    api.step("second", SecondReview);
+  } }, []);
+
+  await db.access(async conn => {
+    const manager = new PackageManager(catalog);
+    for (const pkg of catalog.packages.values()) await manager.install(conn, pkg);
+    const settings = await Settings.load(conn, catalog);
+    const env = { settings, logging: () => ({}) };
+    const start = reviews => {
+      const workflow = Workflow.compose(catalog, { type: "task", name: "Work", id: "sample",
+        steps: [["work", "verify", "work"], reviews] });
+      const task = Task.create(catalog, workflow, "project", "Work", "");
+      return new Position({ catalog, task, env, artifacts: new TaskArtifacts(catalog, task, db.query) }, workflow);
+    };
+    const controls = settings.controls();
+    const extra = catalog.steps.get("review").value.contributions.steps.work.repeatPrompt;
+    const id = catalog.prompts.id(extra);
+    assert.equal(controls.get("addon").prompts[id], extra);
+    assert.equal(controls.get("host").prompts[id], undefined);
+    await settings.set(conn, "prompts", id, "owner override");
+
+    const initial = start(["review", "review", "second"]);
+    assert.equal(initial.guidance(), "## Phase guidance\nphase\n\nextra-phase\n\n## Step guidance\nstep\n\nextra-step\n\nsecond-review");
+    assert.equal(initial.phaseContext.artifacts.get("report"), initial.context.artifacts.get("report"));
+    assert.deepEqual([...initial.tools().keys()], ["foreman_report_read", "foreman_report_write"]);
+    const run = new WorkflowExecution(initial);
+    await run.enter({});
+    await run.tool({ name: "foreman_report_read", input: {} });
+    assert.equal(run.message, "report");
+
+    const { task, workflow } = initial;
+    task.move(workflow.start("work"), false);
+    const review = new WorkflowExecution(new Position(initial, workflow));
+    await review.enter({});
+    const repeated = review.destination;
+    assert.equal(repeated.guidance({ step_guidance: false }),
+      "## Phase guidance\nphase\n\nextra-phase\n\n## Repeat guidance\nphase-repeat\n\nextra-phase-repeat");
+    assert.equal(repeated.guidance({ phase_guidance: false }),
+      "## Step guidance\nstep\n\nextra-step\n\nsecond-review\n\n## Step repeat guidance\nstep-repeat\n\nowner override");
+
+    const [, verify, again] = workflow.phases[0].steps;
+    task.move(["work", verify.id], true);
+    const bare = new Position(initial, workflow);
+    assert.equal(bare.guidance({ phase_guidance: false }), "## Step repeat guidance\nrepeat-only");
+    assert.deepEqual([...bare.tools().keys()], ["foreman_report_read"]);
+    bare.context.artifacts.get("report").disableReadTools();
+    assert.equal(bare.tools().size, 0);
+    assert(bare.tools("declared").has("foreman_report_read"));
+    task.move(["work", again.id], false);
+    assert.equal(new Position(initial, workflow).guidance(), initial.guidance());
+
+    const standalone = start([]);
+    assert.equal(standalone.guidance(), "## Phase guidance\nphase\n\n## Step guidance\nstep");
+    assert.equal(standalone.context.artifacts.find("report"), undefined);
+    assert.equal(standalone.tools().size, 0);
+  });
 });
 
 test("a linked TypeScript checkout sees the public API, local dependencies and host prompt scopes across reloads", async t => {
@@ -55,11 +198,18 @@ test("a linked TypeScript checkout sees the public API, local dependencies and h
     export default {version: 1, register(api) { api.step("sample@1/check", MyStep); }} satisfies Release;`);
   const source = `
     import { MyStep } from "./step.ts";
-    import type { Package } from "@m4riok/pi-foreman";
+    import { TextPrompt, type Package, type StepContributions } from "@m4riok/pi-foreman";
+    class Review extends MyStep {
+      readonly repeatPrompt = new TextPrompt("Recheck").register({ key: "sample.repeat", name: "Recheck", group: "Test" });
+      readonly contributions = {
+        phases: { "other@1/work": { usage: { report: { scopes: ["READ"] } } } },
+        steps: { "other@1/work": { repeatPrompt: this.repeatPrompt } },
+      } satisfies StepContributions;
+    }
     export default {
       id: "sample", name: "Sample", description: "Example", version: 2,
       archives: [() => import("./v1.ts")],
-      register(api) { api.step("sample@2/check", MyStep); }
+      register(api) { api.step("sample@2/check", Review); }
     } satisfies Package;`;
   await writeFile(join(repo, "index.ts"), source);
   await run(process.execPath, [join(root, "node_modules/typescript/bin/tsc"), "--noEmit", "--strict",
@@ -74,6 +224,8 @@ test("a linked TypeScript checkout sees the public API, local dependencies and h
     assert.equal(step.value.name, "My Step");
     assert.equal(Prompt.address(step.value.guidance).key, "sample.check");
   }
+  const current = catalog.steps.get("sample@2/check").value;
+  assert.equal(current.contributions.steps["other@1/work"].repeatPrompt, current.repeatPrompt);
   await writeFile(join(repo, "index.ts"), source.replace("Sample", "Edited"));
   assert.equal((await PackageDirectory.catalog(home)).packages.get("sample").name, "Edited");
 });

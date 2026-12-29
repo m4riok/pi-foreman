@@ -1,6 +1,6 @@
 import type { Catalog, Definition } from "./catalog.ts";
 import type { WorkflowTemplate } from "./contracts.ts";
-import { Phase, Step, TaskType, type Registration } from "./contributors.ts";
+import { Phase, Step, TaskType, type Registration, type TargetContribution } from "./contributors.ts";
 import { Prompt, PromptScope, TextPrompt } from "./prompts.ts";
 
 export class ReleaseRegistration implements Registration {
@@ -49,18 +49,23 @@ export class ReleaseRegistration implements Registration {
   }
 
   private registerContent(id: string, producer: Phase | Step) {
+    const targets: TargetContribution[] = [producer];
     if (producer instanceof Phase) {
       producer.repeatPrompt ??= new TextPrompt(
         "This phase is being repeated. Inspect existing deliverables and amend them in place rather than recreating them.",
       ).register({
         key: `foreman.repeat.${this.owner}.${id}`, name: `${producer.name} Repeat Instructions`, group: "Phases",
       });
-      Prompt.address(producer.repeatPrompt);
       if (producer.entryMessage) Prompt.address(producer.entryMessage);
     } else {
       for (const tool of Object.values(producer.tools)) Prompt.address(tool.description);
+      const { phases, steps } = producer.contributions ?? {};
+      targets.push(...Object.values(phases ?? {}), ...Object.values(steps ?? {}));
     }
-    if (producer.guidance !== undefined) Prompt.address(producer.guidance);
+    for (const target of targets) {
+      if (target.guidance !== undefined) Prompt.address(target.guidance);
+      if (target.repeatPrompt !== undefined) Prompt.address(target.repeatPrompt);
+    }
     for (const artifact of Object.values(producer.artifacts)) {
       this.catalog.registerArtifact(this.owner, this.version, artifact);
     }

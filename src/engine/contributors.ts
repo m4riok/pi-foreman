@@ -42,9 +42,23 @@ export abstract class Phase<S = unknown> extends Producer<S> {
   end?(ctx: PhaseContext<S>, phase: PhaseEnd): PhaseResult | Promise<PhaseResult>;
 }
 
+/** Additional guidance and artifact access for a phase or step in the same workflow. */
+export interface TargetContribution {
+  guidance?: Prompt;
+  repeatPrompt?: Prompt;
+  usage?: Usage;
+}
+
+export interface StepContributions {
+  phases?: Record<string, TargetContribution>;
+  steps?: Record<string, TargetContribution>;
+}
+
 /** Each step owns its conversations. Returning from a method is not completion. */
 export abstract class Step<S = unknown> extends Producer<S> {
   abstract readonly description: string;
+  readonly repeatPrompt?: Prompt;
+  readonly contributions?: StepContributions;
   readonly routingId?: string;
   readonly routes: boolean = false;
   readonly advancement: "manual" | "automatic" = "automatic";
