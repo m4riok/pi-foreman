@@ -2,7 +2,7 @@
 
 <div align="center">
 
-# <sub><img src="./assets/foreman.png" alt="" width="40" height="40"></sub> Pi Foreman
+# 👷 Pi Foreman
 
 **A workflow engine for Pi that lets you build custom workflows with rules enforced by code, not prompts.**
 
