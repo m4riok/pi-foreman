@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { Worker } from "node:worker_threads";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { PackageSources } from "../storage/package-sources.ts";
+import { PackageSources, type PackageSource } from "../storage/package-sources.ts";
 import type { CommandPalette } from "../ui/command-palette.ts";
 import type { SettingsScreen } from "../ui/settings-screen.ts";
 import { SessionSelection, type Selection } from "./selection.ts";
@@ -81,7 +81,13 @@ export class Foreman {
   }
 
   private async start(ctx: ExtensionContext, saved: Selection | undefined) {
-    const workerData = await PackageSources.scanRoots(this.home);
+    const sources = await PackageSources.load(this.home);
+    let installed: PackageSource[] = [];
+    if (sources.entries.length) {
+      const { Database } = await import("../storage/database.ts");
+      installed = await new Database(this.home).access(db => sources.installed(db));
+    }
+    const workerData = await PackageSources.scanRoots(this.home, installed);
     if (!this.initializing) return;
     this.worker = new Worker(new URL("../engine/warm.mjs", import.meta.url), { workerData });
     const [code] = await once(this.worker, "exit");
@@ -94,7 +100,7 @@ export class Foreman {
     const { InspectionTools } = await import("./inspection.ts");
     const { CommandPalette } = await import("../ui/command-palette.ts");
     const { SettingsScreen } = await import("../ui/settings-screen.ts");
-    const catalog = await PackageDirectory.catalog(this.home);
+    const catalog = await PackageDirectory.catalog(this.home, sources.entries, installed);
     const session = new Participation(this.pi, catalog, this.home);
     this.session = session;
     this.palette = new CommandPalette(session);

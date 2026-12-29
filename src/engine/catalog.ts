@@ -1,3 +1,4 @@
+import type { PackageSource } from "../storage/package-sources.ts";
 import type { ArtifactClass, ArtifactTools } from "./artifact.ts";
 import { ArtifactDeclarations } from "./artifacts.ts";
 import type { Package, Phase, Release, Step, TaskType } from "./contributors.ts";
@@ -22,6 +23,7 @@ interface Implementation extends PromptSource { type: ArtifactClass; tools: Arti
 export class Catalog {
   readonly packages = new Map<string, Package>();
   readonly managedSources = new Map<string, string>();
+  readonly downloads: readonly PackageSource[];
   readonly installed = new Map<string, number>();
   readonly prompts = new PromptDirectory();
   readonly types = new Map<string, Definition<TaskType>>();
@@ -31,6 +33,15 @@ export class Catalog {
   private readonly implementations = new Map<string, Implementation>();
   private readonly releasePrompts: PromptSource[] = [];
   private readonly archives = new Map<string, Release[]>();
+
+  constructor(downloads: readonly PackageSource[] = []) {
+    this.downloads = downloads;
+  }
+
+  get pending() {
+    const loaded = new Set(this.managedSources.values());
+    return this.downloads.filter(source => !loaded.has(source.spec));
+  }
 
   discover(pkg: Package, archives: Release[]) {
     const id = pkg?.id;

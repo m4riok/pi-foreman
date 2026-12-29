@@ -205,7 +205,9 @@ foreman install git:git@gitlab.com:team/workflows.git
 
 Use the same source string for `foreman upgrade` and `foreman remove`.
 
-The CLI downloads the source and installs its production dependencies. Run `/reload` in Pi. The new package appears as **Not installed** under **Packages**. Choose **Install**, then activate any workflows you want to use.
+The CLI downloads the source and installs its production dependencies. Run `/reload` in Pi, then open `/foreman-settings` → **Packages**. Foreman loads uninstalled CLI downloads the first time you open this screen and shows the current source and progress. Choose **Install** for the package you want, then activate any workflows you want to use.
+
+Installed CLI packages, bundled packages and manual contributions still load at startup. Reopening **Packages** uses the packages already loaded until the next restart or `/reload`.
 
 ### Update a package
 

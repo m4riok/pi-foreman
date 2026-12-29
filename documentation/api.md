@@ -130,7 +130,7 @@ Use distinct IDs within each kind of contribution. The bundled packages use `pac
 
 | Operation | What Foreman does |
 | --- | --- |
-| Discover | Loads the package definitions. The user chooses which packages to install. |
+| Discover | Loads bundled packages, manual contributions and installed CLI packages at startup. Uninstalled CLI downloads load when the user opens **Packages**. Discovery does not install a package. |
 | Install | Runs `schema.create` and `fixtures.install` when supplied, enrolls prompts and saves workflow templates as inactive workflows. |
 | Upgrade | Runs schema migrations in ascending order, updates the installed release and registers its prompts and workflows. |
 | Uninstall | Deletes tasks of the package's task types across projects, removes imported steps from surviving workflows, runs fixture removal and deletes the package database, including [artifacts used by other packages](#storage-ownership-and-uninstallation). |

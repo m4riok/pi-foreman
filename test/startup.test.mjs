@@ -38,7 +38,7 @@ test("the normal loader reuses worker transforms without executing contributions
     await writeFile(file, "export const value: number = 42;");
   }
   await writeFile(join(linked, "unused.ts"), "export const broken = ;");
-  const workerData = await PackageSources.scanRoots(home);
+  const workerData = await PackageSources.scanRoots(home, sources.entries);
   const worker = new Worker(new URL("../src/engine/warm.mjs", import.meta.url), { workerData });
   assert.deepEqual(await once(worker, "exit"), [0]);
   await assert.rejects(access(marker), { code: "ENOENT" });
@@ -89,7 +89,7 @@ function extension(home, branch = []) {
   };
   const foreman = new Foreman(pi, home);
   foreman.register();
-  return { foreman, commands, shortcuts, tools, statuses, notifications, active,
+  return { foreman, ctx, commands, shortcuts, tools, statuses, notifications, active,
     start: () => events.session_start({}, ctx), stop: () => events.session_shutdown({}, ctx) };
 }
 
@@ -150,6 +150,131 @@ test("unused invalid TypeScript does not block startup, but an import failure is
   assert.deepEqual(broken.statuses.at(-1), ["foreman", "Foreman: Initialization failed"]);
   assert.deepEqual(broken.notifications, [["Error: package import failed", "error"]]);
   await broken.stop();
+});
+
+test("only installed CLI sources are warmed and imported at startup; local packages still load", async t => {
+  const home = await fixture(t);
+  const { PackageDirectory } = await import("../src/engine/discovery.ts");
+  const { PackageManager } = await import("../src/engine/packages.ts");
+  const { Database } = await import("../src/storage/database.ts");
+  const db = new Database(home);
+  const sources = await PackageSources.load(home);
+  const git = new PackageSource(home, "git:example.org/team/project");
+  const npm = new PackageSource(home, "npm:@example/work");
+  for (const source of [git, npm]) {
+    await mkdir(dirname(source.entry), { recursive: true });
+    await sources.add(source);
+  }
+  await writeFile(git.entry, 'throw new Error("not installed");');
+  await writeFile(npm.entry, 'export default { id: "work", name: "Work", description: "Test", version: 1 };');
+  await writeFile(join(home, "contributions", "manual.ts"), 'export default { id: "manual", version: 1 };');
+  const prior = await PackageDirectory.catalog(home, sources.entries, [npm]);
+  const manager = new PackageManager(prior);
+  await db.access(conn => manager.install(conn, prior.packages.get("work")));
+  const roots = t.mock.method(PackageSources, "scanRoots");
+  const app = extension(home);
+  app.start();
+  await app.foreman.initializing;
+  assert.deepEqual(app.notifications, []);
+  const data = await roots.mock.calls[0].result;
+  assert.deepEqual(data.directories, [dirname(npm.entry)]);
+  assert.deepEqual(data.files, [join(home, "contributions", "manual.ts")]);
+  const { workspace } = app.foreman.session;
+  const { catalog } = workspace;
+  assert.deepEqual(new Set(catalog.packages.keys()), new Set(["full", "lightweight", "manual", "work"]));
+  assert.deepEqual(catalog.pending.map(item => item.spec), [git.spec]);
+  assert.equal(catalog.installed.get("work"), 1);
+
+  const { PackageBrowser } = await import("../src/ui/package-browser.ts");
+  let closed = false;
+  app.ctx.ui.custom = factory => new Promise(resolve => {
+    factory({ renderNow() {} }, {}, {}, () => { closed = true; resolve(); });
+  });
+  await assert.rejects(new PackageBrowser(app.foreman.session).open(app.ctx), /not installed/);
+  assert(closed);
+
+  // Simulate another open session installing the deferred download.
+  await writeFile(git.entry, 'export default { id: "project", name: "Project", description: "Test", version: 1 };');
+  await new PackageDirectory().managed(prior, git);
+  await db.access(conn => manager.install(conn, prior.packages.get("project")));
+  await workspace.storage(async () => assert.equal(catalog.installed.get("project"), 1));
+  assert.deepEqual(catalog.pending, []);
+  await app.stop();
+});
+
+test("Packages shows progress once, then presents real package details and installs the chosen download", async t => {
+  const home = await fixture(t);
+  const sources = await PackageSources.load(home);
+  const executed = join(home, "executed");
+  const npm = new PackageSource(home, "npm:@example/work");
+  const git = new PackageSource(home, "git:example.org/team/project");
+  for (const source of [npm, git]) {
+    await mkdir(dirname(source.entry), { recursive: true });
+    await sources.add(source);
+  }
+  await writeFile(npm.entry, `
+    import { appendFileSync } from "node:fs";
+    import { Step, TextPrompt } from "@m4riok/pi-foreman";
+    appendFileSync(${JSON.stringify(executed)}, "npm ");
+    class Check extends Step {
+      name = "Check";
+      guidance = new TextPrompt("Check work").register({ key: "work.check", name: "Check", group: "Work" });
+    }
+    export default { id: "work", version: 2, name: "Work Tools", description: "Check your work",
+      archives: [() => import("./old.ts")], register(api) { api.step("work@2/check", Check); } };`);
+  await writeFile(join(dirname(npm.entry), "old.ts"), `
+    import { appendFileSync } from "node:fs";
+    appendFileSync(${JSON.stringify(executed)}, "archive ");
+    export default { version: 1 };`);
+  await writeFile(git.entry, `
+    import { appendFileSync } from "node:fs";
+    appendFileSync(${JSON.stringify(executed)}, "git");
+    export default { id: "project", version: 1, name: "Project Tools", description: "Review projects" };`);
+  const app = extension(home);
+  app.start();
+  await app.foreman.initializing;
+  await assert.rejects(access(executed), { code: "ENOENT" });
+  const { workspace } = app.foreman.session;
+  const theme = { fg: (_, value) => value, bold: value => value, style: value => value };
+  const progress = [], screens = [];
+  const down = "\x1b[B", enter = "\r", esc = "\x1b";
+  const actions = [[down, down, enter], [down, down, enter], [enter], [esc], [enter], [esc], [esc]];
+  app.ctx.ui.custom = (factory, options) => new Promise(resolve => {
+    assert.equal(options.overlay, true);
+    const tui = { terminal: { rows: 35 }, requestRender() {}, renderNow() { progress.push(render()); } };
+    const popup = factory(tui, theme, {}, resolve);
+    const render = () => popup.render(options.overlayOptions.width).join("\n");
+    if (render().includes("Loading packages")) return;
+    const keys = actions.shift();
+    for (const key of keys) {
+      screens.push(render());
+      popup.handleInput(key);
+    }
+  });
+  await app.commands["foreman-settings"].handler("", app.ctx);
+  assert.deepEqual(app.notifications, []);
+  assert.equal(actions.length, 0);
+  assert.equal(progress.length, 2);
+  assert.match(progress[0], /Loading packages… \(1\/2\)/);
+  assert(progress[0].includes(npm.spec));
+  assert.match(progress[1], /Loading packages… \(2\/2\)/);
+  assert(progress[1].includes(git.spec));
+  assert(screens.some(screen => /Work Tools.*Not installed.*Project Tools.*Check your work/s.test(screen)));
+  assert(screens.some(screen => /Work Tools.*Installed · v2/s.test(screen)));
+  assert.equal(await readFile(executed, "utf8"), "npm archive git");
+  const { Step } = await import("../src/api.ts");
+  const step = workspace.catalog.steps.get("work@2/check").value;
+  assert(step instanceof Step);
+  assert.equal(await workspace.storage(async db => (await workspace.settings(db)).render(step.guidance)), "Check work");
+  await app.stop();
+
+  const next = extension(home);
+  next.start();
+  await next.foreman.initializing;
+  assert.deepEqual(next.notifications, []);
+  assert.equal(next.foreman.session.workspace.catalog.installed.get("work"), 2);
+  assert.deepEqual(next.foreman.session.workspace.catalog.pending.map(item => item.spec), [git.spec]);
+  await next.stop();
 });
 
 test("shutdown terminates an in-progress worker without starting discovery", async t => {

@@ -20,6 +20,14 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const gitSource = "git:gitlab.example/team/private";
 const npmSource = "npm:@example/work";
 
+async function discoverDownloads(home) {
+  const { entries } = await PackageSources.load(home);
+  const catalog = await PackageDirectory.catalog(home, entries);
+  const directory = new PackageDirectory();
+  for (const source of catalog.pending) await directory.managed(catalog, source);
+  return catalog;
+}
+
 async function fixture(t) {
   const user = await mkdtemp(join(tmpdir(), "foreman cli-"));
   t.after(() => rm(user, { recursive: true, force: true }));
@@ -112,7 +120,7 @@ test("npm and Git acquisition stops at discovery; targeted and bulk updates leav
   // Recreate the previous installation layout, including the checkout and npm dependencies.
   await rename(join(packages, "npm-@example+work"), join(packages, encodeURIComponent(npmSource)));
   await rename(join(packages, "git-gitlab.example+team+private"), join(packages, encodeURIComponent(gitSource)));
-  const catalog = await PackageDirectory.catalog(home);
+  const catalog = await discoverDownloads(home);
   assert.equal(await readFile(join(packages, "sources.json"), "utf8"), records);
   for (const spec of [npmSource, gitSource]) {
     await assert.rejects(access(join(packages, encodeURIComponent(spec))), { code: "ENOENT" });
@@ -137,13 +145,13 @@ test("npm and Git acquisition stops at discovery; targeted and bulk updates leav
   await writeFile(join(repo, "index.ts"), contribution("private", "Second"));
   await commit();
   await cli("upgrade", gitSource);
-  const updated = await PackageDirectory.catalog(home);
+  const updated = await discoverDownloads(home);
   assert.equal(updated.packages.get("private").name, "Second");
   assert.equal(updated.packages.get("work").name, "1.0.0");
   await writeFile(join(repo, "index.ts"), contribution("private", "Third"));
   await commit();
   await cli("upgrade");
-  const all = await PackageDirectory.catalog(home);
+  const all = await discoverDownloads(home);
   assert.equal(all.packages.get("work").name, "2.0.0");
   assert.equal(all.packages.get("private").name, "Third");
   assert(all.packages.has("manual"));
@@ -151,7 +159,7 @@ test("npm and Git acquisition stops at discovery; targeted and bulk updates leav
   await cli("remove", npmSource);
   await assert.rejects(access(sources.get(npmSource).directory), { code: "ENOENT" });
   assert.deepEqual((await PackageSources.load(home)).entries.map(item => item.spec), [gitSource]);
-  assert((await PackageDirectory.catalog(home)).packages.has("manual"));
+  assert((await discoverDownloads(home)).packages.has("manual"));
 });
 
 test("failed Git installs remove the checkout and leave the source available for retry", async t => {
@@ -223,7 +231,7 @@ test("SSH acquisition preserves the Git remote for upgrades", async t => {
   await writeFile(join(repo, "index.ts"), 'export default { id: "private", version: 2 };');
   await commit();
   await cli("upgrade", spec);
-  assert.equal((await PackageDirectory.catalog(home)).packages.get("private").version, 2);
+  assert.equal((await discoverDownloads(home)).packages.get("private").version, 2);
   await cli("remove", spec);
   await assert.rejects(access(directory), { code: "ENOENT" });
 });
@@ -245,7 +253,7 @@ test("remove refuses an installed source until Foreman uninstalls it, without lo
     };`);
   await commit();
   await cli("install", gitSource);
-  const catalog = await PackageDirectory.catalog(home);
+  const catalog = await discoverDownloads(home);
   const db = new Database(home);
   const manager = new PackageManager(catalog);
   const task = await db.access(async conn => {
@@ -277,7 +285,7 @@ test("remove refuses an installed source until Foreman uninstalls it, without lo
   await assert.rejects(access(source.directory), { code: "ENOENT" });
   assert.deepEqual((await PackageSources.load(home)).entries, []);
   await rm(join(home, "contributions/probe.ts"));
-  const fresh = await PackageDirectory.catalog(home);
+  const fresh = await discoverDownloads(home);
   await db.access(async conn => {
     await new PackageManager(fresh).sync(conn);
     assert(!fresh.installed.has("custom"));

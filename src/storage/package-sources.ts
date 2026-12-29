@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { Surreal } from "surrealdb";
 
 /** A source identifies a download, not a Foreman release or installation. */
 export class PackageSource {
@@ -48,9 +49,14 @@ export class PackageSources {
     }
   }
 
-  static async scanRoots(home: string) {
-    const sources = await this.load(home);
-    const directories = sources.entries.map(source => dirname(source.entry));
+  async installed(db: Surreal) {
+    const [specs] = await db.query<[string[]]>("SELECT VALUE source FROM installation WHERE source != NONE");
+    const installed = new Set(specs);
+    return this.entries.filter(source => installed.has(source.spec));
+  }
+
+  static async scanRoots(home: string, managed: PackageSource[]) {
+    const directories = managed.map(source => dirname(source.entry));
     const files: string[] = [];
     for await (const { directory, entry } of this.local(join(home, "contributions"))) {
       if (directory) directories.push(directory);
