@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ModelChoice } from "../api.ts";
 
-interface Selection { task?: string; original: string[]; baseline?: ModelChoice }
+export interface Selection { task?: string; original: string[]; baseline?: ModelChoice }
 const entryType = "foreman.participation";
 
 /** Pi owns the user's defaults. Keep the pair to restore only while overriding it. */
@@ -16,16 +16,19 @@ export class SessionSelection {
   get original() { return this.current?.original ?? this.pi.getActiveTools(); }
   get effort() { return this.current?.baseline?.thinking ?? this.pi.getThinkingLevel(); }
 
-  restore(ctx: ExtensionContext) {
-    this.current = undefined;
+  static read(ctx: ExtensionContext) {
     const branch = ctx.sessionManager.getBranch();
     const entry = [...branch].reverse().find(item => item.type === "custom" && item.customType === entryType);
     if (entry?.type !== "custom") return;
     const saved = entry.data as Selection;
-    if (saved.task) this.current = saved;
-    else if (!branch.slice(branch.indexOf(entry) + 1).some(item => item.type === "message" && item.message.role === "system")) {
-      this.pi.setActiveTools(saved.original);
-    }
+    if (saved.task) return saved;
+    const later = branch.slice(branch.indexOf(entry) + 1);
+    if (!later.some(item => item.type === "message" && item.message.role === "system")) return saved;
+  }
+
+  restore(saved: Selection | undefined) {
+    this.current = saved?.task ? saved : undefined;
+    if (saved && !saved.task) this.pi.setActiveTools(saved.original);
   }
 
   start(task: string) {

@@ -55,7 +55,7 @@ If you want to use one of the bundled workflows, follow the steps below to start
 
 If you'd rather create your own workflow in Pi using steps from installed packages, see [Composing Your Own Workflows](#composing-your-own-workflows). To write your own steps or build a complete workflow in TypeScript, see [Developing Foreman Packages](#developing-foreman-packages).
 
-Open Pi in the project you want to work on.
+Open Pi in the project you want to work on. You can use Pi while `Foreman: Initializing…` is visible. Wait for it to disappear before using Foreman. If the session has a selected task, Pi waits for Foreman to restore it.
 
 1. Run `/foreman-settings`, open **Packages**, select **Lightweight** and choose **Install**. This makes its steps and workflow available in the editor.
 2. Press **Esc** to return to Settings. Open **Workflows**, select **Lightweight** and press **Enter**. Switch to **Actions** with **Tab** and choose **Activate**. The workflow is now available for new tasks.

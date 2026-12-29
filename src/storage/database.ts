@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { NodeEngine } from "@surrealdb/node";
 import { Surreal, type ConnectionState, type SurrealQueryable, type SurrealTransaction } from "surrealdb";
 import type { Query } from "../engine/artifacts.ts";
@@ -34,7 +33,6 @@ class LocalEngine extends NodeEngine {
 }
 
 export class Database {
-  static readonly home = join(homedir(), ".pi", "foreman");
   readonly directory: string;
   private readonly lock: StoreLock;
   private readonly active = new AsyncLocalStorage<Surreal>();

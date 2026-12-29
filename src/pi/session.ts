@@ -11,7 +11,7 @@ import { Automation } from "./automation.ts";
 import type { ConversationHost } from "./conversations.ts";
 import { Presentation } from "./presentation.ts";
 import { Run } from "./run.ts";
-import { SessionSelection } from "./selection.ts";
+import { SessionSelection, type Selection } from "./selection.ts";
 import { ToolSelection } from "./tools.ts";
 import { Workspace } from "./workspace.ts";
 
@@ -39,10 +39,10 @@ export class Participation implements ConversationHost {
     this.presentation = new Presentation(pi, this.workspace, this.selection, this.tools, ctx => this.refresh(ctx, "tick"));
   }
 
-  async restore(ctx: ExtensionContext) {
+  async restore(ctx: ExtensionContext, saved: Selection | undefined) {
     this.disconnect();
     this.workspace.reset();
-    this.selection.restore(ctx);
+    this.selection.restore(saved);
     const id = this.selection.id;
     if (!id) return;
     const position = await this.join(ctx, id);

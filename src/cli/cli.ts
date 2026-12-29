@@ -1,17 +1,18 @@
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { Database } from "../storage/database.ts";
+import { foremanHome } from "../storage/home.ts";
 import { PackageSource, PackageSources } from "../storage/package-sources.ts";
 import { Download } from "./download.ts";
 
 export class Cli {
   async run([command, spec, ...extra]: string[]) {
-    const sources = await PackageSources.load(Database.home);
+    const sources = await PackageSources.load(foremanHome);
     if (!extra.length && command === "install" && spec) {
       if (sources.entries.some(entry => entry.spec === spec)) {
         throw new Error(`Already downloaded. Use foreman upgrade ${spec}`);
       }
-      const source = new PackageSource(Database.home, spec);
+      const source = new PackageSource(foremanHome, spec);
       await new Download(source).install();
       await sources.add(source);
       console.log(`Downloaded ${spec}. Reload Pi and choose Install in /foreman-settings → Packages.`);
@@ -32,7 +33,7 @@ export class Cli {
   }
 
   private async requireUninstalled(source: PackageSource) {
-    const database = new Database(Database.home);
+    const database = new Database(foremanHome);
     if (!existsSync(database.directory)) return;
     const [installed] = await database.access(db => db.query<[string[]]>(
       "SELECT VALUE key FROM installation WHERE source = $source LIMIT 1", { source: source.spec },

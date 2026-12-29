@@ -54,8 +54,6 @@ class InstallCli extends Popup<void> {
 type Browser = TaskNavigator | WorkflowBrowser | PackageBrowser | PromptBrowser | PackageSettings | LoggingSettings | InstallCli;
 
 export class SettingsScreen extends Popup<Browser | undefined> {
-  readonly command = "foreman-settings";
-  readonly description = "Open Foreman settings";
   readonly title = "Settings";
   readonly hint = "↑↓ Navigate    Enter Open    Esc Close";
   private readonly list: CommandList<Browser>;

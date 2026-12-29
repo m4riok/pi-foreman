@@ -85,8 +85,6 @@ class Palette extends Popup<string | undefined> {
 }
 
 export class CommandPalette {
-  readonly command = "foreman";
-  readonly description = "Open Foreman command palette";
   private readonly session: Participation;
 
   constructor(session: Participation) { this.session = session; }

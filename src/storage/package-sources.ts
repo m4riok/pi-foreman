@@ -1,5 +1,6 @@
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 
 /** A source identifies a download, not a Foreman release or installation. */
 export class PackageSource {
@@ -15,7 +16,7 @@ export class PackageSource {
     else throw new Error("Expected npm:package-name, git:host/owner/repository or git:user@host:owner/repository.git");
     this.spec = spec;
     this.name = spec.slice(4);
-    this.directory = join(home, "packages", encodeURIComponent(spec));
+    this.directory = join(home, "packages", spec.replaceAll(":", "-").replaceAll("/", "+"));
     this.entry = this.kind === "npm"
       ? join(this.directory, "node_modules", this.name, "index.ts")
       : join(this.directory, "index.ts");
@@ -32,13 +33,45 @@ export class PackageSources {
     this.entries = specs.map(spec => new PackageSource(home, spec));
   }
 
+  /** Bundled and manual directories can contain individual files or linked checkouts. */
+  static async *local(path: string) {
+    const files = await readdir(path, { withFileTypes: true }).catch((cause: NodeJS.ErrnoException) => {
+      if (cause.code === "ENOENT") return [];
+      throw cause;
+    });
+    for (const file of files) {
+      const target = join(path, file.name);
+      const root = file.isSymbolicLink() ? await realpath(target) : target;
+      const directory = file.isSymbolicLink() ? (await stat(root)).isDirectory() : file.isDirectory();
+      if (directory) yield { directory: root, entry: join(root, "index.ts") };
+      else if (root.endsWith(".ts") && !root.endsWith(".d.ts")) yield { entry: root };
+    }
+  }
+
+  static async scanRoots(home: string) {
+    const sources = await this.load(home);
+    const directories = sources.entries.map(source => dirname(source.entry));
+    const files: string[] = [];
+    for await (const { directory, entry } of this.local(join(home, "contributions"))) {
+      if (directory) directories.push(directory);
+      else files.push(entry);
+    }
+    return { directories, files };
+  }
+
   static async load(home: string) {
     const path = join(home, "packages", "sources.json");
     const data = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return "[]";
       throw error;
     });
-    return new PackageSources(home, path, JSON.parse(data));
+    const sources = new PackageSources(home, path, JSON.parse(data));
+    // Older downloads used encoded separators, which Node rejects in module URLs.
+    for (const { spec, directory } of sources.entries) {
+      const previous = join(home, "packages", encodeURIComponent(spec));
+      if (!existsSync(directory) && existsSync(previous)) await rename(previous, directory);
+    }
+    return sources;
   }
 
   get(spec: string) {

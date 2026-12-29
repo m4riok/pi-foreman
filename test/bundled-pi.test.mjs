@@ -6,10 +6,10 @@ import { test } from "node:test";
 
 // Use Pi's real session and codemode, replacing only the provider with a scripted response stream.
 async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
-  let host, ctx, runs = 0;
+  let extension, ctx, runs = 0;
   const cwd = await mkdtemp(join(tmpdir(), "foreman-pi-"));
   t.after(async () => {
-    await host?.workspace.logging.flush();
+    await extension?.session?.workspace.logging.flush();
     await rm(cwd, { recursive: true, force: true });
   });
   const agentDir = join(cwd, ".pi");
@@ -19,8 +19,7 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
   const { InMemoryCredentialStore, InMemoryModelsStore, createAssistantMessageEventStream,
     getCurrentTools } = await import("@earendil-works/pi-ai");
   const { Foreman } = await import("../src/pi/extension.ts");
-  const { PackageDirectory } = await import("../src/engine/discovery.ts");
-  const catalog = await PackageDirectory.catalog(cwd);
+  if (uiContext) uiContext = { setStatus() {}, ...uiContext };
   const settingsManager = SettingsManager.inMemory();
   const settled = Promise.withResolvers();
   const presented = Promise.withResolvers();
@@ -28,8 +27,7 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
     cwd, agentDir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true,
     noThemes: true, noContextFiles: true,
     extensionFactories: [createCodemodeExtension(), pi => {
-      const extension = new Foreman(pi, catalog, cwd);
-      host = extension.session;
+      extension = new Foreman(pi, cwd);
       extension.register();
       pi.on("session_start", (_event, context) => { ctx = context; });
       pi.on("agent_settled", () => {
@@ -85,13 +83,16 @@ async function offlinePi(t, responses, { uiContext, onSettled } = {}) {
     settingsManager, sessionManager });
   session.agent.streamFunction = modelRuntime.streamSimple;
   await session.bindExtensions({ uiContext, onError: error => presented.reject(error) });
+  await extension.initializing;
+  const host = extension.session;
   const show = host.presentation.status.show.bind(host.presentation.status);
   t.mock.method(host.presentation.status, "show", (position, ...args) => {
     show(position, ...args);
     if (runs === 2) presented.resolve(position);
   });
   // Reload creates a new extension and context for the same Pi session.
-  return { session, get host() { return host; }, get ctx() { return ctx; }, catalog, trace, settled, presented };
+  return { session, get host() { return extension.session; }, get ctx() { return ctx; },
+    catalog: host.workspace.catalog, trace, settled, presented };
 }
 
 test("Foreman registers only the palette and settings; Esc returns each browser to settings", async t => {
@@ -810,6 +811,39 @@ test("Review announces once and lets the owner inspect progress and findings dur
     assert.equal(announcements().length, 1);
     assert.match(panel.render(100).join("\n"), /Review Assessment/);
     assert.match(panel.render(100)[0], /━━━━/);
+  } finally {
+    host.disconnect();
+    session.dispose();
+  }
+});
+
+test("resuming Discussion shares one client for its four reads and releases it before step execution", async t => {
+  const { session, host, catalog, ctx } = await offlinePi(t, []);
+  try {
+    const { workspace } = host;
+    await workspace.storage(db => workspace.packages.install(db, catalog.packages.get("full")));
+    await workspace.workflows(store => store.activate("full@1/coding", true));
+    const start = await host.start(ctx, "full@1/coding", "Example", "");
+    await host.disable(ctx);
+
+    const { database } = workspace;
+    const clients = [];
+    const query = database.query;
+    t.mock.method(database, "query", (...args) => {
+      clients.push(database.active.getStore());
+      return query(...args);
+    });
+    const discussion = catalog.steps.get("full@1/discussion").value;
+    const original = discussion.resume.bind(discussion);
+    const resume = t.mock.method(discussion, "resume", context => {
+      assert.equal(clients.length, 4);
+      assert.ok(clients[0]);
+      assert.equal(new Set(clients).size, 1);
+      assert.equal(database.active.getStore(), undefined);
+      return original(context);
+    });
+    await host.pick(ctx, start.task.id);
+    assert.equal(resume.mock.callCount(), 1);
   } finally {
     host.disconnect();
     session.dispose();

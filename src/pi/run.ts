@@ -36,7 +36,9 @@ export class Run {
     }
     if (!step || task.waiting) return this.session.show(this.ctx, this.position);
     if (created || task.reenter) return this.enter();
-    await this.position.observe("refresh", this.automation.conversations);
+    if (step.value.observe) {
+      await this.session.workspace.storage(async () => this.position.observe("refresh", this.automation.conversations));
+    }
     await this.session.present(this.ctx, this.position, "starting");
     await this.execution.resume(this.conversations);
     return this.finish();

@@ -82,7 +82,6 @@ class Activity {
 }
 
 export class StatusPanel implements Component {
-  static readonly shortcut = "f9";
   private ui?: ExtensionUIContext;
   private tui?: TUI;
   private display!: Display;

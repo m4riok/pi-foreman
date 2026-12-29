@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -107,7 +107,16 @@ test("npm and Git acquisition stops at discovery; targeted and bulk updates leav
   await writeFile(join(home, "contributions/manual.ts"), 'export default { id: "manual", version: 1 };');
   await cli("install", npmSource);
   await cli("install", gitSource);
+  const packages = join(home, "packages");
+  const records = await readFile(join(packages, "sources.json"), "utf8");
+  // Recreate the previous installation layout, including the checkout and npm dependencies.
+  await rename(join(packages, "npm-@example+work"), join(packages, encodeURIComponent(npmSource)));
+  await rename(join(packages, "git-gitlab.example+team+private"), join(packages, encodeURIComponent(gitSource)));
   const catalog = await PackageDirectory.catalog(home);
+  assert.equal(await readFile(join(packages, "sources.json"), "utf8"), records);
+  for (const spec of [npmSource, gitSource]) {
+    await assert.rejects(access(join(packages, encodeURIComponent(spec))), { code: "ENOENT" });
+  }
   assert.equal(catalog.installed.size, 0);
   assert.equal(catalog.packages.get("work").name, "1.0.0");
   assert.equal(catalog.packages.get("private").name, "First");
@@ -204,13 +213,19 @@ test("SSH acquisition preserves the Git remote for upgrades", async t => {
   await writeFile(join(repo, "index.ts"), 'export default { id: "private", version: 1 };');
   await commit();
   await cli("install", spec);
+  const directory = join(home, "packages", "git-git@gitlab.example-team+private.git");
+  await rename(directory, join(home, "packages", encodeURIComponent(spec)));
+  await cli("upgrade", spec);
   const source = (await PackageSources.load(home)).get(spec);
+  assert.equal(source.directory, directory);
   const origin = await run("git", ["config", "--get", "remote.origin.url"], { cwd: source.directory, env });
   assert.equal(origin.stdout.trim(), remote);
   await writeFile(join(repo, "index.ts"), 'export default { id: "private", version: 2 };');
   await commit();
   await cli("upgrade", spec);
   assert.equal((await PackageDirectory.catalog(home)).packages.get("private").version, 2);
+  await cli("remove", spec);
+  await assert.rejects(access(directory), { code: "ENOENT" });
 });
 
 test("remove refuses an installed source until Foreman uninstalls it, without loading contributions", async t => {
@@ -240,6 +255,7 @@ test("remove refuses an installed source until Foreman uninstalls it, without lo
     return store.create("flow", "Sample", "");
   });
   const source = (await PackageSources.load(home)).get(gitSource);
+  await rename(source.directory, join(home, "packages", encodeURIComponent(gitSource)));
   await mkdir(join(home, "contributions"));
   await writeFile(join(home, "contributions/probe.ts"), 'throw new Error("CLI must not execute contributions");');
   await assert.rejects(cli("remove", gitSource), error => {
