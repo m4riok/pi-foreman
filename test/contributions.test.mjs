@@ -198,8 +198,26 @@ test("a linked TypeScript checkout sees the public API, local dependencies and h
     export default {version: 1, register(api) { api.step("sample@1/check", MyStep); }} satisfies Release;`);
   const source = `
     import { MyStep } from "./step.ts";
-    import { TextPrompt, type Package, type StepContributions } from "@m4riok/pi-foreman";
+    import { TextPrompt, type Package, type StepContributions, type ObservationContext, type Observation,
+      type StepContext, type Conversations, type ControlledConversation, type IsolatedConversation } from "@m4riok/pi-foreman";
+    // Existing package tests implement these contracts without message inspection or steering.
+    const controlled: ControlledConversation = { async send() { return { turns: [], reply: undefined }; } };
+    const isolated: IsolatedConversation = { ...controlled, async dispose() {} };
+    const legacy: Conversations = { free() {}, controlled: () => controlled, isolated: () => isolated };
     class Review extends MyStep {
+      async observe(ctx: ObservationContext, event: Observation) {
+        if (event === "tick") {
+          const reviewer = ctx.conversations.quality;
+          if (reviewer?.messages.some(m => m.role === "toolResult")) await reviewer.steer(this.guidance);
+        }
+      }
+      async enter(ctx: StepContext) {
+        ctx.free({ name: "chat" });
+        const main = ctx.controlled({ name: "main" });
+        const reviewer = ctx.isolated({ name: "quality", tools: ["read"], phase_guidance: false });
+        if (main.messages?.length) await reviewer.steer!(this.guidance);
+        await reviewer.dispose();
+      }
       readonly repeatPrompt = new TextPrompt("Recheck").register({ key: "sample.repeat", name: "Recheck", group: "Test" });
       readonly contributions = {
         phases: { "other@1/work": { usage: { report: { scopes: ["READ"] } } } },

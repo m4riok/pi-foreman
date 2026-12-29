@@ -432,6 +432,166 @@ test("Package Settings edits tools, booleans and numbers independently and reset
   }
 });
 
+test("observers inspect and steer named and unnamed Pi conversations independently during a run", async t => {
+  const held = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()];
+  const { host, ctx, catalog, session, trace } = await offlinePi(t, held.map(item => ({ hold: item.resolve })));
+  const { TaskType, Phase, Step, TextPrompt } = await import("../src/api.ts");
+  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+  const { Settings } = await import("../src/settings.ts");
+  const managers = t.mock.method(SessionManager, "inMemory");
+  const feedback = messages => messages.filter(m => m.customType === "foreman.feedback").map(m => m.content);
+  const prompt = key => new TextPrompt(key).register({ key, name: key, group: "Test" });
+  let views, quality, other, results, nextEntry;
+  class Work extends TaskType { name = "Work"; phases = ["phase"]; }
+  class Stage extends Phase { name = "Phase"; }
+  class Review extends Step {
+    name = "Review";
+    guidance = prompt("Instructions");
+    first = prompt("Quality assignment");
+    second = prompt("Other assignment");
+    warning = prompt("Warning");
+    async enter(ctx) {
+      ctx.free({ name: "chat" });
+      quality = ctx.isolated({ name: "quality", tools: [] });
+      other = ctx.isolated({ tools: [], step_guidance: false });
+      try {
+        results = await Promise.all([quality.send(this.first), other.send(this.second)]);
+      } finally {
+        await quality.dispose();
+        await other.dispose();
+      }
+      ctx.complete();
+    }
+    async observe(ctx, event) {
+      views = ctx.conversations;
+      if (event !== "tick") return;
+      this.warning.dynamic = views.quality.messages.find(m => m.customType === "foreman.assignment").content;
+      await views.quality.steer(this.warning);
+      this.warning.dynamic = "Owner chat";
+      await views.chat.steer(this.warning);
+    }
+  }
+  class Next extends Step {
+    name = "Next";
+    observe(ctx, event) {
+      if (event === "entry") nextEntry = Object.keys(ctx.conversations);
+      views = ctx.conversations;
+    }
+    enter(ctx) { ctx.free(); }
+  }
+  const pkg = {
+    id: "feedback", name: "Feedback", description: "Observe conversations", version: 1,
+    register(api) {
+      api.type("task", Work);
+      api.phase("phase", Stage);
+      api.step("review", Review);
+      api.step("next", Next);
+      api.workflow({ id: "feedback", type: "task", name: "Work", steps: [["review", "next"]] });
+    },
+  };
+  try {
+    catalog.discover(pkg, []);
+    await host.workspace.storage(async db => {
+      await host.workspace.packages.install(db, pkg);
+      const settings = await Settings.load(db, catalog);
+      const id = catalog.prompts.id(catalog.steps.get("review").value.warning);
+      await settings.set(db, "prompts", id, "Edited warning");
+    });
+    await host.workspace.workflows(store => store.activate("feedback", true));
+    const running = host.start(ctx, "feedback", "Example", "");
+    const [finishFirst, finishSecond] = await Promise.race([
+      Promise.all([held[0].promise, held[1].promise]),
+      running.then(() => assert.fail("Step ended before both reviewers started")),
+    ]);
+    const chat = session.prompt("What are you reviewing?");
+    const finishChat = await held[2].promise;
+    const otherId = managers.mock.calls[1].result.getSessionId();
+    const observed = views;
+    try {
+      await host.refresh(ctx, "tick");
+      assert.deepEqual(Object.keys(views).sort(), ["chat", "quality", otherId].sort());
+      assert.equal(views, observed);
+      assert.equal(views.quality.send, undefined);
+      assert.equal(views.quality.dispose, undefined);
+      assert.deepEqual(views.quality.messages, quality.messages);
+      assert.deepEqual(views[otherId].messages, other.messages);
+      assert.match(JSON.stringify(views.chat.messages), /What are you reviewing/);
+      assert.match(JSON.stringify(quality.messages), /Instructions/);
+      assert.doesNotMatch(JSON.stringify(other.messages), /Instructions|Quality assignment|What are you reviewing/);
+      assert.equal(trace.length, 3);
+    } finally {
+      finishChat();
+      finishFirst();
+      finishSecond();
+      await Promise.all([chat, running]);
+    }
+    assert.equal(trace.length, 5);
+    const followUps = trace.slice(3).map(turn => JSON.stringify(turn.messages));
+    assert(followUps.some(history => history.includes("Edited warning\\n\\nQuality assignment") && !history.includes("Owner chat")));
+    assert(followUps.some(history => history.includes("Edited warning\\n\\nOwner chat") && !history.includes("Quality assignment")));
+    assert.deepEqual(results.map(r => r.turns.length), [2, 1]);
+    assert.deepEqual(feedback(observed.chat.messages), ["Edited warning\n\nOwner chat"]);
+    assert.deepEqual(feedback(quality.messages), ["Edited warning\n\nQuality assignment"]);
+    assert.deepEqual(feedback(other.messages), []);
+    assert.deepEqual(Object.keys(observed), ["chat"]);
+    assert.deepEqual(nextEntry, []);
+    assert.deepEqual(Object.keys(views), [session.sessionId]);
+    assert.deepEqual(views[session.sessionId].messages, observed.chat.messages);
+  } finally {
+    host.disconnect();
+    session.dispose();
+  }
+});
+
+test("controlled conversations expose Pi messages and idle steering without starting another assignment", async t => {
+  const { host, ctx, catalog, session, trace } = await offlinePi(t, [
+    { name: "foreman_list_tasks", arguments: {} }, null,
+  ]);
+  const { TaskType, Phase, Step, TextPrompt } = await import("../src/api.ts");
+  let handle, views;
+  class Work extends TaskType { name = "Work"; phases = ["phase"]; }
+  class Stage extends Phase { name = "Phase"; }
+  class Check extends Step {
+    name = "Check";
+    assignment = new TextPrompt("Check tasks").register({ key: "check", name: "Check", group: "Test" });
+    note = new TextPrompt("Take note").register({ key: "note", name: "Note", group: "Test" });
+    async enter(ctx) {
+      handle = ctx.controlled({ name: "main" });
+      await handle.send(this.assignment);
+      await handle.steer(this.note);
+    }
+    observe(ctx) { views = ctx.conversations; }
+  }
+  const pkg = {
+    id: "check", name: "Check", description: "Controlled chat", version: 1,
+    register(api) {
+      api.type("task", Work);
+      api.phase("phase", Stage);
+      api.step("check", Check);
+      api.workflow({ id: "check", type: "task", name: "Check", steps: [["check"]] });
+    },
+  };
+  try {
+    catalog.discover(pkg, []);
+    await host.workspace.storage(db => host.workspace.packages.install(db, pkg));
+    await host.workspace.workflows(store => store.activate("check", true));
+    await host.start(ctx, "check", "Example", "");
+    assert.equal(trace.length, 2);
+    assert.deepEqual(Object.keys(views), ["main"]);
+    assert.deepEqual(views.main.messages, handle.messages);
+    const call = handle.messages.find(m => m.role === "assistant").content.find(c => c.type === "toolCall");
+    assert.equal(call.name, "foreman_list_tasks");
+    assert.deepEqual(call.arguments, {});
+    assert(handle.messages.some(m => m.role === "toolResult" && m.toolCallId === call.id));
+    assert.equal(handle.messages.at(-1).customType, "foreman.feedback");
+    assert.equal(handle.messages.at(-1).content, "Take note");
+    await assert.rejects(handle.steer("unregistered"), /Expected a registered Prompt/);
+  } finally {
+    host.disconnect();
+    session.dispose();
+  }
+});
+
 for (const isolated of [false, true]) {
   test(`${isolated ? "isolated" : "controlled"} automation pauses for chat, resumes in place and stops on exit`, async t => {
     let panel, closeMenu = true;

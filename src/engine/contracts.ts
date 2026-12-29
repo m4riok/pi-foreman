@@ -1,5 +1,5 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, Theme, TurnEndEvent } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, SessionProjection, Theme, TurnEndEvent } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import type { ArtifactAccess } from "./artifact.ts";
 import type { Prompt } from "./prompts.ts";
@@ -68,7 +68,13 @@ export interface ConversationResult {
   reply: AssistantMessage | undefined;
 }
 
-export interface ControlledConversation {
+export interface ConversationView {
+  readonly messages: Readonly<SessionProjection["messages"]>;
+  steer(prompt: Prompt): Promise<void>;
+}
+
+/** Foreman supplies both view members. Existing send-only implementations remain valid. */
+export interface ControlledConversation extends Partial<ConversationView> {
   send(prompt: Prompt): Promise<ConversationResult>;
 }
 
@@ -76,15 +82,19 @@ export interface IsolatedConversation extends ControlledConversation {
   dispose(): Promise<void>;
 }
 
-export interface IsolatedOptions {
+export interface ConversationOptions {
+  name?: string;
+}
+
+export interface IsolatedOptions extends ConversationOptions {
   phase_guidance?: boolean;
   step_guidance?: boolean;
   tools?: string[];
 }
 
 export interface Conversations {
-  free(): void;
-  controlled(): ControlledConversation;
+  free(options?: ConversationOptions): void;
+  controlled(options?: ConversationOptions): ControlledConversation;
   isolated(options?: IsolatedOptions): IsolatedConversation;
 }
 
@@ -113,6 +123,10 @@ export interface Context<S = unknown> {
   /** Match text within one assistant reply on the current branch, ignoring whitespace differences. */
   hasAssistantQuote(quote: string): boolean;
   render(prompt: Prompt): string;
+}
+
+export interface ObservationContext<S = unknown> extends Context<S> {
+  readonly conversations: Readonly<Record<string, ConversationView>>;
 }
 
 export interface InitializationContext<S = unknown> extends Context<S>, Conversations {}

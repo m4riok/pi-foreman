@@ -110,6 +110,7 @@ export class Participation implements ConversationHost {
   }
 
   private enter(ctx: ExtensionContext, position: Position, automation: Automation) {
+    automation.conversations = Object.create(null);
     const run = new Run(this, ctx, position, automation);
     return automation.run(ctx, () => run.enter(), position);
   }
@@ -132,7 +133,7 @@ export class Participation implements ConversationHost {
     const current = await this.workspace.tasks(ctx, async (tasks, db) => {
       const position = await this.workspace.load(tasks, db, ctx, active.task, active.artifacts);
       if (position && !position.task.reenter) {
-        await position.observe(event);
+        await position.observe(event, active.automation.conversations);
         await tasks.save(position.task);
       }
       return position;
@@ -170,7 +171,7 @@ export class Participation implements ConversationHost {
       const execution = await this.workspace.tasks(ctx, async (tasks, db) => {
         const position = await this.workspace.load(tasks, db, ctx, active.task, active.artifacts);
         if (!position || active !== this.active) throw new Error("Task is no longer active");
-        await position.observe("refresh");
+        await position.observe("refresh", active.automation.conversations);
         const reason = this.tools.denial(position, this.selection.original, call, isolated);
         if (reason !== undefined) throw new Error(reason);
         if (call.name === "foreman_link") {

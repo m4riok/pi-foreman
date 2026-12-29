@@ -9,8 +9,8 @@ export type { Reply, ToolScope } from "./engine/commands.ts";
 export { Artifact } from "./engine/artifact.ts";
 export type { ArtifactAccess, ArtifactClass, ArtifactRuntime, ArtifactTools, Deliverable, Usage } from "./engine/artifact.ts";
 export type {
-  Context, InitializationContext, PhaseContext, StepContext, ToolContext, ToolCall, Observation, Logger,
-  Conversations, ControlledConversation, IsolatedConversation, IsolatedOptions, ConversationResult,
+  Context, InitializationContext, ObservationContext, PhaseContext, StepContext, ToolContext, ToolCall, Observation, Logger,
+  Conversations, ConversationView, ConversationOptions, ControlledConversation, IsolatedConversation, IsolatedOptions, ConversationResult,
   Interaction, ModelChoice, Page, PhaseEntry, SessionHost, Setting, SettingValue, StepEntry, TaskInfo,
   WorkflowTemplate,
 } from "./engine/contracts.ts";

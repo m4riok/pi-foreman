@@ -427,7 +427,7 @@ deny?(ctx: Context<S>, call: ToolCall): string | undefined;
 workerTools?(ctx: Context<S>): string[] | undefined;
 ```
 
-Use `observe` to refresh artifact data, update tool availability or inspect changes. `intervalMs` supplies the interval for periodic `"tick"` observations in milliseconds. A tool observation includes the tool name and input.
+Use `observe` to refresh artifact data, update tool availability or inspect changes. `intervalMs` supplies the interval for periodic `"tick"` observations in milliseconds. A tool observation includes the tool name and input. For access to the step's live conversations, type the first parameter as `ObservationContext<S>` (see [Inspecting and steering conversations](#inspecting-and-steering-conversations)). Existing observers typed with `Context<S>` continue to work.
 
 `selection` chooses ordinary Pi tools from the session's original selection and other available tools. Return `undefined` for unrestricted selection or an array of names for an explicit list. Foreman applies [workflow overrides](#models-and-tools) separately. `deny` returns a reason to block a particular call. `workerTools` supplies the tool ceiling for delegated workers; when the method is absent Foreman uses the step's selection policy. The bundled [Implementation monitor](../src/bundled/lightweight/v1/steps/implementation.ts) combines these hooks to investigate unexpected changes.
 
@@ -440,6 +440,7 @@ The context passed to a method determines what it can do. `S` is your package's 
 | Context | Capabilities | Typical caller |
 | --- | --- | --- |
 | `Context<S>` | Task, state, settings, artifacts, session information, prompts and logging | Observation, status, pages, availability checks |
+| `ObservationContext<S>` | `Context` plus the current step's `conversations` for inspection and steering | `Step.observe` |
 | `InitializationContext<S>` | `Context` plus `Conversations` | `Initializer.run` |
 | `PhaseContext<S>` | `Context` plus `routeTo` | `Phase.end` |
 | `ToolContext<S>` | `Context` plus transition and interaction methods | Model tools, artifact tools, `Step.advance` |
@@ -508,13 +509,22 @@ interface Interaction {
 [Conversation contracts](../src/engine/contracts.ts) · [Free Review](../src/bundled/full/v1/steps/free-review.ts) · [Targeted Review](../src/bundled/full/v1/steps/targeted-review.ts)
 
 ```ts
+interface ConversationOptions {
+  name?: string;
+}
+
 interface Conversations {
-  free(): void;
-  controlled(): ControlledConversation;
+  free(options?: ConversationOptions): void;
+  controlled(options?: ConversationOptions): ControlledConversation;
   isolated(options?: IsolatedOptions): IsolatedConversation;
 }
 
-interface ControlledConversation {
+interface ConversationView {
+  readonly messages: Readonly<SessionProjection["messages"]>;
+  steer(prompt: Prompt): Promise<void>;
+}
+
+interface ControlledConversation extends Partial<ConversationView> {
   send(prompt: Prompt): Promise<ConversationResult>;
 }
 
@@ -522,7 +532,7 @@ interface IsolatedConversation extends ControlledConversation {
   dispose(): Promise<void>;
 }
 
-interface IsolatedOptions {
+interface IsolatedOptions extends ConversationOptions {
   phase_guidance?: boolean;
   step_guidance?: boolean;
   tools?: string[];
@@ -560,6 +570,37 @@ async enter(ctx: StepContext) {
 ```
 
 `send` resolves when Pi's run settles. Inspect the returned turns, the optional final assistant reply or the artifacts your tools updated to decide what happens next. Foreman leaves follow-up assignments and completion to your step. Model tools receive `ToolContext` because the current tool must return before Pi can settle the run.
+
+### Inspecting and steering conversations
+
+Give a conversation a name when you want to address it from `observe`. `ctx.free({ name: "chat" })` and `ctx.controlled({ name: "chat" })` both refer to the current foreground session. `ctx.isolated({ name: "review" })` creates a separate session. Omit `name` to use Pi's native session ID as the key. Iterate `Object.values(ctx.conversations)` to inspect named and unnamed conversations together.
+
+The observer gets a `Readonly<Record<string, ConversationView>>` for the current step. Each view exposes `messages` and `steer`, not `send` or `dispose`. Check for the key when observing before the conversation is created (including `"entry"`). Disposing an isolated conversation removes it from the collection. The next step starts with a new collection.
+
+For example, a step can run a reviewer and use a periodic check to pass along new information. `newFindings` below is the package's own analysis of Pi messages, not an engine hook.
+
+```ts
+private readonly warning = new TextPrompt("Consider these new findings before finishing the review.")
+  .register({ key: "research.warning", name: "New Findings", group: "Review" });
+
+intervalMs() { return 5000; }
+
+async observe(ctx: ObservationContext, event: Observation) {
+  if (event !== "tick") return;
+  const reviewer = ctx.conversations["review"];
+  if (!reviewer) return;
+  const findings = this.newFindings(reviewer.messages);
+  if (!findings.length) return;
+  this.warning.dynamic = JSON.stringify(findings);
+  await reviewer.steer(this.warning);
+}
+```
+
+Read `messages` each time you want Pi's current conversation history, including user and assistant messages, tool calls and results, and custom messages such as guidance and assignments. It is not a stream of partially generated tokens. A tick runs once per interval, not once per conversation. Your code chooses which conversations to inspect and steer.
+
+`steer` submits a [registered prompt](#prompts) to that conversation without waiting for the run to settle. Pi delivers feedback after the current turn's tool calls and before the next model request. If idle, Pi adds the message to history without starting a run. Feedback is an extension message, not an owner message.
+
+Handles returned by `controlled()` and `isolated()` also supply `messages` and `steer`. Their TypeScript interfaces keep these two members optional so existing implementations such as test doubles still compile. On a Foreman-created handle you can use `await reviewer.steer!(this.warning)`. Observer views require both members.
 
 ## Artifacts
 

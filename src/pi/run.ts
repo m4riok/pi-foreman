@@ -36,7 +36,7 @@ export class Run {
     }
     if (!step || task.waiting) return this.session.show(this.ctx, this.position);
     if (created || task.reenter) return this.enter();
-    await this.position.observe("refresh");
+    await this.position.observe("refresh", this.automation.conversations);
     await this.session.present(this.ctx, this.position, "starting");
     await this.execution.resume(this.conversations);
     return this.finish();
@@ -44,7 +44,7 @@ export class Run {
 
   async enter(): Promise<Position> {
     this.position.task.entered();
-    await this.position.observe("entry");
+    await this.position.observe("entry", this.automation.conversations);
     await this.save();
     await this.session.present(this.ctx, this.position, "starting");
     this.automation.check();
@@ -57,7 +57,7 @@ export class Run {
   }
 
   async owner(name: string, input: Record<string, unknown>) {
-    await this.position.observe("refresh");
+    await this.position.observe("refresh", this.automation.conversations);
     const action = this.position.actions?.[name];
     await this.execution.owner(this.conversations, name, input);
     const { message } = this.execution;

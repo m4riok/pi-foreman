@@ -3,7 +3,7 @@ import type { Task } from "./task.ts";
 import type { ArtifactAccess, Usage } from "./artifact.ts";
 import type { Query, TaskArtifacts } from "./artifacts.ts";
 import type { Catalog, Provider } from "./catalog.ts";
-import type { Context, Conversations, Interaction, IsolatedOptions, StepContext, ToolContext } from "./contracts.ts";
+import type { Context, ConversationOptions, Conversations, Interaction, IsolatedOptions, StepContext, ToolContext } from "./contracts.ts";
 import type { TargetContribution } from "./contributors.ts";
 import type { Prompt } from "./prompts.ts";
 
@@ -115,7 +115,7 @@ export class ConversationContext extends ExecutionContext implements StepContext
     this.conversations = conversations;
   }
 
-  free() { this.conversations.free(); }
-  controlled() { return this.conversations.controlled(); }
+  free(options?: ConversationOptions) { this.conversations.free(options); }
+  controlled(options?: ConversationOptions) { return this.conversations.controlled(options); }
   isolated(options?: IsolatedOptions) { return this.conversations.isolated(options); }
 }

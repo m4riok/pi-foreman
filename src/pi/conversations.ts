@@ -1,8 +1,8 @@
 import { InMemoryCredentialStore, InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
   type AgentSession, type ExtensionAPI, type ExtensionContext, type ToolDefinition, type TurnEndEvent } from "@earendil-works/pi-coding-agent";
-import type { Conversations, ControlledConversation, ConversationResult, IsolatedConversation, IsolatedOptions,
-  Prompt, ToolCall } from "../api.ts";
+import type { ConversationOptions, Conversations, ControlledConversation, ConversationResult, ConversationView,
+  IsolatedConversation, IsolatedOptions, Prompt, ToolCall } from "../api.ts";
 import type { Position } from "../engine/position.ts";
 import { Settings } from "../settings.ts";
 import type { Automation, Interrupt } from "./automation.ts";
@@ -31,10 +31,33 @@ class SendResult implements ConversationResult {
   }
 }
 
-class MainConversation implements ControlledConversation {
-  private readonly binding: PiConversations;
+/** Share Pi's live history and steering, not the execution handle, with observers. */
+abstract class LiveConversation implements ConversationView {
+  protected readonly binding: PiConversations;
+  private readonly history: ExtensionContext["sessionManager"];
+  private readonly key: string;
 
-  constructor(binding: PiConversations) { this.binding = binding; }
+  constructor(binding: PiConversations, history: ExtensionContext["sessionManager"], name?: string) {
+    this.binding = binding;
+    this.history = history;
+    this.key = name ?? history.getSessionId();
+    const conversation = this;
+    binding.views[this.key] = {
+      get messages() { return conversation.messages; },
+      steer: prompt => conversation.steer(prompt),
+    };
+  }
+
+  get messages() { return this.history.buildSessionProjection().messages; }
+  abstract steer(prompt: Prompt): Promise<void>;
+
+  protected unregister() { delete this.binding.views[this.key]; }
+}
+
+class MainConversation extends LiveConversation implements ControlledConversation {
+  async steer(prompt: Prompt) {
+    this.binding.pi.sendMessage(this.binding.feedback(prompt), { deliverAs: "steer" });
+  }
 
   send(prompt: Prompt) {
     const { pi, ctx } = this.binding;
@@ -91,13 +114,17 @@ class IsolatedTools {
   }
 }
 
-class IsolatedSession implements IsolatedConversation {
-  private readonly binding: PiConversations;
+class IsolatedSession extends LiveConversation implements IsolatedConversation {
   private readonly session: Promise<AgentSession>;
 
-  constructor(binding: PiConversations, session: Promise<AgentSession>) {
-    this.binding = binding;
+  constructor(binding: PiConversations, history: SessionManager, session: Promise<AgentSession>, name?: string) {
+    super(binding, history, name);
     this.session = session;
+  }
+
+  async steer(prompt: Prompt) {
+    const message = this.binding.feedback(prompt);
+    await (await this.session).sendCustomMessage(message, { deliverAs: "steer" });
   }
 
   async send(prompt: Prompt) {
@@ -124,6 +151,7 @@ class IsolatedSession implements IsolatedConversation {
   }
 
   async dispose() {
+    this.unregister();
     this.binding.automation.backgroundModel = undefined;
     (await this.session).dispose();
   }
@@ -134,19 +162,28 @@ export class PiConversations implements Conversations {
   private readonly host: ConversationHost;
   readonly ctx: ExtensionContext;
   readonly automation: Automation;
+  readonly views: Record<string, ConversationView>;
   private readonly position: Position;
   private readonly prepare: () => Promise<void>;
   private guided = false;
 
   constructor(host: ConversationHost, ctx: ExtensionContext, position: Position, automation: Automation, prepare: () => Promise<void>) {
     this.automation = automation;
+    this.views = automation.conversations;
     this.host = host;
     this.ctx = ctx;
     this.position = position;
     this.prepare = prepare;
   }
 
-  free() { /* Pi's existing conversation is already open for owner input. */ }
+  free(options?: ConversationOptions) {
+    // Same foreground session, without starting an assignment.
+    this.controlled(options);
+  }
+
+  feedback(prompt: Prompt) {
+    return { customType: "foreman.feedback", content: this.position.context.render(prompt), display: false };
+  }
 
   get pi() { return this.host.pi; }
 
@@ -175,15 +212,18 @@ export class PiConversations implements Conversations {
     this.guided = true;
   }
 
-  controlled() { return new MainConversation(this); }
+  controlled(options?: ConversationOptions) {
+    return new MainConversation(this, this.ctx.sessionManager, options?.name);
+  }
 
   isolated(options: IsolatedOptions = {}) {
     // A resumed run can start background work without passing through step entry.
     this.guideMain();
-    return new IsolatedSession(this, this.open(options));
+    const history = SessionManager.inMemory(this.ctx.cwd);
+    return new IsolatedSession(this, history, this.open(options, history), options.name);
   }
 
-  private async open(options: IsolatedOptions) {
+  private async open(options: IsolatedOptions, history: SessionManager) {
     const { host, ctx, position } = this;
     const guidance = position.guidance(options);
     const { cwd, modelRegistry } = ctx;
@@ -213,7 +253,7 @@ export class PiConversations implements Conversations {
     });
     const { session } = await createAgentSession({
       cwd, agentDir: host.home, model, thinkingLevel, modelRuntime, resourceLoader,
-      sessionManager: SessionManager.inMemory(cwd), settingsManager, customTools: tools.definitions, tools: tools.allowed,
+      sessionManager: history, settingsManager, customTools: tools.definitions, tools: tools.allowed,
     });
     this.automation.backgroundModel.thinking = session.thinkingLevel;
     await session.bindExtensions({});

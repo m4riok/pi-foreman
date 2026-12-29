@@ -4,7 +4,7 @@ import type { TaskArtifacts } from "./artifacts.ts";
 import type { Catalog, Definition } from "./catalog.ts";
 import { ContributorContext, type Environment, type TaskResources } from "./context.ts";
 import { Step, type Phase, type TargetContribution, type TaskType } from "./contributors.ts";
-import type { Interaction, IsolatedOptions, ModelChoice, Observation, StepEntry } from "./contracts.ts";
+import type { Interaction, IsolatedOptions, ModelChoice, Observation, ObservationContext, StepEntry } from "./contracts.ts";
 import type { Workflow } from "./workflow.ts";
 
 export class Position implements TaskResources {
@@ -109,8 +109,10 @@ export class Position implements TaskResources {
       .filter(Boolean).join("\n\n");
   }
 
-  observe(event: Observation) {
-    return this.step?.value.observe?.(this.context, event);
+  observe(event: Observation, conversations: ObservationContext["conversations"] = {}) {
+    if (!this.step?.value.observe) return;
+    const ctx = new ContributorContext(this, this.step, this.phase!.id, this.step.id);
+    return this.step.value.observe(Object.assign(ctx, { conversations }), event);
   }
 
   workerTools(original: string[]) {
