@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -18,9 +18,12 @@ async function fixture(t) {
 
 test("the normal loader reuses worker transforms without executing contributions in the worker", async t => {
   const home = await fixture(t);
-  const linked = join(home, "checkout");
-  await mkdir(linked);
-  await symlink(linked, join(home, "contributions", "linked"), "junction");
+  const checkout = join(home, "checkout");
+  const link = join(home, "contributions", "linked");
+  await mkdir(checkout);
+  await symlink(checkout, link, "junction");
+  // Discovery resolves linked checkouts even when the temp directory itself is an alias.
+  const linked = await realpath(link);
   const npm = new PackageSource(home, "npm:@example/work");
   const git = new PackageSource(home, "git:example.org/team/project");
   await mkdir(join(home, "packages"));
